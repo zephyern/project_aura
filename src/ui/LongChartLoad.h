@@ -14,10 +14,14 @@
 #include "ui/LongChartSeries.h"
 
 // Reads one long chart (docs/CHARTS_HISTORY.md) from the long-term history:
-// the SD reads and the grids behind the device's Month view, shared by the
-// device screen and the web dashboard's /api/charts/long, so both show the
-// same points from the same records.
+// the SD reads and the grids behind the device's long chart views, shared by
+// the device screen and the web dashboard's /api/charts/long, so both show
+// the same points from the same records.
 namespace LongChartLoad {
+
+// The long views.
+enum class Range : uint8_t { Month, Year };
+constexpr size_t kRangeCount = 2;
 
 enum class Status : uint8_t {
     Ready,
@@ -45,18 +49,26 @@ struct Metric {
     uint8_t source = 0;
 };
 
-// [start, end) of local month `month_index` (ChartPeriod), false without one.
-bool monthSpan(int32_t month_index, uint32_t &start, uint32_t &end);
+// The view's name for the log and the web ("month", "year").
+const char *name(Range range);
 
-// The months that can be shown, on this month: back to the month of the first
-// record (this month alone before any), forward to this month. False when the
-// clock is not set.
-bool monthNavigator(const LongHistory &history, time_t now, ChartPeriod::Navigator &out);
+// The line's slot length of a view.
+uint32_t lineSlotSeconds(Range range);
 
-// The Month view of `month_index`: a line of one point per three hours from
-// the hourly records, over a band of one step per local day from the daily
-// records. `out` is changed only when the result is Ready.
-Status loadMonth(const LongHistory &history, LongHistory::ChartCaller caller, int32_t month_index,
-                 const Metric &metric, Chart &out);
+// [start, end) of period `period` of a view (a month index or a year,
+// ChartPeriod), false without one.
+bool span(Range range, int32_t period, uint32_t &start, uint32_t &end);
+
+// The periods that can be shown, at `now`: back to the period of the first
+// record (the current one alone before any), forward to the current one.
+// False when the clock is not set.
+bool navigator(Range range, const LongHistory &history, time_t now, ChartPeriod::Navigator &out);
+
+// One period of a view. Month: a line of one point per three hours from the
+// hourly records over a band of one step per local day from the daily records.
+// Year: line and band of one point per day from the daily records. `out` is
+// changed only when the result is Ready.
+Status load(Range range, const LongHistory &history, LongHistory::ChartCaller caller, int32_t period,
+            const Metric &metric, Chart &out);
 
 } // namespace LongChartLoad

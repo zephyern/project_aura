@@ -105,6 +105,39 @@ void test_period_needs_trusted_time() {
     TEST_ASSERT_FALSE(ChartPeriod::localYearAt(1000, year));
 }
 
+void test_year_ticks_name_every_second_month_at_its_middle() {
+    ChartPeriod::MonthTick ticks[ChartPeriod::kYearTickCount];
+    TEST_ASSERT_TRUE(ChartPeriod::yearMonthTicks(2026, ticks));
+    const int32_t expected[] = {1, 3, 5, 7, 9, 11};
+    TEST_ASSERT_EQUAL_UINT8(6, ChartPeriod::kYearTickCount);
+    int64_t previous = 0;
+    for (uint8_t i = 0; i < ChartPeriod::kYearTickCount; ++i) {
+        TEST_ASSERT_EQUAL_INT32(expected[i], ticks[i].month);
+        // The tick sits inside its own month, so the name under it is right.
+        int32_t month_index = 0;
+        TEST_ASSERT_TRUE(ChartPeriod::localMonthIndexAt(static_cast<time_t>(ticks[i].at), month_index));
+        TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2026, expected[i]), month_index);
+        TEST_ASSERT_TRUE(ticks[i].at > previous);
+        previous = ticks[i].at;
+    }
+    // Middle of local September 2026 in New York: Sep 1 00:00 EDT + 15 days.
+    TEST_ASSERT_EQUAL_INT64(1788235200LL + 15LL * 86400LL, ticks[4].at);
+    // Middle of local March (23 h DST day included): 30 days 11.5 h after Mar 1.
+    TEST_ASSERT_EQUAL_INT64(1772341200LL + (31LL * 86400LL - 3600LL) / 2, ticks[1].at);
+}
+
+void test_year_ticks_hold_in_a_leap_year_and_other_zone() {
+    useZone("UTC0");
+    ChartPeriod::MonthTick ticks[ChartPeriod::kYearTickCount];
+    TEST_ASSERT_TRUE(ChartPeriod::yearMonthTicks(2028, ticks));
+    for (uint8_t i = 0; i < ChartPeriod::kYearTickCount; ++i) {
+        int32_t month_index = 0;
+        TEST_ASSERT_TRUE(ChartPeriod::localMonthIndexAt(static_cast<time_t>(ticks[i].at), month_index));
+        TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2028, 1 + 2 * i), month_index);
+    }
+    TEST_ASSERT_EQUAL_INT64(1830297600LL + 31LL * 86400LL / 2, ticks[0].at); // 2028-01-16T12:00Z
+}
+
 void test_title_fills_both_tokens_in_either_order() {
     char out[32];
     TEST_ASSERT_TRUE(ChartPeriod::formatTitle("{month} {year}", "Oct", 2026, out, sizeof(out)));
@@ -130,6 +163,8 @@ int main(int, char **) {
     RUN_TEST(test_local_year_bounds);
     RUN_TEST(test_period_at_time_uses_local_zone);
     RUN_TEST(test_period_needs_trusted_time);
+    RUN_TEST(test_year_ticks_name_every_second_month_at_its_middle);
+    RUN_TEST(test_year_ticks_hold_in_a_leap_year_and_other_zone);
     RUN_TEST(test_title_fills_both_tokens_in_either_order);
     RUN_TEST(test_title_rejects_bad_templates_and_short_buffers);
     return UNITY_END();

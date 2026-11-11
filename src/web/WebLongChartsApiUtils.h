@@ -29,7 +29,7 @@ struct ParseResult {
 };
 ParseResult parseRequest(const String &range, const String &metric, const String &period);
 
-// The months that can be shown (LongChartLoad::monthNavigator).
+// The months that can be shown (LongChartLoad::navigator).
 struct Periods {
     int32_t oldest = 0;
     int32_t latest = 0;
