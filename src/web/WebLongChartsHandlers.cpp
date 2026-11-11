@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "config/ChartsSettings.h"
+#include "core/Logger.h"
 #include "core/ChartsRuntimeState.h"
 #include "drivers/DfrOptionalGasSensor.h"
 #include "modules/ChartsHistory.h"
@@ -76,8 +77,10 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         return;
     }
     const LongHistory &history = *context.long_history;
+    const time_t now = time(nullptr);
     ChartPeriod::Navigator nav;
-    if (!LongChartLoad::navigator(range, history, time(nullptr), nav)) {
+    uint32_t first = 0;
+    if (!LongChartLoad::navigator(range, history, now, nav, first)) {
         send_failure(*server, WebLongChartsApiUtils::clockNotSet(), nullptr);
         return;
     }
@@ -91,9 +94,15 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
     const WebChartsUtils::ChartMetricSpec &spec = *parsed.request.metric;
     const bool gas = spec.metric == ChartsHistory::METRIC_OPTIONAL_GAS;
     const uint8_t source = gas ? context.charts_runtime->optionalGasType() : 0;
+    LongChartSeries::Layout layout;
+    if (!LongChartLoad::layout(range, period, first, now, layout)) {
+        LOGE("Web", "no time span for %s %ld", LongChartLoad::name(range), static_cast<long>(period));
+        send_failure(*server, WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::Unreadable), &periods);
+        return;
+    }
     LongChartLoad::Chart chart;
     const LongChartLoad::Status status =
-        LongChartLoad::load(range, history, LongHistory::ChartCaller::Web, period,
+        LongChartLoad::load(range, history, LongHistory::ChartCaller::Web, layout,
                             LongChartLoad::Metric{spec.metric, gas, source}, chart);
     if (status != LongChartLoad::Status::Ready) {
         send_failure(*server, WebLongChartsApiUtils::loadFailure(status), &periods);

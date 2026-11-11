@@ -5,6 +5,8 @@
 
 #include "core/Logger.h"
 #include "modules/HourlySummary.h"
+#include "modules/WeeklySummary.h"
+#include "ui/LifetimeChart.h"
 
 namespace LongChartLoad {
 
@@ -18,31 +20,76 @@ constexpr uint32_t kYearSlotSeconds = 24U * HourlySummary::kHourSeconds;
 
 int32_t yearOfDayKey(uint32_t day_key) { return ChartPeriod::yearOfDayKey(day_key); }
 int32_t monthOfDayKey(uint32_t day_key) { return ChartPeriod::monthIndexOfDayKey(day_key); }
+// Lifetime has a single period, 0, once the clock is trusted.
+bool lifetimeAt(time_t epoch, int32_t &period) {
+    int32_t year = 0;
+    if (!ChartPeriod::localYearAt(epoch, year)) return false;
+    period = 0;
+    return true;
+}
+int32_t lifetimeOfDayKey(uint32_t) { return 0; }
 
-using ReadFn = LongHistory::ChartRead (LongHistory::*)(LongHistory::ChartCaller caller, uint32_t start,
-                                                       uint32_t end, LongHistory::ChartRecordFn fn,
-                                                       void *context) const;
+bool monthLayout(int32_t month_index, uint32_t, time_t, LongChartSeries::Layout &out) {
+    out.line_slot_seconds = LongChartSeries::kMonthLineSlotSeconds;
+    out.band_slot_seconds = LongChartSeries::kMonthBandSlotSeconds;
+    return ChartPeriod::localMonthBounds(month_index, out.start, out.end);
+}
+
+bool yearLayout(int32_t year, uint32_t, time_t, LongChartSeries::Layout &out) {
+    out.line_slot_seconds = kYearSlotSeconds;
+    out.band_slot_seconds = kYearSlotSeconds;
+    return ChartPeriod::localYearBounds(year, out.start, out.end);
+}
+
+bool lifetimeLayout(int32_t, uint32_t first, time_t now, LongChartSeries::Layout &out) {
+    LifetimeChart::Levels levels;
+    if (now < 0 || !LifetimeChart::chooseLevels(first, static_cast<uint32_t>(now), levels)) return false;
+    out.start = levels.start;
+    out.end = levels.end;
+    out.line_slot_seconds = levels.line_weeks * WeeklySummary::kWeekSeconds;
+    out.band_slot_seconds = levels.band_weeks * WeeklySummary::kWeekSeconds;
+    out.band_weeks = levels.band_weeks;
+    return true;
+}
+
+using ReadFn = LongHistory::ChartRead (*)(const LongHistory &history, LongHistory::ChartCaller caller,
+                                          const LongChartSeries::Layout &layout, LongHistory::ChartRecordFn fn,
+                                          void *context);
+
+LongHistory::ChartRead readHourly(const LongHistory &history, LongHistory::ChartCaller caller,
+                                  const LongChartSeries::Layout &l, LongHistory::ChartRecordFn fn, void *ctx) {
+    return history.hourlyChart(caller, l.start, l.end, fn, ctx);
+}
+
+LongHistory::ChartRead readDaily(const LongHistory &history, LongHistory::ChartCaller caller,
+                                 const LongChartSeries::Layout &l, LongHistory::ChartRecordFn fn, void *ctx) {
+    return history.dailyChart(caller, l.start, l.end, fn, ctx);
+}
+
+// The band level's records feed both grids: two of them combine exactly into
+// one line slot, so the coarser ladder file is not needed.
+LongHistory::ChartRead readWeekly(const LongHistory &history, LongHistory::ChartCaller caller,
+                                  const LongChartSeries::Layout &l, LongHistory::ChartRecordFn fn, void *ctx) {
+    return history.weeklyChart(caller, l.band_weeks, l.start, l.end, fn, ctx);
+}
 
 struct Spec {
     const char *name;
-    uint32_t line_slot_seconds;
-    uint32_t band_slot_seconds;
+    bool (*layout)(int32_t period, uint32_t first, time_t now, LongChartSeries::Layout &out);
     // The read for the line, and for the band too unless band_read is set.
     ReadFn read;
     // The band's own read (Month: the daily records), or nullptr.
     ReadFn band_read;
-    bool (*bounds)(int32_t period, uint32_t &start, uint32_t &end);
     bool (*period_at)(time_t epoch, int32_t &period);
     int32_t (*period_of_day)(uint32_t day_key);
+    bool has_periods;
 };
 
 // Indexed by Range.
 const Spec kSpecs[kRangeCount] = {
-    {"month", LongChartSeries::kMonthLineSlotSeconds, LongChartSeries::kMonthBandSlotSeconds,
-     &LongHistory::hourlyChart, &LongHistory::dailyChart, &ChartPeriod::localMonthBounds,
-     &ChartPeriod::localMonthIndexAt, &monthOfDayKey},
-    {"year", kYearSlotSeconds, kYearSlotSeconds, &LongHistory::dailyChart, nullptr, &ChartPeriod::localYearBounds,
-     &ChartPeriod::localYearAt, &yearOfDayKey},
+    {"month", &monthLayout, &readHourly, &readDaily, &ChartPeriod::localMonthIndexAt, &monthOfDayKey, true},
+    {"year", &yearLayout, &readDaily, nullptr, &ChartPeriod::localYearAt, &yearOfDayKey, true},
+    {"lifetime", &lifetimeLayout, &readWeekly, nullptr, &lifetimeAt, &lifetimeOfDayKey, false},
 };
 
 const Spec &specOf(Range range) { return kSpecs[static_cast<size_t>(range)]; }
@@ -51,48 +98,54 @@ const Spec &specOf(Range range) { return kSpecs[static_cast<size_t>(range)]; }
 
 const char *name(Range range) { return specOf(range).name; }
 
-uint32_t lineSlotSeconds(Range range) { return specOf(range).line_slot_seconds; }
+bool hasPeriods(Range range) { return specOf(range).has_periods; }
 
-bool span(Range range, int32_t period, uint32_t &start, uint32_t &end) {
-    return specOf(range).bounds(period, start, end);
-}
-
-bool navigator(Range range, const LongHistory &history, time_t now, ChartPeriod::Navigator &out) {
+bool navigator(Range range, const LongHistory &history, time_t now, ChartPeriod::Navigator &nav, uint32_t &first) {
     const Spec &spec = specOf(range);
     int32_t now_period = 0;
     if (!spec.period_at(now, now_period)) return false;
+    first = 0;
+    if (!spec.has_periods) {
+        // No periods: the chart runs from the oldest record (or from now
+        // when nothing is recorded yet) to the present.
+        uint32_t start = 0;
+        first = history.firstRecordStart(start) ? start : static_cast<uint32_t>(now);
+        nav = ChartPeriod::make(now_period, now_period, now_period);
+        return true;
+    }
     uint32_t first_day = 0;
     const int32_t oldest = history.firstDayKey(first_day) ? spec.period_of_day(first_day) : now_period;
-    out = ChartPeriod::make(oldest, now_period, now_period);
+    nav = ChartPeriod::make(oldest, now_period, now_period);
     return true;
 }
 
-Status load(Range range, const LongHistory &history, LongHistory::ChartCaller caller, int32_t period,
-            const Metric &metric, Chart &out) {
+bool layout(Range range, int32_t period, uint32_t first, time_t now, LongChartSeries::Layout &out) {
+    out = LongChartSeries::Layout{};
+    return specOf(range).layout(period, first, now, out);
+}
+
+Status load(Range range, const LongHistory &history, LongHistory::ChartCaller caller,
+            const LongChartSeries::Layout &layout, const Metric &metric, Chart &out) {
     const Spec &spec = specOf(range);
-    uint32_t start = 0;
-    uint32_t end = 0;
-    if (!spec.bounds(period, start, end)) {
-        LOGE(kTag, "no local bounds for %s %ld", spec.name, static_cast<long>(period));
-        return Status::Unreadable;
-    }
-    const LongChartSeries::Grid line_grid{start, spec.line_slot_seconds,
-                                          LongChartSeries::slotsCovering(start, end, spec.line_slot_seconds)};
-    const LongChartSeries::Grid band_grid{start, spec.band_slot_seconds,
-                                          LongChartSeries::slotsCovering(start, end, spec.band_slot_seconds)};
+    const uint32_t start = layout.start;
+    const uint32_t end = layout.end;
+    const LongChartSeries::Grid line_grid{start, layout.line_slot_seconds,
+                                          LongChartSeries::slotsCovering(start, end, layout.line_slot_seconds)};
+    const LongChartSeries::Grid band_grid{start, layout.band_slot_seconds,
+                                          LongChartSeries::slotsCovering(start, end, layout.band_slot_seconds)};
     LongChartSeries::Builder line;
     LongChartSeries::Builder band;
     if (!line.reset(line_grid, metric.check_source, metric.source) ||
         !band.reset(band_grid, metric.check_source, metric.source)) {
-        LOGE(kTag, "empty grid for %s %ld", spec.name, static_cast<long>(period));
+        LOGE(kTag, "empty grid for %s from %lu", spec.name, static_cast<unsigned long>(start));
         return Status::Unreadable;
     }
     // One read feeds both grids unless the range gives the band a read of its own.
     LongChartSeries::Feed feed{&line, spec.band_read ? nullptr : &band, metric.id, 0};
     LongChartSeries::Feed band_feed{nullptr, &band, metric.id, 0};
-    LongHistory::ChartRead read = (history.*spec.read)(caller, start, end, &LongChartSeries::feedRecord, &feed);
+    LongHistory::ChartRead read = spec.read(history, caller, layout, &LongChartSeries::feedRecord, &feed);
     if (read == LongHistory::ChartRead::Read && spec.band_read) {
-        read = (history.*spec.band_read)(caller, start, end, &LongChartSeries::feedRecord, &band_feed);
+        read = spec.band_read(history, caller, layout, &LongChartSeries::feedRecord, &band_feed);
     }
     switch (read) {
         case LongHistory::ChartRead::Read:

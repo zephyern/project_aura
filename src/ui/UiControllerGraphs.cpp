@@ -232,6 +232,8 @@ uint16_t UiController::graph_points_for_range(TempGraphRange range) const {
             return period_line_points(LongRange::Month);
         case TEMP_GRAPH_RANGE_YEAR:
             return period_line_points(LongRange::Year);
+        case TEMP_GRAPH_RANGE_LIFETIME:
+            return period_line_points(LongRange::Lifetime);
         case TEMP_GRAPH_RANGE_3H:
         default:
             return Config::CHART_HISTORY_3H_STEPS;
@@ -782,23 +784,21 @@ void UiController::update_graph_time_labels(lv_obj_t *graph_container,
     }
 
     const uint8_t last_tick = (label_count > 0) ? static_cast<uint8_t>(label_count - 1U) : 0U;
-    // Year: one label per second month at the middle of that month
-    // (ChartPeriod::yearMonthTicks), not evenly spaced ticks.
-    const bool month_ticks = chart_axis_.kind == ChartAxis::Kind::Months;
-    ChartPeriod::MonthTick year_ticks[ChartPeriod::kYearTickCount];
-    if (month_ticks) {
-        int32_t year = 0;
-        if (!ChartPeriod::localYearAt(static_cast<time_t>(chart_axis_.first), year) ||
-            !ChartPeriod::yearMonthTicks(year, year_ticks)) {
-            LOGE("Charts", "no local months for the year chart starting %lld",
-                 static_cast<long long>(chart_axis_.first));
-            for (uint8_t i = 0; i < label_count; ++i) {
-                if (labels[i]) {
-                    safe_label_set_text(labels[i], "");
-                }
+    // Year and Lifetime: one label per calendar period at that period's
+    // middle (ChartPeriod::yearMonthTicks / ChartPeriod::spanTicks), not
+    // evenly spaced ticks, so every label names the period under it.
+    const bool calendar_ticks =
+        chart_axis_.kind == ChartAxis::Kind::Months || chart_axis_.kind == ChartAxis::Kind::YearMonths;
+    int64_t tick_at[ChartPeriod::kMaxSpanTicks] = {};
+    char tick_text[ChartPeriod::kMaxSpanTicks][kCalendarTickTextLen] = {};
+    uint8_t tick_count = 0;
+    if (calendar_ticks && chart_axis_.valid && !fill_calendar_ticks(label_count, tick_at, tick_text, tick_count)) {
+        for (uint8_t i = 0; i < label_count; ++i) {
+            if (labels[i]) {
+                safe_label_set_text(labels[i], "");
             }
-            return;
         }
+        return;
     }
     for (uint8_t i = 0; i < label_count; ++i) {
         lv_obj_t *label = labels[i];
@@ -821,13 +821,13 @@ void UiController::update_graph_time_labels(lv_obj_t *graph_container,
             if (chart_axis_.kind == ChartAxis::Kind::Months) {
                 lv_obj_set_style_text_font(label, UiLocalization::bodyFont14(ui_language), LV_PART_MAIN | LV_STATE_DEFAULT);
             }
-            if (month_ticks && i >= ChartPeriod::kYearTickCount) {
-                safe_label_set_text(label, "");
+            if (calendar_ticks) {
+                safe_label_set_text(label, i < tick_count ? tick_text[i] : "");
                 continue;
             }
-            const int64_t tick_epoch = month_ticks ? year_ticks[i].at
-                : (last_tick > 0) ? chart_axis_.first + ((chart_axis_.last - chart_axis_.first) * i) / last_tick
-                                  : chart_axis_.first;
+            const int64_t tick_epoch = (last_tick > 0)
+                ? chart_axis_.first + ((chart_axis_.last - chart_axis_.first) * i) / last_tick
+                : chart_axis_.first;
             if (!format_period_tick(tick_epoch, buf, sizeof(buf))) {
                 LOGE("Charts", "no local date for chart tick %lld", static_cast<long long>(tick_epoch));
                 buf[0] = '\0';
@@ -864,14 +864,14 @@ void UiController::update_graph_time_labels(lv_obj_t *graph_container,
         lv_obj_update_layout(label);
         const lv_coord_t label_w = lv_obj_get_width(label);
         lv_coord_t tick_x = chart_x;
-        if (month_ticks) {
-            if (i >= ChartPeriod::kYearTickCount) {
+        if (calendar_ticks) {
+            if (i >= tick_count) {
                 continue;
             }
             const int64_t span = chart_axis_.last - chart_axis_.first;
             if (chart_w > 1 && span > 0) {
                 tick_x = chart_x + static_cast<lv_coord_t>(
-                    (static_cast<int64_t>(chart_w - 1) * (year_ticks[i].at - chart_axis_.first)) / span);
+                    (static_cast<int64_t>(chart_w - 1) * (tick_at[i] - chart_axis_.first)) / span);
             }
         } else if (chart_w > 1 && last_tick > 0) {
             tick_x = chart_x + static_cast<lv_coord_t>(

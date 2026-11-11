@@ -38,6 +38,125 @@ bool findOnce(const char *text, const char *token, const char *&at) {
     return at && !strstr(at + strlen(token), token);
 }
 
+// One local calendar day, normalised (day 32 of a month is day 1 of the next).
+struct Date {
+    int32_t year = 0;
+    int32_t month = 0;
+    int32_t day = 0;
+};
+
+// Local midnight of `date` (out of range fields roll over) in UTC seconds,
+// and the date it normalised to.
+bool localDayStart(Date date, int64_t &start, Date &normalised) {
+    tm local{};
+    local.tm_year = date.year - kTmYearBase;
+    local.tm_mon = date.month - 1;
+    local.tm_mday = date.day;
+    local.tm_isdst = -1;
+    const time_t epoch = mktime(&local);
+    if (epoch == static_cast<time_t>(-1)) return false;
+    start = static_cast<int64_t>(epoch);
+    normalised = Date{local.tm_year + kTmYearBase, local.tm_mon + 1, local.tm_mday};
+    return true;
+}
+
+// Days since 1970-01-01 of a civil date (H. Hinnant's days_from_civil), so
+// every-n-days labels keep their days as the chart grows.
+int64_t civilDayNumber(const Date &d) {
+    const int64_t y = static_cast<int64_t>(d.year) - (d.month <= 2 ? 1 : 0);
+    const int64_t era = (y >= 0 ? y : y - 399) / 400;
+    const int64_t yoe = y - era * 400;
+    const int64_t mp = (d.month + 9) % 12;
+    const int64_t doy = (153 * mp + 2) / 5 + d.day - 1;
+    const int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+struct SpanStep {
+    SpanUnit unit;
+    int32_t every;
+};
+
+// Shortest first (spanTicks takes the first that fits).
+constexpr SpanStep kSpanSteps[] = {
+    {SpanUnit::Day, 1},    {SpanUnit::Day, 2},    {SpanUnit::Day, 7},    {SpanUnit::Day, 14},
+    {SpanUnit::Month, 1},  {SpanUnit::Month, 2},  {SpanUnit::Month, 3},  {SpanUnit::Month, 4},
+    {SpanUnit::Month, 6},  {SpanUnit::Year, 1},   {SpanUnit::Year, 2},   {SpanUnit::Year, 5},
+    {SpanUnit::Year, 10},  {SpanUnit::Year, 20},  {SpanUnit::Year, 50},  {SpanUnit::Year, 100},
+};
+
+// At least the longest a period of each unit can be (counting every day as
+// a 25 h DST day), so a span holding
+// more than max_count + 1 of them surely has too many labels and is not
+// walked day by day.
+constexpr int64_t kLongestDayS = 25LL * 3600LL;
+constexpr int64_t kLongestMonthS = 31LL * kLongestDayS;
+constexpr int64_t kLongestYearS = 366LL * kLongestDayS;
+
+enum class Collect : uint8_t { Fits, TooMany, Failed };
+
+// The first period of `unit` holding `first`.
+bool firstPeriod(int64_t first, SpanUnit unit, Date &out) {
+    tm local{};
+    if (!LocalDate::localtimeInto(static_cast<time_t>(first), local)) return false;
+    out = Date{local.tm_year + kTmYearBase, local.tm_mon + 1, local.tm_mday};
+    if (unit != SpanUnit::Day) out.day = 1;
+    if (unit == SpanUnit::Year) out.month = 1;
+    return true;
+}
+
+Date nextPeriod(Date d, SpanUnit unit) {
+    switch (unit) {
+        case SpanUnit::Day: ++d.day; break;
+        case SpanUnit::Month: ++d.month; break;
+        case SpanUnit::Year: ++d.year; break;
+    }
+    return d;
+}
+
+bool aligned(const Date &d, const SpanStep &step) {
+    int64_t n = 0;
+    switch (step.unit) {
+        case SpanUnit::Day: n = civilDayNumber(d); break;
+        case SpanUnit::Month: n = static_cast<int64_t>(d.year) * 12 + (d.month - 1); break;
+        case SpanUnit::Year: n = d.year; break;
+    }
+    return ((n % step.every) + step.every) % step.every == 0;
+}
+
+Collect collect(int64_t first, int64_t last, const SpanStep &step, uint8_t max_count, SpanTick *out,
+                uint8_t &count) {
+    const int64_t longest = step.unit == SpanUnit::Day ? kLongestDayS
+                            : step.unit == SpanUnit::Month ? kLongestMonthS
+                                                           : kLongestYearS;
+    if ((last - first) / (longest * step.every) > static_cast<int64_t>(max_count) + 1) return Collect::TooMany;
+    Date d;
+    if (!firstPeriod(first, step.unit, d)) return Collect::Failed;
+    count = 0;
+    for (;;) {
+        int64_t start = 0;
+        int64_t end = 0;
+        Date here;
+        Date after;
+        if (!localDayStart(d, start, here) || !localDayStart(nextPeriod(here, step.unit), end, after) ||
+            end <= start) {
+            return Collect::Failed;
+        }
+        if (start > last) return Collect::Fits;
+        const int64_t middle = start + (end - start) / 2;
+        if (middle >= first && middle <= last && aligned(here, step)) {
+            if (count == max_count) return Collect::TooMany;
+            out[count].unit = step.unit;
+            out[count].year = here.year;
+            out[count].month = here.month;
+            out[count].day = here.day;
+            out[count].at = middle;
+            ++count;
+        }
+        d = after;
+    }
+}
+
 } // namespace
 
 Navigator make(int32_t oldest, int32_t latest, int32_t current) {
@@ -91,6 +210,35 @@ bool yearMonthTicks(int32_t year, MonthTick (&out)[kYearTickCount]) {
         out[i].at = static_cast<int64_t>(start) + (static_cast<int64_t>(end) - static_cast<int64_t>(start)) / 2;
     }
     return true;
+}
+
+bool spanTicks(int64_t first, int64_t last, uint8_t max_count, SpanTick *out, uint8_t &count) {
+    if (!out || max_count == 0 || max_count > kMaxSpanTicks || first > last) return false;
+    for (const SpanStep &step : kSpanSteps) {
+        switch (collect(first, last, step, max_count, out, count)) {
+            case Collect::Fits: return true;
+            case Collect::TooMany: continue;
+            case Collect::Failed: return false;
+        }
+    }
+    return false;
+}
+
+bool formatSpanTick(const SpanTick &tick, char *out, size_t len) {
+    if (!out || len == 0) return false;
+    int written = 0;
+    switch (tick.unit) {
+        case SpanUnit::Day:
+            written = snprintf(out, len, "%02d-%02d", static_cast<int>(tick.month), static_cast<int>(tick.day));
+            break;
+        case SpanUnit::Month:
+            written = snprintf(out, len, "%04d-%02d", static_cast<int>(tick.year), static_cast<int>(tick.month));
+            break;
+        case SpanUnit::Year:
+            written = snprintf(out, len, "%04d", static_cast<int>(tick.year));
+            break;
+    }
+    return written > 0 && static_cast<size_t>(written) < len;
 }
 
 bool formatTitle(const char *title_template, const char *month_name, int32_t year, char *out, size_t len) {
