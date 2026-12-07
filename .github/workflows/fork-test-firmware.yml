@@ -1,0 +1,116 @@
+# FORK-ONLY: this workflow belongs to the zephyern/project_aura fork and is not
+# meant for the upstream repository. Every job is guarded to this fork, so a copy
+# elsewhere does nothing.
+#
+# On every push it runs the native tests, builds both firmware profiles with
+# ESP-IDF 6.1 and publishes the application images (the files the Aura web
+# dashboard's Firmware OTA upload accepts) as a pre-release for that branch:
+# tag fork-test-<branch>, replaced on each push.
+name: Fork test firmware
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-test-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-tests:
+    name: Native tests
+    if: github.repository == 'zephyern/project_aura'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install PlatformIO 6.2.0 where scripts/run_tests.sh expects it
+        run: |
+          python3 -m venv "$HOME/.platformio/penv"
+          "$HOME/.platformio/penv/bin/pip" install --disable-pip-version-check platformio==6.2.0
+      - name: Run every native test environment
+        run: scripts/run_tests.sh
+
+  firmware:
+    name: Firmware ${{ matrix.profile }}
+    if: github.repository == 'zephyern/project_aura'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      # Official Espressif image for the ESP-IDF v6.1 release tag, pinned by digest.
+      image: espressif/idf:v6.1@sha256:81893c71bb5e570088901f21def8684c25cd2a9020281bd01b843a7655edb18c
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: 4_3
+            target: aura-aq-v1
+            slug: 4_3
+          - profile: 7_dual_i2c
+            target: aura-aq-7-v1
+            slug: 7-dual-i2c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Trust the checkout for the build ID's git calls
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Build
+        shell: bash
+        run: scripts/build_idf.sh --profile "${{ matrix.profile }}" --idf-path "$IDF_PATH" --jobs 4
+      - name: Check the OTA hardware target and flavor
+        shell: bash
+        run: |
+          python3 tools/ota_image_identity.py "build-idf-${{ matrix.profile }}/aura_aq.bin" \
+            --expected-target "${{ matrix.target }}" --expected-flavor production
+      - name: Name the dashboard OTA file
+        shell: bash
+        run: |
+          short_sha="$(git rev-parse --short=7 HEAD)"
+          mkdir -p out
+          cp "build-idf-${{ matrix.profile }}/aura_aq.bin" \
+            "out/project_aura_${{ matrix.slug }}_${short_sha}_ota_firmware.bin"
+          (cd out && sha256sum ./*.bin > "project_aura_${{ matrix.slug }}_${short_sha}.sha256")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: firmware-${{ matrix.profile }}
+          path: out/
+          if-no-files-found: error
+
+  release:
+    name: Branch pre-release
+    if: github.repository == 'zephyern/project_aura'
+    needs: [native-tests, firmware]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: firmware-*
+          path: out
+          merge-multiple: true
+      - name: Replace this branch's pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          tag="fork-test-$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9._-' '-')"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release delete "$tag" --cleanup-tag --yes
+          fi
+          {
+            echo "Untested-on-device development build of branch \`$BRANCH\` at $SHA."
+            echo
+            echo "Upload the file for your display in the Aura web dashboard: System > Firmware OTA."
+            echo "- 7-inch: project_aura_7-dual-i2c_*_ota_firmware.bin"
+            echo "- 4.3-inch: project_aura_4_3_*_ota_firmware.bin"
+            echo
+            echo "SHA-256 sums are in the .sha256 files."
+          } > notes.md
+          gh release create "$tag" out/* --target "$SHA" --prerelease \
+            --title "Test firmware: $BRANCH" --notes-file notes.md
