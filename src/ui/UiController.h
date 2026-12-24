@@ -21,6 +21,7 @@
 #include "ui/ChartPlot.h"
 #include "ui/ChartPeriod.h"
 #include "ui/LongChartSeries.h"
+#include "ui/MultiChartSelection.h"
 #include <vector>
 #include "web/WebUiBridge.h"
 #include <lvgl.h>
@@ -324,6 +325,7 @@ private:
     void on_long_range_event(lv_event_t *e);
     void open_period_navigator(LongRange range);
     void step_chart_period(ChartPeriod::Step step);
+    void read_recent_samples(ChartsHistory::Metric metric, uint16_t points, std::vector<ChartPlot::Sample> &out) const;
     uint16_t period_line_points(LongRange range) const;
     bool period_layout(LongRange range, LongChartSeries::Layout &layout) const;
     PeriodChartStatus load_period_chart(LongRange range, int metric_id);
