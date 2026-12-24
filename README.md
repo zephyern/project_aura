@@ -17,6 +17,7 @@ here was photographed on a real panel.
 | `band-24h-before-after.png`, `band-24h-zoom.png` | Faded min/max band on the 24h chart |
 | `month-hourly-band.png` | Month chart with an hourly band |
 | `month-daily-band.png` | Month chart with a daily low/high band |
+| `month-daily-steps-20261224.png` | Month chart with the daily low/high band in day-wide steps |
 | `year-chart.png` | Year chart |
 | `lifetime-chart.png` | Lifetime chart |
 | `multi-sensor-chart.png` | Full-screen multi-sensor chart |
