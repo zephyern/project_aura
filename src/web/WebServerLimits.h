@@ -7,7 +7,7 @@
 
 namespace WebServerLimits {
 
-constexpr size_t kHttpServerMaxUriHandlers = 48;
+constexpr size_t kHttpServerMaxUriHandlers = 49;
 constexpr size_t kMaxRequestBodyBytes = 64UL * 1024UL;
 constexpr size_t kMaxMultipartBoundaryBytes = 128;
 constexpr size_t kMaxMultipartHeaderLineBytes = 1024;

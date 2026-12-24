@@ -9,7 +9,7 @@ class WebServerBackend;
 
 namespace WebRouteRegistry {
 
-constexpr size_t kUriRouteCount = 46;
+constexpr size_t kUriRouteCount = 49;
 constexpr const char *kOtaPreparePath = "/api/ota/prepare";
 constexpr const char *kOtaUploadPath = "/api/ota";
 
