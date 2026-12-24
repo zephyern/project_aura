@@ -27,3 +27,6 @@ here was photographed on a real panel.
 | `chart-hold-hint.png` | "Hold chart to compare" hint after a tap on a chart |
 | `year-chart-every-second-month.png` | Year chart labels on every second month, before and after |
 | `value-axis-24h-before-after.png`, `value-axis-month-before-after.png`, `value-axis-two-line-before-after.png` | Value labels and pinned MAX/MIN/NOW tags on the sensor charts |
+| `value-axis-24h-tags-clear-before-after.png`, `value-axis-month-tags-clear-before-after.png`, `value-axis-two-line-tags-clear-before-after.png` | MAX/MIN/NOW tags kept off the line with solid backgrounds, before and after |
+| `hold-hint-clear-of-tags-before-after.png` | "Hold chart to compare" hint and the MAX tag kept apart, before and after |
+| `lifetime-labels-before-after.png` | Lifetime chart labels, one per period with no skips, before and after |
