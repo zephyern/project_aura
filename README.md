@@ -24,3 +24,6 @@ here was photographed on a real panel.
 | `split-card-before-after.png`, `split-card-states.png`, `split-card-weather-on.png` | Indoor/outdoor split temperature card |
 | `split-card-chart-24h.png`, `split-card-chart-month.png` | Temperature chart with the outdoor line |
 | `more-settings-header.png`, `more-settings-with-pill.png`, `more-page.png` | The MORE settings page |
+| `chart-hold-hint.png` | "Hold chart to compare" hint after a tap on a chart |
+| `year-chart-every-second-month.png` | Year chart labels on every second month, before and after |
+| `value-axis-24h-before-after.png`, `value-axis-month-before-after.png`, `value-axis-two-line-before-after.png` | Value labels and pinned MAX/MIN/NOW tags on the sensor charts |
