@@ -70,7 +70,9 @@ How it is built:
   `draw_series_line`: `x = (w * i) / (count - 1)`, values clamped to the axis range), joins
   neighbouring points by straight lines like the chart line, takes the union of all spans
   that fall in the same pixel column, and merges equal neighbouring columns into one
-  rectangle. It reports `Drawn`, `Empty`, `BadFrame` or `BadPoint`; the UI logs the last two
+  rectangle. Band points may lie beyond the line's first or last point (a long range whose
+  band slots are finer than its line slots); the band is cut at the chart's first and last
+  pixel column, as LVGL clips the line. It reports `Drawn`, `Empty`, `BadFrame` or `BadPoint`; the UI logs the last two
   as an error, once per chart refresh.
 - `UiController` keeps one transparent overlay object, placed directly below the visible
   chart (above the zone colours, below the chart's own background tint, grid and line) and
