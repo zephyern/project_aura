@@ -84,4 +84,16 @@ void plotBand(const Sample *samples, size_t count, int64_t pos_first, int64_t po
     if (any) widen(stats, band_min, band_max);
 }
 
+void widenSpan(Span &span, bool has_values, float scale_min, float scale_max) {
+    if (!has_values) return;
+    if (!span.valid) {
+        span.valid = true;
+        span.min = scale_min;
+        span.max = scale_max;
+        return;
+    }
+    if (scale_min < span.min) span.min = scale_min;
+    if (scale_max > span.max) span.max = scale_max;
+}
+
 } // namespace ChartPlot
