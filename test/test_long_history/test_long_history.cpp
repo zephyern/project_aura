@@ -30,6 +30,10 @@ constexpr uint32_t kQ = QuarterHourRow::kQuarterSeconds;
 constexpr uint32_t kH = 3600;
 constexpr const char *kNewYork = "EST5EDT,M3.2.0,M11.1.0";
 constexpr const char *kDays = "/aura/history/days/2026.csv";
+constexpr const char *kQ8 = "/aura/history/15min/2026/11/2026-11-08.csv";
+constexpr const char *kQ9 = "/aura/history/15min/2026/11/2026-11-09.csv";
+constexpr const char *kQ10 = "/aura/history/15min/2026/11/2026-11-10.csv";
+constexpr const char *kHourly = "/aura/history/hourly/2026-11.csv";
 constexpr const char *kHeader = "date,metric,unit,min,min_time,max,max_time,sample_count\n";
 constexpr int TEMP = ChartsHistory::METRIC_TEMPERATURE;
 constexpr int PRESSURE = ChartsHistory::METRIC_PRESSURE;
@@ -65,6 +69,31 @@ void writeQuarters(uint32_t from, uint32_t to) {
     }
 }
 
+std::vector<QuarterHourRow::Row> g_rows;
+bool collectRow(const QuarterHourRow::Row &row, size_t, void *) {
+    g_rows.push_back(row);
+    return true;
+}
+std::vector<QuarterHourRow::Row> quarters(SdCardManager &sd, const char *path) {
+    g_rows.clear();
+    LongHistoryFiles::ReadStats st;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistoryFiles::ReadResult::Read),
+                      static_cast<int>(LongHistoryFiles::readQuarterFile(sd, path, &collectRow, nullptr, st)));
+    return g_rows;
+}
+std::vector<QuarterHourRow::SpanRow> g_spans;
+bool collectSpan(const QuarterHourRow::SpanRow &row, size_t, void *) {
+    g_spans.push_back(row);
+    return true;
+}
+std::vector<QuarterHourRow::SpanRow> spans(SdCardManager &sd, const char *path) {
+    g_spans.clear();
+    LongHistoryFiles::ReadStats st;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistoryFiles::ReadResult::Read),
+                      static_cast<int>(LongHistoryFiles::readSpanFile(sd, path, &collectSpan, nullptr, st)));
+    return g_spans;
+}
+
 bool collectText(const char *text, size_t len, void *context) {
     static_cast<std::string *>(context)->append(text, len);
     return true;
@@ -80,6 +109,13 @@ struct Rig {
         history.setEnabled(true);
     }
 };
+
+const LongHistory::OpResult *find(const LongHistory::OpResults &r, const char *path) {
+    for (const auto &item : r.items) {
+        if (item.path == path) return &item;
+    }
+    return nullptr;
+}
 
 } // namespace
 
@@ -167,9 +203,95 @@ void test_second_pass_with_the_limit_matches_the_first() {
     TEST_ASSERT_EQUAL_UINT32(first_bytes, second_bytes);
 }
 
+void test_clear_all_removes_every_group_and_the_old_daily_file() {
+    writeQuarters(kNov8, kNov10 + 6 * kH);
+    g_root->write("/aura/history/daily.csv", kHeader);
+    g_root->write("/aura/history/current_day.a.bin", "x");
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(kNov10 + 6 * kH), true);
+    TEST_ASSERT_TRUE(g_root->exists(kHourly));
+    TEST_ASSERT_TRUE(g_root->exists(kDays));
+    char first[16] = {};
+    TEST_ASSERT_TRUE(rig.history.firstDay(first, sizeof(first)));
+    TEST_ASSERT_EQUAL_STRING("2026-11-07", first);
+
+    LongHistory::OpResults r;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Done), static_cast<int>(rig.history.clearAll(r)));
+    TEST_ASSERT_TRUE(r.ok());
+    const char *groups[] = {"/aura/history/15min", "/aura/history/hourly", "/aura/history/days",
+                            "/aura/history/weeks"};
+    for (const char *g : groups) {
+        const LongHistory::OpResult *item = find(r, g);
+        TEST_ASSERT_NOT_NULL(item);
+        TEST_ASSERT_TRUE(item->ok);
+        TEST_ASSERT_FALSE(g_root->exists(g));
+    }
+    TEST_ASSERT_TRUE(find(r, "/aura/history/daily.csv")->removed);
+    TEST_ASSERT_TRUE(find(r, "/aura/history/current_day.a.bin")->removed);
+    TEST_ASSERT_FALSE(find(r, "/aura/history/current_day.b.bin")->existed);
+    TEST_ASSERT_TRUE(find(r, "/aura/history/current_day.b.bin")->ok);
+    TEST_ASSERT_FALSE(g_root->exists("/aura/history/daily.csv"));
+    TEST_ASSERT_FALSE(rig.history.firstDay(first, sizeof(first)));
+}
+
+void test_failed_removal_is_reported() {
+    g_root->write("/aura/history/15min", "x"); // a file where the directory is expected
+    Rig rig;
+    LongHistory::OpResults r;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Done), static_cast<int>(rig.history.clearAll(r)));
+    TEST_ASSERT_FALSE(r.ok());
+    TEST_ASSERT_FALSE(find(r, "/aura/history/15min")->ok);
+    TEST_ASSERT_TRUE(find(r, "/aura/history/hourly")->ok); // the other groups are still attempted
+}
+
+void test_clear_today_cuts_only_today_across_two_utc_files() {
+    // Now: Nov 10 02:00Z = Nov 9 21:00 in New York; today began Nov 9 05:00Z.
+    const uint32_t now = kNov10 + 2 * kH;
+    const uint32_t midnight = kNov9 + 5 * kH;
+    writeQuarters(kNov8, now);
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(now), true);
+    const std::string before8 = g_root->read(kQ8);
+
+    LongHistory::OpResults r;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Done),
+                      static_cast<int>(rig.history.clearToday(static_cast<time_t>(now), r)));
+    TEST_ASSERT_TRUE(r.ok());
+    TEST_ASSERT_TRUE(find(r, kQ9)->removed);
+    TEST_ASSERT_TRUE(find(r, kQ10)->removed);
+    TEST_ASSERT_NULL(find(r, kQ8)); // not touched, not listed
+    TEST_ASSERT_EQUAL_STRING(before8.c_str(), g_root->read(kQ8).c_str());
+    const auto nov9 = quarters(rig.sd, kQ9);
+    TEST_ASSERT_EQUAL_UINT32(5 * 4, nov9.size());
+    TEST_ASSERT_EQUAL_UINT32(midnight - kQ, nov9.back().start_epoch);
+    TEST_ASSERT_EQUAL_UINT32(0, quarters(rig.sd, kQ10).size());
+
+    // Summaries keep everything before midnight and are rebuilt up to it.
+    rig.history.poll(static_cast<time_t>(now), true);
+    const auto hours = spans(rig.sd, kHourly);
+    TEST_ASSERT_EQUAL_UINT32(midnight, hours.back().end_epoch);
+    TEST_ASSERT_EQUAL_UINT32(kNov8, hours.front().start_epoch);
+    const auto days = spans(rig.sd, kDays);
+    TEST_ASSERT_EQUAL_UINT32(midnight, days.back().end_epoch);
+    uint32_t key = 0, samples = 0;
+    TEST_ASSERT_FALSE(rig.history.currentDay(key, samples)); // today is empty again
+}
+
+void test_operations_refused_when_off() {
+    Rig rig;
+    rig.history.setEnabled(false);
+    LongHistory::OpResults r;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Off), static_cast<int>(rig.history.clearAll(r)));
+    TEST_ASSERT_TRUE(r.items.empty());
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_daily_csv_uses_the_upstream_format);
     RUN_TEST(test_second_pass_with_the_limit_matches_the_first);
+    RUN_TEST(test_clear_all_removes_every_group_and_the_old_daily_file);
+    RUN_TEST(test_failed_removal_is_reported);
+    RUN_TEST(test_clear_today_cuts_only_today_across_two_utc_files);
+    RUN_TEST(test_operations_refused_when_off);
     return UNITY_END();
 }

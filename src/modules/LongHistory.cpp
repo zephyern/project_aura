@@ -121,6 +121,13 @@ uint32_t largestCount(const QuarterHourRow::SpanRow &row) {
     return n;
 }
 
+const char *treeGroups[] = {
+    LongHistoryFiles::kQuarterRoot,
+    LongHistoryFiles::kHourlyRoot,
+    LongHistoryFiles::kDailyRoot,
+    LongHistoryFiles::kWeeklyRoot,
+};
+
 } // namespace
 
 LongHistory::Lock::Lock(const LongHistory &owner, uint32_t timeout_ms) : owner_(owner), locked_(false) {
@@ -296,4 +303,120 @@ bool LongHistory::firstDay(char *out, size_t len) const {
     if (!recordDayKey(first.row, day_key)) return false;
     LocalDate::formatDayKey(day_key, out, len);
     return true;
+}
+
+bool LongHistory::OpResults::ok() const {
+    for (const OpResult &r : items) {
+        if (!r.ok) return false;
+    }
+    return true;
+}
+
+void LongHistory::OpResults::add(const char *path, bool existed, bool removed, bool ok) {
+    OpResult r;
+    r.path = path;
+    r.existed = existed;
+    r.removed = removed;
+    r.ok = ok;
+    items.push_back(r);
+}
+
+LongHistory::OpStatus LongHistory::beginOp() {
+    Lock lock(*this, kWebLockTimeoutMs);
+    if (!lock.locked() || op_running_) return OpStatus::Busy;
+    if (!enabled_) return OpStatus::Off;
+    op_running_ = true;
+    setWritersEnabled(false); // drops every in-memory quarter, hour, day and week
+    return OpStatus::Done;
+}
+
+void LongHistory::endOp() {
+    // The main loop holds the lock only for one poll; wait for it.
+    for (;;) {
+        Lock lock(*this, kWebLockTimeoutMs);
+        if (!lock.locked()) {
+            LOGW(kTag, "waiting for the long-term history lock to finish an operation");
+            continue;
+        }
+        op_running_ = false;
+        setWritersEnabled(enabled_); // prepares and rebuilds from the files left
+        return;
+    }
+}
+
+LongHistory::OpStatus LongHistory::clearAll(OpResults &results) {
+    results = OpResults{};
+    const OpStatus begun = beginOp();
+    if (begun != OpStatus::Done) return begun;
+    for (const char *root : treeGroups) {
+        const LongHistoryFiles::TreeRemoveResult r = LongHistoryFiles::removeTree(storage_, root);
+        results.add(root, r != LongHistoryFiles::TreeRemoveResult::Absent,
+                    r == LongHistoryFiles::TreeRemoveResult::Removed,
+                    r != LongHistoryFiles::TreeRemoveResult::Failed);
+    }
+    // The upstream daily history is not running while our log is on; its
+    // files are removed too, so "ALL long-term history" is true (Q-D).
+    const char *upstream[] = {DailyExtremaHistory::kDailyCsvPath, DailyExtremaHistory::kStatePathA,
+                              DailyExtremaHistory::kStatePathB, DailyExtremaHistory::kLegacyStatePath};
+    for (const char *path : upstream) {
+        bool exists = false;
+        size_t size = 0;
+        const bool checked = storage_.fileInfo(path, exists, size);
+        const bool ok = checked && (!exists || storage_.removeFile(path));
+        results.add(path, exists, exists && ok, ok);
+    }
+    endOp();
+    if (!results.ok()) LOGE(kTag, "clear history: some files could not be removed");
+    return OpStatus::Done;
+}
+
+LongHistory::OpStatus LongHistory::clearToday(time_t now, OpResults &results) {
+    results = OpResults{};
+    SummaryLevel::Bucket today;
+    const uint32_t quarter = static_cast<uint32_t>(now) / QuarterHourRow::kQuarterSeconds *
+                             QuarterHourRow::kQuarterSeconds;
+    if (!daily_level_.bucketFor(quarter, today)) return OpStatus::NoTime;
+    const OpStatus begun = beginOp();
+    if (begun != OpStatus::Done) return begun;
+    const uint32_t cut = today.start;
+    // Every file that can hold something from [cut, now]: the 15-minute files
+    // of the (up to two) UTC days, and each level's file at both ends.
+    std::vector<std::pair<String, bool>> files; // path, span
+    auto addFile = [&files](const char *path, bool span) {
+        for (const auto &f : files) {
+            if (f.first == path) return;
+        }
+        files.emplace_back(String(path), span);
+    };
+    const uint32_t ends[] = {cut, quarter};
+    for (uint32_t t : ends) {
+        uint32_t utc_day = 0;
+        char path[LongHistoryFiles::kPathCapacity];
+        if (!LocalDate::utcDayKey(static_cast<time_t>(t), utc_day) ||
+            !LongHistoryFiles::quarterFilePath(utc_day, path)) {
+            results.add("/aura/history/15min", false, false, false);
+            continue;
+        }
+        addFile(path, false);
+        const SummaryLevel *levels[] = {&hourly_level_, &daily_level_, &weekly_level_};
+        for (const SummaryLevel *level : levels) {
+            SummaryLevel::Bucket b;
+            if (level->bucketFor(t, b)) addFile(b.path, true);
+        }
+    }
+    // Coarser week levels are folded from w1; a w1 record cut here may already
+    // be in one, so they are cut too and refolded by the next ladder update.
+    for (uint32_t weeks = 2; weeks <= WeeklySummary::kMaxLevelWeeks; weeks *= 2) {
+        char path[LongHistoryFiles::kPathCapacity];
+        if (LongHistoryFiles::weeklyFilePath(weeks, path)) addFile(path, true);
+    }
+    for (const auto &f : files) {
+        const LongHistoryFiles::CutResult r = LongHistoryFiles::cutRowsFrom(storage_, f.first.c_str(), f.second, cut);
+        if (r == LongHistoryFiles::CutResult::Absent) continue;
+        results.add(f.first.c_str(), true, r == LongHistoryFiles::CutResult::Cut,
+                    r != LongHistoryFiles::CutResult::Failed);
+    }
+    endOp();
+    if (!results.ok()) LOGE(kTag, "delete today: some files could not be cut");
+    return OpStatus::Done;
 }
