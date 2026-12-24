@@ -50,6 +50,8 @@ lv_obj_t *UiEventBinder::screenRootById(int screen_id) {
             return objects.page_diag;
         case SCREEN_ID_PAGE_MULTI_CHART:
             return objects.page_multi_chart;
+        case SCREEN_ID_PAGE_SETTINGS_MORE:
+            return objects.page_settings_more;
         default:
             return nullptr;
     }
@@ -262,6 +264,9 @@ void UiEventBinder::bindAvailableEvents(UiController &owner, int screen_id) {
         {objects.btn_hum_offset_minus, UiController::on_hum_offset_minus_cb, LV_EVENT_CLICKED},
         {objects.btn_hum_offset_plus, UiController::on_hum_offset_plus_cb, LV_EVENT_CLICKED},
         {objects.btn_diag, UiController::on_diag_event_cb, LV_EVENT_CLICKED},
+        {objects.btn_settings_more, UiController::on_settings_more_event_cb, LV_EVENT_CLICKED},
+        {objects.btn_more_back, UiController::on_settings_more_back_event_cb, LV_EVENT_CLICKED},
+        {objects.btn_more_card_full, UiController::on_more_card_full_event_cb, LV_EVENT_CLICKED},
         {objects.log_status, UiController::on_diag_event_cb, LV_EVENT_CLICKED},
         {objects.btn_diag_clear, UiController::on_diag_clear_event_cb, LV_EVENT_CLICKED},
         {objects.btn_diag_back, UiController::on_diag_back_event_cb, LV_EVENT_CLICKED},
@@ -474,6 +479,18 @@ void UiEventBinder::bindAvailableEvents(UiController &owner, int screen_id) {
                             reinterpret_cast<void *>(static_cast<uintptr_t>(UiController::kMultiRanges[i].range)));
     }
 
+    // The MORE page switches share one callback; user data carries the
+    // FeatureSettings::Switch.
+    for (size_t i = 0; i < UiController::kMoreSwitchCount; ++i) {
+        lv_obj_t *btn = objects.*UiController::kMoreSwitches[i].button;
+        if (!objectBelongsToScreen(btn, screen_root)) {
+            continue;
+        }
+        lv_obj_remove_event_cb(btn, UiController::on_more_switch_event_cb);
+        lv_obj_add_event_cb(btn, UiController::on_more_switch_event_cb, LV_EVENT_VALUE_CHANGED,
+                            reinterpret_cast<void *>(static_cast<uintptr_t>(UiController::kMoreSwitches[i].which)));
+    }
+
     // Holding a sensor chart opens the multi-sensor chart and a tap shows the
     // "Hold chart to compare" hint (charts.multi_enabled).
     for (size_t i = 0; i < UiController::kInfoChartCount; ++i) {
@@ -561,6 +578,12 @@ void UiEventBinder::applyToggleStylesForAvailableObjects(UiController &owner, in
         objects.btn_multi_chart_range_3h,
         objects.btn_multi_chart_range_24h,
         objects.btn_multi_chart_lines,
+        objects.btn_more_history_log,
+        objects.btn_more_chart_band,
+        objects.btn_more_month,
+        objects.btn_more_year,
+        objects.btn_more_lifetime,
+        objects.btn_more_weather,
         objects.btn_pm25_info,
         objects.btn_pm4_info,
         objects.btn_pm10_info,

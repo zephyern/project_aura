@@ -27,7 +27,8 @@ enum ScreensEnum {
     SCREEN_ID_PAGE_FW_UPDATE = 14,
     SCREEN_ID_PAGE_DIAG = 15,
     SCREEN_ID_PAGE_MULTI_CHART = 16,
-    _SCREEN_ID_LAST = 16
+    SCREEN_ID_PAGE_SETTINGS_MORE = 17,
+    _SCREEN_ID_LAST = 17
 };
 
 typedef struct _objects_t {
@@ -47,6 +48,7 @@ typedef struct _objects_t {
     lv_obj_t *page_fw_update;
     lv_obj_t *page_diag;
     lv_obj_t *page_multi_chart;
+    lv_obj_t *page_settings_more;
     lv_obj_t *label_boot_ver;
     lv_obj_t *background_boot_diag;
     lv_obj_t *btn_diag_continue;
@@ -298,6 +300,8 @@ typedef struct _objects_t {
     lv_obj_t *container_web_page_text_off;
     lv_obj_t *container_settings_header;
     lv_obj_t *label_settings_title;
+    lv_obj_t *btn_settings_more;
+    lv_obj_t *label_btn_settings_more;
     lv_obj_t *btn_back;
     lv_obj_t *label_btn_back;
     lv_obj_t *wifi_status_icon_1;
@@ -1090,6 +1094,29 @@ typedef struct _objects_t {
     lv_obj_t *label_btn_multi_chart_lines;
     lv_obj_t *btn_multi_chart_back;
     lv_obj_t *label_btn_multi_chart_back;
+    lv_obj_t *background_more;
+    lv_obj_t *label_more_history_caption;
+    lv_obj_t *btn_more_history_log;
+    lv_obj_t *label_btn_more_history_log;
+    lv_obj_t *btn_more_card_full;
+    lv_obj_t *label_btn_more_card_full;
+    lv_obj_t *label_more_restart;
+    lv_obj_t *label_more_charts_caption;
+    lv_obj_t *btn_more_chart_band;
+    lv_obj_t *label_btn_more_chart_band;
+    lv_obj_t *btn_more_month;
+    lv_obj_t *label_btn_more_month;
+    lv_obj_t *btn_more_year;
+    lv_obj_t *label_btn_more_year;
+    lv_obj_t *btn_more_lifetime;
+    lv_obj_t *label_btn_more_lifetime;
+    lv_obj_t *btn_more_weather;
+    lv_obj_t *label_btn_more_weather;
+    lv_obj_t *label_more_web_only;
+    lv_obj_t *container_more_header;
+    lv_obj_t *label_more_title;
+    lv_obj_t *btn_more_back;
+    lv_obj_t *label_btn_more_back;
 } objects_t;
 
 extern objects_t objects;
@@ -1141,6 +1168,9 @@ void tick_screen_page_diag();
 
 void create_screen_page_multi_chart();
 void tick_screen_page_multi_chart();
+
+void create_screen_page_settings_more();
+void tick_screen_page_settings_more();
 
 void tick_screen_by_id(enum ScreensEnum screenId);
 void tick_screen(int screen_index);

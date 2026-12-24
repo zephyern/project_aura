@@ -132,12 +132,14 @@ def checks(root: Path) -> list[FontCheck]:
     # The en dash of the long-term history alerts and the month/year arrows
     # around the chart title (docs/LONG_HISTORY.md), both in the 18 px font.
     history_glyphs = (0x2013, 0x2039, 0x203A)
+    # The arrow on the Settings header's MORE button (14 px).
+    more_glyphs = (0x203A,)
     return [
         FontCheck(
             fonts / f"ui_font_jet_reg_{size}.c",
             latin_strings,
             full_table=(size == 18),
-            extra=history_glyphs if size == 18 else (),
+            extra=history_glyphs if size == 18 else more_glyphs,
         )
         for size in (14, 18)
     ] + [

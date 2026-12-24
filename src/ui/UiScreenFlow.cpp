@@ -69,6 +69,8 @@ void UiScreenFlow::processPendingScreen(UiController &owner, uint32_t now_ms) {
                 owner.data_dirty = true;
             } else if (owner.current_screen_id == SCREEN_ID_PAGE_MULTI_CHART) {
                 owner.enter_multi_chart();
+            } else if (owner.current_screen_id == SCREEN_ID_PAGE_SETTINGS_MORE) {
+                owner.sync_settings_more();
             } else if (owner.current_screen_id == SCREEN_ID_PAGE_CLOCK) {
                 owner.datetime_ui_dirty = true;
                 owner.clock_ui_dirty = true;

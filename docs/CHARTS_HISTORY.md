@@ -39,7 +39,10 @@ During a firmware update it answers 503. A failed save answers 500. On success i
 the saved values in the same shape as the GET.
 
 The dashboard's System tab has a **Device Charts** group with one checkbox per setting and
-a **Save chart settings** button. There is no switch on the device itself.
+a **Save chart settings** button. The band and the Month, Year and Lifetime ranges also
+have switches on the device (Settings › MORE ›, [SETTINGS_MORE.md](SETTINGS_MORE.md));
+both save through `FeatureSettings`, so they change the same stored setting. The
+multi-sensor chart switch is on the web page only.
 
 Host tests: `test/test_web_charts_settings_api_utils`, `test/test_storage_manager_save`
 (save, reload, rollback), `test/test_web_route_registry`,

@@ -29,6 +29,7 @@
 #include <lvgl.h>
 #include "modules/SensorManager.h"
 #include "modules/TimeManager.h"
+#include "modules/FeatureSettings.h"
 #include "modules/WeatherManager.h"
 #include "ui/UiOutdoorTemp.h"
 
@@ -393,6 +394,25 @@ private:
     void place_multi_axis_labels(MultiChartSelection::Axis axis, const MultiAxisFit &fit);
     lv_obj_t *add_multi_series_chip(lv_obj_t *parent, size_t index, lv_event_cb_t cb);
     void update_multi_chart_texts();
+    // The MORE settings page (second Settings page): on-device switches for
+    // the optional features, saved through FeatureSettings like the web page.
+    struct MoreSwitch {
+        lv_obj_t *objects_t::*button;
+        FeatureSettings::Switch which;
+    };
+    static const MoreSwitch kMoreSwitches[];
+    static const size_t kMoreSwitchCount;
+    FeatureSettings::Targets feature_targets();
+    void on_settings_more(lv_event_t *e);
+    void on_settings_more_back(lv_event_t *e);
+    void on_more_switch(lv_event_t *e);
+    void on_more_card_full(lv_event_t *e);
+    void sync_settings_more();
+    void update_settings_more_texts();
+    static void on_settings_more_event_cb(lv_event_t *e);
+    static void on_settings_more_back_event_cb(lv_event_t *e);
+    static void on_more_switch_event_cb(lv_event_t *e);
+    static void on_more_card_full_event_cb(lv_event_t *e);
     void read_recent_samples(ChartsHistory::Metric metric, uint16_t points, std::vector<ChartPlot::Sample> &out) const;
     uint16_t period_line_points(LongRange range) const;
     bool period_layout(LongRange range, LongChartSeries::Layout &layout) const;
