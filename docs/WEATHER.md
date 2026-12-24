@@ -71,9 +71,10 @@ owner put it. With the setting off the card is exactly the original one.
   each in its line's colour. Both lines are drawn on every range (1h/3h/24h, and month, year and
   lifetime when those are on) and share the range choice. When the chart band
   is on, each line gets its own faded low/high band in its line's colour. The
-  MIN/NOW/MAX badges show both values, indoor first and outdoor second, each
-  in its line's colour (a line with no data shows `--`). The comfort zones
-  describe the indoor line only.
+  value labels on the left are in the indoor unit, which both lines share.
+  Each line has its own MAX/MIN/NOW tags in its line's colour, pinned to its
+  own points ([CHARTS_HISTORY.md](CHARTS_HISTORY.md), "Value axis"); a line
+  with no data shows `--`. The comfort zones describe the indoor line only.
 - Outdoor temperature is not in the multi-sensor chart yet.
 - The on/off switch is on the web page and on the device (Settings › MORE ›,
   [SETTINGS_MORE.md](SETTINGS_MORE.md)); both change the same stored setting.

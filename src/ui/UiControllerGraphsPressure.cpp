@@ -113,48 +113,14 @@ void UiController::update_pressure_info_graph() {
     const float fallback_pressure = pressure_to_display(1013.0f);
     float scale_min = has_values ? stats.scale_min : fallback_pressure;
     float scale_max = has_values ? stats.scale_max : fallback_pressure;
-    float scale_span = scale_max - scale_min;
-    const float min_span = pressure_display_uses_inhg() ? 0.06f : 2.0f;
-    if (!std::isfinite(scale_span) || scale_span < min_span) {
-        scale_span = min_span;
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = pressure_display_uses_inhg() ? 0.06f : 2.0f;
+    axis_limits.point_scale = point_scale;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_pressure_info, scale_min, scale_max, axis_limits,
+                          pressure_display_unit(), vertical_divisions, axis)) {
+        return;
     }
-
-    float step = graph_nice_step(scale_span / 4.0f);
-    if (!std::isfinite(step) || step <= 0.0f) {
-        step = pressure_display_uses_inhg() ? 0.02f : 0.5f;
-    }
-
-    float y_min_f = floorf((scale_min - (step * 0.9f)) / step) * step;
-    float y_max_f = ceilf((scale_max + (step * 0.9f)) / step) * step;
-    if ((y_max_f - y_min_f) < (step * 2.0f)) {
-        y_min_f -= step;
-        y_max_f += step;
-    }
-    if (!std::isfinite(y_min_f) || !std::isfinite(y_max_f) || y_max_f <= y_min_f) {
-        const float center = std::isfinite(latest_p) ? latest_p : fallback_pressure;
-        y_min_f = center - min_span;
-        y_max_f = center + min_span;
-    }
-
-    lv_coord_t y_min = static_cast<lv_coord_t>(floorf(y_min_f * point_scale));
-    lv_coord_t y_max = static_cast<lv_coord_t>(ceilf(y_max_f * point_scale));
-    if (y_max <= y_min) {
-        const lv_coord_t scaled_step = static_cast<lv_coord_t>(lroundf(step * point_scale));
-        y_max = static_cast<lv_coord_t>(y_min + (scaled_step > 0 ? scaled_step : 1));
-    }
-
-    int32_t horizontal_divisions = static_cast<int32_t>(lroundf((y_max_f - y_min_f) / step));
-    if (horizontal_divisions < 3) {
-        horizontal_divisions = 3;
-    }
-    if (horizontal_divisions > 12) {
-        horizontal_divisions = 12;
-    }
-
-    lv_chart_set_div_line_count(objects.chart_pressure_info,
-                                static_cast<uint8_t>(horizontal_divisions),
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_pressure_info, LV_CHART_AXIS_PRIMARY_Y, y_min, y_max);
 
     if (has_values) {
         if (!std::isfinite(latest_p)) {
@@ -164,6 +130,7 @@ void UiController::update_pressure_info_graph() {
     } else {
         update_pressure_graph_overlays(false, fallback_pressure, fallback_pressure, fallback_pressure);
     }
+    pin_graph_tags(objects.chart_pressure_info, pressure_graph_label_min_, pressure_graph_label_now_, pressure_graph_label_max_);
     update_pressure_time_labels();
 
     lv_chart_refresh(objects.chart_pressure_info);

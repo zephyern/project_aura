@@ -134,19 +134,14 @@ void UiController::update_voc_info_graph() {
 
     float scale_min = has_values ? stats.scale_min : 100.0f;
     float scale_max = has_values ? stats.scale_max : 100.0f;
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = 100.0f;
-    axis_config.min_span = 80.0f;
-    axis_config.fallback_half_span = 80.0f;
-    axis_config.fallback_step = 25.0f;
-    axis_config.point_scale = 1.0f;
-    axis_config.clamp_min_zero = false;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_voc, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_voc_info,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_voc_info, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = 80.0f;
+    axis_limits.point_scale = 1.0f;
+    axis_limits.floor_zero = false;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_voc_info, scale_min, scale_max, axis_limits, "idx", vertical_divisions, axis)) {
+        return;
+    }
     update_voc_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -157,6 +152,7 @@ void UiController::update_voc_info_graph() {
     } else {
         update_voc_graph_overlays(false, 100.0f, 100.0f, 100.0f);
     }
+    pin_graph_tags(objects.chart_voc_info, voc_graph_label_min_, voc_graph_label_now_, voc_graph_label_max_);
     update_voc_time_labels();
 
     lv_chart_refresh(objects.chart_voc_info);
@@ -271,19 +267,14 @@ void UiController::update_nox_info_graph() {
 
     float scale_min = has_values ? stats.scale_min : 50.0f;
     float scale_max = has_values ? stats.scale_max : 50.0f;
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = 50.0f;
-    axis_config.min_span = 60.0f;
-    axis_config.fallback_half_span = 60.0f;
-    axis_config.fallback_step = 20.0f;
-    axis_config.point_scale = 1.0f;
-    axis_config.clamp_min_zero = false;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_nox, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_nox_info,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_nox_info, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = 60.0f;
+    axis_limits.point_scale = 1.0f;
+    axis_limits.floor_zero = false;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_nox_info, scale_min, scale_max, axis_limits, "idx", vertical_divisions, axis)) {
+        return;
+    }
     update_nox_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -294,6 +285,7 @@ void UiController::update_nox_info_graph() {
     } else {
         update_nox_graph_overlays(false, 50.0f, 50.0f, 50.0f);
     }
+    pin_graph_tags(objects.chart_nox_info, nox_graph_label_min_, nox_graph_label_now_, nox_graph_label_max_);
     update_nox_time_labels();
 
     lv_chart_refresh(objects.chart_nox_info);
@@ -486,22 +478,20 @@ void UiController::update_optional_gas_info_graph() {
         scale_min = fminf(scale_min, profile.normal_min - 0.5f);
         scale_max = fmaxf(scale_max, profile.normal_max + 0.5f);
     }
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = profile.graph_fallback_ppm;
-    axis_config.min_span = profile.graph_min_span_ppm;
-    axis_config.fallback_half_span = profile.graph_min_span_ppm * 0.5f;
-    axis_config.fallback_step = profile.graph_min_span_ppm / 4.0f;
-    axis_config.last_resort_step = 0.1f;
-    axis_config.point_scale = point_scale;
-    axis_config.min_coord_span = 1;
-    axis_config.clamp_min_zero = true;
-    axis_config.ensure_display_span_after_clamp = true;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_ppm, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_optional_gas_info,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_optional_gas_info, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    // The axis is in the unit the sensor shows (DfrOptionalGasSensor::displayValue).
+    const float shown_scale = DfrOptionalGasSensor::displayScale(profile.type);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = (profile.graph_min_span_ppm) * shown_scale;
+    axis_limits.point_scale = (point_scale) / shown_scale;
+    axis_limits.floor_zero = true;
+    GraphAxisRange shown_axis;
+    if (!apply_value_axis(objects.chart_optional_gas_info, scale_min * shown_scale, scale_max * shown_scale, axis_limits,
+                          profile.unit, vertical_divisions, shown_axis)) {
+        return;
+    }
+    GraphAxisRange axis = shown_axis;
+    axis.y_min_display = shown_axis.y_min_display / shown_scale;
+    axis.y_max_display = shown_axis.y_max_display / shown_scale;
     update_optional_gas_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -513,6 +503,7 @@ void UiController::update_optional_gas_info_graph() {
         const float fallback = profile.graph_fallback_ppm;
         update_optional_gas_graph_overlays(false, fallback, fallback, fallback);
     }
+    pin_graph_tags(objects.chart_optional_gas_info, optional_gas_graph_label_min_, optional_gas_graph_label_now_, optional_gas_graph_label_max_);
     update_optional_gas_time_labels();
 
     lv_chart_refresh(objects.chart_optional_gas_info);
@@ -627,19 +618,14 @@ void UiController::update_hcho_info_graph() {
 
     float scale_min = has_values ? stats.scale_min : 20.0f;
     float scale_max = has_values ? stats.scale_max : 20.0f;
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = 20.0f;
-    axis_config.min_span = 40.0f;
-    axis_config.fallback_half_span = 40.0f;
-    axis_config.fallback_step = 10.0f;
-    axis_config.point_scale = 1.0f;
-    axis_config.clamp_min_zero = true;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_hcho, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_hcho_info,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_hcho_info, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = 40.0f;
+    axis_limits.point_scale = 1.0f;
+    axis_limits.floor_zero = true;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_hcho_info, scale_min, scale_max, axis_limits, "ppb", vertical_divisions, axis)) {
+        return;
+    }
     update_hcho_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -650,6 +636,7 @@ void UiController::update_hcho_info_graph() {
     } else {
         update_hcho_graph_overlays(false, 20.0f, 20.0f, 20.0f);
     }
+    pin_graph_tags(objects.chart_hcho_info, hcho_graph_label_min_, hcho_graph_label_now_, hcho_graph_label_max_);
     update_hcho_time_labels();
 
     lv_chart_refresh(objects.chart_hcho_info);
@@ -764,19 +751,14 @@ void UiController::update_co2_info_graph() {
 
     float scale_min = has_values ? stats.scale_min : 700.0f;
     float scale_max = has_values ? stats.scale_max : 700.0f;
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = 700.0f;
-    axis_config.min_span = 150.0f;
-    axis_config.fallback_half_span = 150.0f;
-    axis_config.fallback_step = 50.0f;
-    axis_config.point_scale = 1.0f;
-    axis_config.clamp_min_zero = false;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_co2, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_co2_info,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_co2_info, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = 150.0f;
+    axis_limits.point_scale = 1.0f;
+    axis_limits.floor_zero = false;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_co2_info, scale_min, scale_max, axis_limits, "ppm", vertical_divisions, axis)) {
+        return;
+    }
     update_co2_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -787,6 +769,7 @@ void UiController::update_co2_info_graph() {
     } else {
         update_co2_graph_overlays(false, 700.0f, 700.0f, 700.0f);
     }
+    pin_graph_tags(objects.chart_co2_info, co2_graph_label_min_, co2_graph_label_now_, co2_graph_label_max_);
     update_co2_time_labels();
 
     lv_chart_refresh(objects.chart_co2_info);
@@ -903,19 +886,14 @@ void UiController::update_co_info_graph() {
     float scale_min = has_values ? stats.scale_min : 0.0f;
     float scale_max = has_values ? stats.scale_max : Config::AQ_CO_GREEN_MAX_PPM;
     const float fallback = Config::AQ_CO_GREEN_MAX_PPM * 0.5f;
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = fallback;
-    axis_config.min_span = 5.0f;
-    axis_config.fallback_half_span = 5.0f;
-    axis_config.fallback_step = 1.0f;
-    axis_config.point_scale = 10.0f;
-    axis_config.clamp_min_zero = true;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_co, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_co_info,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_co_info, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = 5.0f;
+    axis_limits.point_scale = 10.0f;
+    axis_limits.floor_zero = true;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_co_info, scale_min, scale_max, axis_limits, "ppm", vertical_divisions, axis)) {
+        return;
+    }
     update_co_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -926,6 +904,7 @@ void UiController::update_co_info_graph() {
     } else {
         update_co_graph_overlays(false, fallback, fallback, fallback);
     }
+    pin_graph_tags(objects.chart_co_info, co_graph_label_min_, co_graph_label_now_, co_graph_label_max_);
     update_co_time_labels();
 
     lv_chart_refresh(objects.chart_co_info);
