@@ -1,0 +1,25 @@
+# PR preview images (fork only)
+
+This branch holds only the preview pictures linked from this fork's pull requests.
+It has no code, is not meant for the upstream repository, and is never merged.
+
+The pictures are drawn offline with LVGL from each PR's own generated screens and
+its own chart helpers (`ChartPlot`, `ChartBand`), on made-up readings. Charts show a
+stand-in for the firmware's drawing code, so axis tick labels are left out. Nothing
+here was photographed on a real panel.
+
+| File | Feature |
+|---|---|
+| `glyphs-before-after.png` | The en dash and single angle quotes in the 18 px font |
+| `sd-alerts-alert-bar-states.png` | The alert bar's SD card history lines |
+| `sd-alerts-main-screen-card-full.png` | Main screen with "SD card full" |
+| `sd-alerts-main-screen-low-space.png` | Main screen with "about 12 days left" |
+| `band-24h-before-after.png`, `band-24h-zoom.png` | Faded min/max band on the 24h chart |
+| `month-hourly-band.png` | Month chart with an hourly band |
+| `month-daily-band.png` | Month chart with a daily low/high band |
+| `year-chart.png` | Year chart |
+| `lifetime-chart.png` | Lifetime chart |
+| `multi-sensor-chart.png` | Full-screen multi-sensor chart |
+| `split-card-before-after.png`, `split-card-states.png`, `split-card-weather-on.png` | Indoor/outdoor split temperature card |
+| `split-card-chart-24h.png`, `split-card-chart-month.png` | Temperature chart with the outdoor line |
+| `more-settings-header.png`, `more-settings-with-pill.png`, `more-page.png` | The MORE settings page |
