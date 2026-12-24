@@ -17,3 +17,9 @@ add_executable(aura_ui_check ui_check.cpp ${fonts} ${images}
 target_include_directories(aura_ui_check PRIVATE "${AURA_ROOT}/src")
 target_link_libraries(aura_ui_check PRIVATE lvgl::lvgl)
 target_compile_features(aura_ui_check PRIVATE cxx_std_17)
+# A tap and a hold on a sensor chart reach different handlers (src/ui/ChartGestures.h).
+# LVGL's default font in lv_conf is the firmware's 14 px font.
+add_executable(aura_chart_gesture_check chart_gesture_check.cpp "${AURA_ROOT}/src/ui/ui_font_jet_reg_14.c")
+target_include_directories(aura_chart_gesture_check PRIVATE "${AURA_ROOT}/src")
+target_link_libraries(aura_chart_gesture_check PRIVATE lvgl::lvgl)
+target_compile_features(aura_chart_gesture_check PRIVATE cxx_std_17)

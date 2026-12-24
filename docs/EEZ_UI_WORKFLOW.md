@@ -66,10 +66,13 @@ CMake, Ninja and a host GCC/G++ on PATH:
 cmake -S tools/tests/lvgl9_ui -B .pio/lvgl9-ui -G Ninja
 cmake --build .pio/lvgl9-ui -j 6
 .pio/lvgl9-ui/aura_ui_check.exe .pio/lvgl9-ui/rendered
+.pio/lvgl9-ui/aura_chart_gesture_check.exe
 python tools/check_ui_font_coverage.py
 ```
 
 The renderer checks the actual generated C resources and writes 15 PPM images.
+`aura_chart_gesture_check` presses a real LVGL chart and checks that a tap and a hold reach
+different handlers (`src/ui/ChartGestures.h`).
 It is a resource/API check, not a substitute for testing firmware runtime UI,
 touch, rotation or sleep/wake on both physical profiles.
 

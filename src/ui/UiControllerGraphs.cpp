@@ -132,6 +132,8 @@ void UiController::release_all_sensor_graph_runtime_objects() {
 
     release_lvgl_obj(chart_band_overlay_);
     release_lvgl_obj(chart_message_label_);
+    release_lvgl_obj(chart_hold_hint_label_);
+    chart_hold_hint_.dismiss();
     release_lvgl_obj(chart_period_title_);
     chart_band_chart_ = nullptr;
     chart_band_points_.clear();
@@ -882,6 +884,22 @@ void UiController::update_graph_time_labels(lv_obj_t *graph_container,
     }
 }
 
+// One rounded tag inside a chart, like the MIN/NOW/MAX labels; colours come
+// from style_graph_stat_overlays.
+lv_obj_t *UiController::create_graph_tag(lv_obj_t *chart) {
+    lv_obj_t *label = lv_label_create(chart);
+    lv_obj_clear_flag(label, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_set_style_text_font(label, &ui_font_jet_reg_14, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_left(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_right(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(label, 3, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(label, 3, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_radius(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(label, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(label, LV_OPA_70, LV_PART_MAIN | LV_STATE_DEFAULT);
+    return label;
+}
+
 void UiController::ensure_graph_stat_overlays(lv_obj_t *chart,
                                               lv_obj_t *&label_min,
                                               lv_obj_t *&label_now,
@@ -892,16 +910,7 @@ void UiController::ensure_graph_stat_overlays(lv_obj_t *chart,
 
     auto ensure_label = [chart](lv_obj_t *&label, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_ofs) {
         if (!label || !lv_obj_is_valid(label) || lv_obj_get_parent(label) != chart) {
-            label = lv_label_create(chart);
-            lv_obj_clear_flag(label, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-            lv_obj_set_style_text_font(label, &ui_font_jet_reg_14, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_pad_left(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_pad_right(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_pad_top(label, 3, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_pad_bottom(label, 3, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_radius(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_border_width(label, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
-            lv_obj_set_style_bg_opa(label, LV_OPA_70, LV_PART_MAIN | LV_STATE_DEFAULT);
+            label = create_graph_tag(chart);
         }
         lv_obj_align(label, align, x_ofs, y_ofs);
         lv_obj_move_foreground(label);

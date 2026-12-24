@@ -106,6 +106,9 @@ void UiRenderLoop::process(UiController &owner, uint32_t now_ms) {
         owner.last_diag_log_update_ms = now_ms;
         did_update = true;
     }
+    if (owner.current_screen_id == SCREEN_ID_PAGE_SENSORS_INFO) {
+        owner.tick_chart_hold_hint(now_ms);
+    }
     if (owner.data_dirty) {
         if (owner.current_screen_id == SCREEN_ID_PAGE_MAIN_PRO) {
             owner.update_ui();
@@ -113,6 +116,8 @@ void UiRenderLoop::process(UiController &owner, uint32_t now_ms) {
             owner.update_settings_header();
         } else if (owner.current_screen_id == SCREEN_ID_PAGE_SENSORS_INFO) {
             owner.update_sensor_info_ui();
+        } else if (owner.current_screen_id == SCREEN_ID_PAGE_MULTI_CHART) {
+            owner.update_multi_chart();
         }
         owner.data_dirty = false;
         did_update = true;
