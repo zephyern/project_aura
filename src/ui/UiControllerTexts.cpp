@@ -57,6 +57,9 @@ void UiController::update_main_texts() {
     if (objects.label_btn_settings_1) safe_label_set_text(objects.label_btn_settings_1, UiText::LabelSettingsButton());
     if (objects.label_temp_title_1) safe_label_set_text(objects.label_temp_title_1, UiText::LabelTemperatureTitle());
     if (objects.label_pressure_title_1) safe_label_set_text(objects.label_pressure_title_1, UiText::LabelPressureTitle());
+    if (objects.label_temp_in_title) safe_label_set_text(objects.label_temp_in_title, UiText::LabelTempIndoor());
+    if (objects.label_temp_out_title) safe_label_set_text(objects.label_temp_out_title, UiText::LabelTempOutdoor());
+    outdoor_drawn_ = false;  // the outdoor message follows the language
     if (objects.label_pressure_set_altitude) safe_label_set_text(objects.label_pressure_set_altitude, UiText::LabelPressureSetAltitude());
     if (objects.label_time_title_2) safe_label_set_text(objects.label_time_title_2, UiText::LabelTimeCard());
     if (objects.label_voc_warmup_1) safe_label_set_text(objects.label_voc_warmup_1, UiText::LabelWarmup());

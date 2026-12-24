@@ -353,6 +353,7 @@ UiController::UiController(const UiContext &context)
       chartsHistory(context.chartsHistory),
       dailyExtremaHistory(context.dailyExtremaHistory),
       longHistory(context.longHistory),
+      weatherManager(context.weatherManager),
       timeManager(context.timeManager),
       themeManager(context.themeManager),
       backlightManager(context.backlightManager),
@@ -3120,7 +3121,7 @@ void UiController::update_led_indicators() {
 
     set_indicator_visible(objects.dot_co2_1);
     set_indicator_visible(objects.co2_marker_1);
-    set_indicator_visible(objects.dot_temp_1);
+    sync_temp_card_visibility();  // dot_temp_1, or the split card's two dots
     set_indicator_visible(objects.dot_hum_1);
     set_indicator_visible(objects.dot_dp_1);
     set_indicator_visible(objects.dot_ah_1);
@@ -3223,6 +3224,7 @@ void UiController::update_ui() {
 
     update_main_screen_background_alert();
     update_sensor_cards(aq, gas_warmup, show_co2_bar);
+    update_temp_card_weather();
 }
 
 void UiController::update_settings_header() {

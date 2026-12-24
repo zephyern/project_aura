@@ -253,7 +253,7 @@ uint16_t UiController::period_line_points(LongRange range) const {
     return static_cast<uint16_t>(LongChartSeries::slotsCovering(layout.start, layout.end, layout.line_slot_seconds));
 }
 
-UiController::PeriodChartStatus UiController::load_period_chart(LongRange range, int metric_id) {
+UiController::PeriodChartStatus UiController::load_period_chart(LongRange range, int metric_id, ChartLine chart_line) {
     const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
     const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
     if (!nav.valid) return PeriodChartStatus::ClockNotSet;
@@ -272,7 +272,9 @@ UiController::PeriodChartStatus UiController::load_period_chart(LongRange range,
     const uint32_t hour = (now >= static_cast<time_t>(start) && now < static_cast<time_t>(end))
         ? static_cast<uint32_t>(now / HourlySummary::kHourSeconds)
         : 0U;
-    PeriodChartCache &cache = period_chart_;
+    // One cache per chart line: the temperature chart's two lines are read
+    // separately and kept side by side.
+    PeriodChartCache &cache = period_charts_[static_cast<size_t>(chart_line)];
     if (cache.loaded && cache.range == range && cache.metric == metric_id && cache.source == source &&
         cache.period == nav.nav.current && cache.hour == hour) {
         return PeriodChartStatus::Ready;
@@ -315,14 +317,20 @@ UiController::GraphSeriesStats UiController::populate_period_chart_series(lv_obj
                                                                           uint16_t points,
                                                                           LongRange range,
                                                                           int metric_id,
-                                                                          const ChartPlot::Options &options) {
+                                                                          const ChartPlot::Options &options,
+                                                                          ChartLine line) {
     GraphSeriesStats stats{};
-    chart_axis_ = ChartAxis{};
-    chart_axis_.kind = kLongRangeSpecs[static_cast<size_t>(range)].ticks;
-    const PeriodChartStatus status = load_period_chart(range, metric_id);
+    // The axis and the message belong to the drawing (ChartLine::Main); a
+    // second line shares them and may add a message, never remove one.
+    const bool main_line = line == ChartLine::Main;
+    if (main_line) {
+        chart_axis_ = ChartAxis{};
+        chart_axis_.kind = kLongRangeSpecs[static_cast<size_t>(range)].ticks;
+    }
+    const PeriodChartStatus status = load_period_chart(range, metric_id, line);
     switch (status) {
         case PeriodChartStatus::Ready:
-            hide_chart_message();
+            if (main_line) hide_chart_message();
             break;
         case PeriodChartStatus::ClockNotSet:
             show_chart_message(chart, UiText::MsgChartClockNotSet());
@@ -339,16 +347,16 @@ UiController::GraphSeriesStats UiController::populate_period_chart_series(lv_obj
         case PeriodChartStatus::Busy:
             // A web operation holds the history for a moment: keep what was
             // loaded for this period, otherwise try again on the next refresh.
-            hide_chart_message();
+            if (main_line) hide_chart_message();
             break;
     }
-    const PeriodChartCache &cache = period_chart_;
+    const PeriodChartCache &cache = period_charts_[static_cast<size_t>(line)];
     const bool usable = cache.loaded && cache.range == range && cache.metric == metric_id &&
                         cache.source == chartsHistory.chartSource(static_cast<ChartsHistory::Metric>(metric_id)) &&
                         cache.period == period_navs_[static_cast<size_t>(range)].nav.current &&
                         (status == PeriodChartStatus::Ready || status == PeriodChartStatus::Busy);
     if (!usable || cache.line.size() != points || points < 2U) {
-        hide_chart_band();
+        clear_chart_band(line);
         return stats;
     }
 
@@ -357,20 +365,24 @@ UiController::GraphSeriesStats UiController::populate_period_chart_series(lv_obj
     for (uint16_t i = 0; i < points; ++i) {
         lv_chart_set_value_by_id(chart, series, i, chart_line_values_[i]);
     }
-    chart_axis_.valid = true;
-    chart_axis_.first = LongChartSeries::slotMiddle(cache.line_grid, 0);
-    chart_axis_.last = LongChartSeries::slotMiddle(cache.line_grid, points - 1U);
+    const int64_t first = LongChartSeries::slotMiddle(cache.line_grid, 0);
+    const int64_t last = LongChartSeries::slotMiddle(cache.line_grid, points - 1U);
+    if (main_line) {
+        chart_axis_.valid = true;
+        chart_axis_.first = first;
+        chart_axis_.last = last;
+    }
     const size_t band_count = cache.band.size();
+    std::vector<ChartBand::Point> &band = chart_bands_[static_cast<size_t>(line)].points;
     if (kLongRangeSpecs[static_cast<size_t>(range)].step_band) {
         // Month: the band in day-wide steps, flat over each local day.
-        LongChartSeries::plotStepBand(cache.band.data(), cache.band_spans.data(), band_count, options,
-                                      chart_band_points_, plot);
+        LongChartSeries::plotStepBand(cache.band.data(), cache.band_spans.data(), band_count, options, band, plot);
     } else {
-        chart_band_points_.resize(band_count);
+        band.resize(band_count);
         ChartPlot::plotBand(cache.band.data(), band_count, LongChartSeries::slotMiddle(cache.band_grid, 0),
-                            cache.band_grid.slot_seconds, options, chart_band_points_.data(), plot);
+                            cache.band_grid.slot_seconds, options, band.data(), plot);
     }
-    show_chart_band(chart, chart_axis_.first, chart_axis_.last);
+    show_chart_band(chart, line, series, first, last);
 
     stats.has_values = plot.has_values;
     stats.min_value = plot.min_value;

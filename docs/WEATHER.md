@@ -46,7 +46,36 @@ value is dropped.
 | HTTP 401 | Bad API key |
 | Any other HTTP error (including 429) | Weather service error |
 | Answer is not JSON, is cut off, or lacks `main.temp` / `dt` | Weather service error |
-| Turned on without a key or a place | Not set up |
+| Turned on without a key or a place | Set up on web page |
+
+## On the screen
+
+Only the indoor temperature card changes; every other card stays where the
+owner put it. With the setting off the card is exactly the original one.
+
+- With the setting on, the temperature card is split like the humidity card:
+  **INDOOR** on top, **OUTDOOR** below, a divider line between them. Each half
+  has its caption, value, unit and status dot. Outdoor air has no comfort
+  range, so the outdoor dot says how good the reading is
+  (`UiOutdoorTemp::dot`): grey before the first check, green for a good check
+  whose measurement time (`dt`) is at most 30 minutes old, yellow when it is
+  older or its age cannot be told (clock not set), red when the latest check
+  failed. The card looks again every second, so the dot ages and a new check
+  shows without waiting for a sensor change.
+- The outdoor half shows the temperature in the indoor temperature unit,
+  `---` before the first check, or the reason a check failed (table above),
+  never an old value.
+- Tapping the card opens one temperature chart with two lines: indoor in the
+  usual chart colour (tan) and outdoor in cyan (`kOutdoorTempLineColour`,
+  `0x00E5FF`), with an INDOOR and an OUTDOOR chip in the bottom right corner,
+  each in its line's colour. Both lines are drawn on every range (1h/3h/24h, and month, year and
+  lifetime when those are on) and share the range choice. When the chart band
+  is on, each line gets its own faded low/high band in its line's colour. The
+  MIN/NOW/MAX badges show both values, indoor first and outdoor second, each
+  in its line's colour (a line with no data shows `--`). The comfort zones
+  describe the indoor line only.
+- Outdoor temperature is not in the multi-sensor chart yet.
+- The switch is on the web page only for now.
 
 ## History
 

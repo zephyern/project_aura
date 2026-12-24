@@ -40,7 +40,8 @@ void UiController::update_temperature_graph_overlays(const SensorGraphProfile &p
                                                      bool has_values,
                                                      float min_temp,
                                                      float max_temp,
-                                                     float latest_temp) {
+                                                     float latest_temp,
+                                                     const GraphSeriesStats *outdoor) {
     if (!objects.chart_temp_info) {
         return;
     }
@@ -55,6 +56,16 @@ void UiController::update_temperature_graph_overlays(const SensorGraphProfile &p
         temp_graph_label_min_,
         temp_graph_label_now_,
         temp_graph_label_max_);
+
+    if (outdoor) {
+        // Weather on (docs/WEATHER.md): each chip shows both lines, each value
+        // in its line's colour.
+        set_temp_stat_chips(profile, has_values, min_temp, max_temp, latest_temp, *outdoor);
+        return;
+    }
+    for (lv_obj_t *label : {temp_graph_label_min_, temp_graph_label_now_, temp_graph_label_max_}) {
+        lv_label_set_recolor(label, false);
+    }
 
     if (!has_values) {
         char min_empty[24];
@@ -230,6 +241,28 @@ void UiController::update_temperature_info_graph() {
                                                               10.0f,
                                                               false,
                                                               GraphValueTransform::Temperature);
+    ChartPlot::Span axis_span;
+    ChartPlot::widenSpan(axis_span, stats.has_values, stats.scale_min, stats.scale_max);
+    // Weather on (docs/WEATHER.md): the outdoor line, with its own band, on the
+    // same axis and range; the badges and comfort zones stay indoor.
+    const bool outdoor = temp_split_on_;
+    update_temp_chart_legend(outdoor);
+    GraphSeriesStats outdoor_stats;
+    if (outdoor) {
+        outdoor_stats =
+            populate_info_chart_series(objects.chart_temp_info,
+                                       ensure_outdoor_temp_series(objects.chart_temp_info),
+                                       points,
+                                       temp_graph_range_,
+                                       static_cast<int>(ChartsHistory::METRIC_OUTDOOR_TEMP),
+                                       10.0f,
+                                       false,
+                                       GraphValueTransform::Temperature,
+                                       ChartLine::Second);
+        ChartPlot::widenSpan(axis_span, outdoor_stats.has_values, outdoor_stats.scale_min, outdoor_stats.scale_max);
+    } else {
+        remove_outdoor_temp_series(objects.chart_temp_info);
+    }
     const bool has_values = stats.has_values;
     float min_temp = stats.min_value;
     float max_temp = stats.max_value;
@@ -237,11 +270,13 @@ void UiController::update_temperature_info_graph() {
 
     const float fallback = profile.fallback_value;
 
-    float scale_min = stats.scale_min;
-    float scale_max = stats.scale_max;
-    if (!has_values) {
+    float scale_min = axis_span.min;
+    float scale_max = axis_span.max;
+    if (!axis_span.valid) {
         scale_min = fallback;
         scale_max = fallback;
+    }
+    if (!has_values) {
         latest_temp = fallback;
     }
 
@@ -302,9 +337,11 @@ void UiController::update_temperature_info_graph() {
         if (!std::isfinite(latest_temp)) {
             latest_temp = max_temp;
         }
-        update_temperature_graph_overlays(profile, true, min_temp, max_temp, latest_temp);
+        update_temperature_graph_overlays(profile, true, min_temp, max_temp, latest_temp,
+                                          outdoor ? &outdoor_stats : nullptr);
     } else {
-        update_temperature_graph_overlays(profile, false, fallback, fallback, fallback);
+        update_temperature_graph_overlays(profile, false, fallback, fallback, fallback,
+                                          outdoor ? &outdoor_stats : nullptr);
     }
     update_temperature_time_labels();
 

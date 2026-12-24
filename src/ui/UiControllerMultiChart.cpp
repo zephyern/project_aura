@@ -85,7 +85,7 @@ const UiController::MultiSeriesStyle UiController::kMultiSeriesStyles[ChartsHist
     {0xA1887F, GraphValueTransform::None, true},         // PM4
     {0x81C784, GraphValueTransform::None, true},         // PM10
     {0x64B5F6, GraphValueTransform::None, true},         // optional gas
-    {0xFFF176, GraphValueTransform::Temperature, false}, // outdoor temperature
+    {kOutdoorTempLineColour, GraphValueTransform::Temperature, false}, // outdoor temperature
 };
 
 const UiController::MultiRange UiController::kMultiRanges[] = {

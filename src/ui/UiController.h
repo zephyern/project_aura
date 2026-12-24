@@ -29,6 +29,8 @@
 #include <lvgl.h>
 #include "modules/SensorManager.h"
 #include "modules/TimeManager.h"
+#include "modules/WeatherManager.h"
+#include "ui/UiOutdoorTemp.h"
 
 class StorageManager;
 class AuraNetworkManager;
@@ -61,6 +63,7 @@ struct UiContext {
     ChartsHistory &chartsHistory;
     DailyExtremaHistory &dailyExtremaHistory;
     LongHistory &longHistory;
+    WeatherManager &weatherManager;
     TimeManager &timeManager;
     ThemeManager &themeManager;
     BacklightManager &backlightManager;
@@ -244,6 +247,16 @@ private:
     bool should_show_threshold_dots() const;
     void sync_threshold_dots_visibility();
     void set_temperature_info_mode(bool graph_mode);
+    // Weather on (docs/WEATHER.md): the temperature card splits into indoor
+    // (top) and outdoor (bottom), and the temperature chart adds the outdoor line.
+    void update_temp_card_weather();
+    void sync_temp_card_visibility();
+    lv_chart_series_t *ensure_outdoor_temp_series(lv_obj_t *chart);
+    void remove_outdoor_temp_series(lv_obj_t *chart);
+    void update_temp_chart_legend(bool shown);
+    lv_color_t outdoor_dot_color(UiOutdoorTemp::Dot dot);
+    // The outdoor temperature line, on the temperature chart and the multi-sensor chart.
+    static constexpr uint32_t kOutdoorTempLineColour = 0x00E5FF;
     void set_rh_info_mode(bool graph_mode);
     void set_voc_info_mode(bool graph_mode);
     void set_nox_info_mode(bool graph_mode);
@@ -259,6 +272,12 @@ private:
     uint8_t graph_vertical_divisions_for_range(TempGraphRange range) const;
     void apply_standard_info_chart_theme(lv_obj_t *chart, uint8_t horizontal_divisions, uint8_t vertical_divisions);
     lv_chart_series_t *ensure_info_chart_series(lv_obj_t *chart, uint16_t points);
+    // A sensor chart has one line; the temperature chart adds the outdoor
+    // line while weather is on (docs/WEATHER.md). Drawing ChartLine::Main
+    // starts a new drawing (every band is cleared); ChartLine::Second is drawn
+    // after it on the same chart and axis.
+    enum class ChartLine : uint8_t { Main = 0, Second = 1 };
+    static constexpr size_t kChartLineCount = 2;
     GraphSeriesStats populate_info_chart_series(lv_obj_t *chart,
                                                 lv_chart_series_t *series,
                                                 uint16_t points,
@@ -266,16 +285,20 @@ private:
                                                 int metric_id,
                                                 float point_scale,
                                                 bool require_non_negative,
-                                                GraphValueTransform transform = GraphValueTransform::None);
+                                                GraphValueTransform transform = GraphValueTransform::None,
+                                                ChartLine line = ChartLine::Main);
     ChartPlot::Options graph_plot_options(float point_scale,
                                           bool require_non_negative,
                                           GraphValueTransform transform) const;
     static float graph_temperature_transform(float value, const void *context);
     static float graph_pressure_transform(float value, const void *context);
     // The faded min/max band (charts.band_enabled): one overlay object, moved to
-    // the visible chart and drawn just below it.
+    // the visible chart and drawn just below it, with one band per line, each
+    // in its line's colour.
     bool chart_band_enabled() const;
-    void show_chart_band(lv_obj_t *chart, int64_t pos_first, int64_t pos_last);
+    void show_chart_band(lv_obj_t *chart, ChartLine line, lv_chart_series_t *series, int64_t pos_first,
+                         int64_t pos_last);
+    void clear_chart_band(ChartLine line);
     void hide_chart_band();
     static void on_chart_band_draw_cb(lv_event_t *e);
     void draw_chart_band(lv_layer_t *layer);
@@ -373,13 +396,14 @@ private:
     void read_recent_samples(ChartsHistory::Metric metric, uint16_t points, std::vector<ChartPlot::Sample> &out) const;
     uint16_t period_line_points(LongRange range) const;
     bool period_layout(LongRange range, LongChartSeries::Layout &layout) const;
-    PeriodChartStatus load_period_chart(LongRange range, int metric_id);
+    PeriodChartStatus load_period_chart(LongRange range, int metric_id, ChartLine line);
     GraphSeriesStats populate_period_chart_series(lv_obj_t *chart,
                                                   lv_chart_series_t *series,
                                                   uint16_t points,
                                                   LongRange range,
                                                   int metric_id,
-                                                  const ChartPlot::Options &options);
+                                                  const ChartPlot::Options &options,
+                                                  ChartLine line);
     void show_chart_message(lv_obj_t *chart, const char *text);
     void hide_chart_message();
     void sync_long_range_buttons();
@@ -428,7 +452,14 @@ private:
                                            bool has_values,
                                            float min_temp,
                                            float max_temp,
-                                           float latest_temp);
+                                           float latest_temp,
+                                           const GraphSeriesStats *outdoor);
+    void set_temp_stat_chips(const SensorGraphProfile &profile,
+                             bool has_values,
+                             float min_temp,
+                             float max_temp,
+                             float latest_temp,
+                             const GraphSeriesStats &outdoor);
     void ensure_temperature_zone_overlay();
     void update_temperature_zone_overlay(const SensorGraphProfile &profile, float y_min_display, float y_max_display);
     void ensure_graph_time_labels(lv_obj_t *graph_container, lv_obj_t *chart, lv_obj_t **labels, uint8_t label_count);
@@ -441,6 +472,9 @@ private:
                                   bool chart_layout_before_position = false,
                                   bool move_foreground_after_position = true);
     static lv_obj_t *create_graph_tag(lv_obj_t *chart);
+    // One rounded badge label inside a chart (the MIN/NOW/MAX values, the legend).
+    static void ensure_graph_badge(lv_obj_t *chart, lv_obj_t *&label, lv_align_t align, lv_coord_t x_ofs,
+                                   lv_coord_t y_ofs);
     void ensure_graph_stat_overlays(lv_obj_t *chart, lv_obj_t *&label_min, lv_obj_t *&label_now, lv_obj_t *&label_max);
     void style_graph_stat_overlays(lv_obj_t *chart, lv_obj_t *label_min, lv_obj_t *label_now, lv_obj_t *label_max);
     void update_graph_stat_overlay_labels(lv_obj_t *chart,
@@ -1112,6 +1146,7 @@ private:
     ChartsHistory &chartsHistory;
     DailyExtremaHistory &dailyExtremaHistory;
     LongHistory &longHistory;
+    WeatherManager &weatherManager;
     TimeManager &timeManager;
     ThemeManager &themeManager;
     BacklightManager &backlightManager;
@@ -1190,6 +1225,7 @@ private:
     uint32_t diag_ack_alert_seq_ = 0;
     uint32_t last_diag_log_update_ms = 0;
     uint32_t last_settings_header_update_ms = 0;
+    uint32_t last_weather_card_update_ms = 0;
     uint32_t last_ui_tick_ms = 0;
     uint32_t status_msg_last_ms = 0;
     uint32_t status_msg_signature = 0;
@@ -1237,6 +1273,15 @@ private:
     InfoSensor info_sensor = INFO_NONE;
     TempGraphRange temp_graph_range_ = TEMP_GRAPH_RANGE_3H;
     bool temp_graph_mode_ = false;
+    // The split temperature card: what is on screen, so it is redrawn only on change.
+    bool temp_split_on_ = false;
+    UiOutdoorTemp::State outdoor_state_{};
+    WeatherManager::Snapshot outdoor_shown_{};
+    bool outdoor_units_c_shown_ = true;
+    bool outdoor_drawn_ = false;
+    UiOutdoorTemp::Dot outdoor_dot_shown_ = UiOutdoorTemp::Dot::Neutral;
+    lv_obj_t *temp_chart_legend_ = nullptr;      // INDOOR chip
+    lv_obj_t *temp_chart_legend_out_ = nullptr;  // OUTDOOR chip
     bool rh_graph_mode_ = false;
     TempGraphRange rh_graph_range_ = TEMP_GRAPH_RANGE_3H;
     bool voc_graph_mode_ = false;
@@ -1273,9 +1318,13 @@ private:
     lv_obj_t *chart_band_chart_ = nullptr;
     std::vector<ChartPlot::Sample> chart_samples_;
     std::vector<int32_t> chart_line_values_;
-    std::vector<ChartBand::Point> chart_band_points_;
-    int64_t chart_band_pos_first_ = 0;
-    int64_t chart_band_pos_last_ = 0;
+    struct ChartBandLine {
+        lv_chart_series_t *series = nullptr; // its colour; nullptr: no band
+        std::vector<ChartBand::Point> points;
+        int64_t pos_first = 0;
+        int64_t pos_last = 0;
+    };
+    ChartBandLine chart_bands_[kChartLineCount];
     bool chart_band_error_logged_ = false;
     ChartAxis chart_axis_;
     // The long views: the period on show per long range, and the loaded
@@ -1295,7 +1344,7 @@ private:
         std::vector<ChartPlot::Sample> band;
         std::vector<LongChartSeries::Span> band_spans; // each band slot's local day
     };
-    PeriodChartCache period_chart_;
+    PeriodChartCache period_charts_[kChartLineCount];
     // The multi-sensor chart: the selection (kept until reboot or until the
     // fitted optional gas changes), the range, and what the last drawing showed.
     static constexpr uint8_t kMultiAxisLabelCount = MultiChartAxis::kDivisions + 1;
