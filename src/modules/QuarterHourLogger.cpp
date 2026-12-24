@@ -214,4 +214,22 @@ void QuarterHourLogger::closeQuarter() {
     status_.failure_kind = DailyStorageFailureKind::None;
     status_.state = State::Recording;
     ++status_.rows_written;
+    for (const RowListenerSlot &slot : row_listeners_) {
+        if (slot.fn) slot.fn(quarter_, slot.context);
+    }
+}
+
+bool QuarterHourLogger::addRowListener(RowListener listener, void *context) {
+    if (!listener) return false;
+    for (const RowListenerSlot &slot : row_listeners_) {
+        if (slot.fn == listener && slot.context == context) return false;
+    }
+    for (RowListenerSlot &slot : row_listeners_) {
+        if (!slot.fn) {
+            slot.fn = listener;
+            slot.context = context;
+            return true;
+        }
+    }
+    return false;
 }
