@@ -42,6 +42,7 @@ function harness(payload=healthy()) {
     setTimeout:fn=>{timers.push(fn); return timers.length;},
     // The Charts tab's Month button (dashboard-chart-month.test.mjs).
     syncLongRangeButtons:()=>{},
+    syncMultiChart:()=>{},
     // fetch answers from `replies`: a value is the JSON body (HTTP 200), an Error is a network failure.
     fetch:async url=>{
       calls.push(['FETCH',url]);

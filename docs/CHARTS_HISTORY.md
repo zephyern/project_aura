@@ -439,3 +439,36 @@ never with the setting off, switching off or holding hides it). The LVGL check
 `tools/tests/lvgl9_ui/chart_gesture_check.cpp` presses a real LVGL chart: a tap reaches only
 the tap handler, a hold only the hold handler. The screen itself is checked by the
 firmware build only; its look on the 4.3" and 7" panels has not been checked on a device.
+
+### Multi-sensor chart on the web dashboard
+
+The web dashboard's Charts tab follows the same `multi_enabled` setting. With it off the tab
+is exactly as before: no button, no request, nothing drawn differently.
+
+With it on:
+
+- Each chart card gets a small **Compare** button next to its title (the web has no long
+  press, so the button stands in for the device's hold). It adds that chart's lines to the
+  ones already chosen, or shows a hidden one again, and opens one card in place of the chart
+  grid: the title, 1h / 3h / 24h, **Lines** and **Back**, the chart with one Y axis on each
+  side, the unit above each axis, the first and last time below, and a legend of chips.
+- **Axes** are fitted the same way as on the device (`multiAxisFit` is `MultiChartAxis::fit`
+  in JavaScript: four divisions, steps of 1, 2 or 5 times a power of ten, decimals from the
+  step), so both sides share the grid lines.
+- **Lines** lists every sensor the page charts, grouped under its unit; a row adds or removes
+  that line. A third unit is refused with the device's message ("Only two units fit, one per
+  side. Remove the lines of one unit first."), shown in red; nothing is swapped. A Compare
+  that would add a third unit opens the chart on the two units already there with the list
+  open and that message, as on the device.
+- **Legend chips** hide a line without dropping it; its unit keeps its axis.
+- **Values** come from the same `/api/charts` reply the cards use (one request per group the
+  chosen lines come from, the same display units). No band here, as on the device.
+- Line colours are the web cards' own colours, so a line looks the same as on its own card.
+- The choice is kept until the page reloads; a different optional gas unit starts it again.
+  Back, the page's own range or group buttons, and turning the setting off return to the
+  chart cards.
+
+Page tests: `scripts/tests/dashboard-chart-multi.test.mjs` (9 cases: the axis against the
+device's test values, adding lines, the third unit refused, hide and show again, a new gas
+unit, the setting turned off, one read per group and one line per visible sensor, the lines
+list, no button with the setting off).
