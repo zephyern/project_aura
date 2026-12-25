@@ -187,6 +187,7 @@ const CHART_KEYS = [
   ['lifetime_enabled', 'chartsLifetime'],
   ['multi_enabled', 'chartsMulti'],
   ['axis_enabled', 'chartsAxis'],
+  ['fullscreen_enabled', 'chartsFullscreen'],
 ];
 const chartReply = values => ({success:true, ...Object.fromEntries(CHART_KEYS.map(([key]) => [key, values(key)]))});
 

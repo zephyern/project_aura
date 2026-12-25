@@ -25,7 +25,8 @@ namespace {
 using FeatureSettings::Switch;
 
 constexpr Switch kAll[] = {Switch::HistoryLog, Switch::CardFullStop,  Switch::ChartBand, Switch::ChartMonth,
-                           Switch::ChartYear,  Switch::ChartLifetime, Switch::ChartAxis, Switch::Weather};
+                           Switch::ChartYear,  Switch::ChartLifetime, Switch::ChartAxis, Switch::ChartFullScreen,
+                           Switch::Weather};
 
 bool fakeGet(const char *, int &http_status, char *body, size_t cap, size_t &len, bool &truncated) {
     const char *reply = "{\"main\":{\"temp\":7.5},\"dt\":1794380400}";
@@ -77,6 +78,8 @@ bool webShows(Harness &h, Switch which) {
         case Switch::ChartLifetime:
             return h.get(WebChartsSettingsHandlers::handleGet)["lifetime_enabled"].as<bool>();
         case Switch::ChartAxis: return h.get(WebChartsSettingsHandlers::handleGet)["axis_enabled"].as<bool>();
+        case Switch::ChartFullScreen:
+            return h.get(WebChartsSettingsHandlers::handleGet)["fullscreen_enabled"].as<bool>();
         case Switch::Weather: return h.get(WebWeatherHandlers::handleSettingsGet)["enabled"].as<bool>();
     }
     TEST_FAIL_MESSAGE("unknown switch");
@@ -114,7 +117,7 @@ void test_web_changes_show_on_the_device() {
     Harness h;
     h.post("{\"log_enabled\":true,\"full_action\":\"stop_recording\"}", WebDailyHistoryHandlers::handleSettingsPost);
     h.post("{\"band_enabled\":true,\"month_enabled\":false,\"year_enabled\":true,\"lifetime_enabled\":false,"
-           "\"multi_enabled\":false,\"axis_enabled\":true}",
+           "\"multi_enabled\":false,\"axis_enabled\":true,\"fullscreen_enabled\":true}",
            WebChartsSettingsHandlers::handlePost);
     h.post("{\"enabled\":true}", WebWeatherHandlers::handleSettingsPost);
     const Config::StoredConfig &cfg = h.storage.config();
@@ -125,6 +128,7 @@ void test_web_changes_show_on_the_device() {
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartYear));
     TEST_ASSERT_FALSE(FeatureSettings::isOn(cfg, Switch::ChartLifetime));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartAxis));
+    TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartFullScreen));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::Weather));
 }
 
@@ -147,7 +151,7 @@ void test_device_weather_switch_keeps_the_key_and_place_and_reconfigures() {
 void test_device_chart_switch_keeps_the_multi_chart_setting() {
     Harness h;
     h.post("{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":false,"
-           "\"multi_enabled\":true,\"axis_enabled\":false}",
+           "\"multi_enabled\":true,\"axis_enabled\":false,\"fullscreen_enabled\":false}",
            WebChartsSettingsHandlers::handlePost);
     TEST_ASSERT_TRUE(FeatureSettings::set(h.targets(), Switch::ChartMonth, true));
     ArduinoJson::JsonDocument doc = h.get(WebChartsSettingsHandlers::handleGet);

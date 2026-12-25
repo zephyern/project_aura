@@ -12,6 +12,7 @@ Settings grid moved.
 | MIN/MAX BAND | `charts.band_enabled` | System tab, Device Charts |
 | MONTH VIEW, YEAR VIEW, LIFETIME VIEW | `charts.month_enabled`, `charts.year_enabled`, `charts.lifetime_enabled` | System tab, Device Charts |
 | SCALE + TAGS | `charts.axis_enabled` (value scale and MAX/MIN/NOW tags on their points, [CHARTS_HISTORY.md](CHARTS_HISTORY.md), "Value axis") | System tab, Device Charts |
+| FULL SCREEN | `charts.fullscreen_enabled` (arrow on the sensor charts that grows the chart to the whole screen under the top bar, [CHARTS_HISTORY.md](CHARTS_HISTORY.md), "Full-screen chart") | System tab, Device Charts |
 | WEATHER SERVICE | `weather.enabled` (the check starts or stops at once) | Outdoor Weather |
 
 - One source of truth: the page and the web handlers both save through

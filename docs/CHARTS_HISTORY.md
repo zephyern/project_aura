@@ -18,6 +18,34 @@ its altitude is set) shows its text and leaves the saved pick as it was. This is
 device behaves, not an optional feature, so it has no switch. The rules are in
 `src/ui/InfoChartView.{h,cpp}`; host tests in `test/test_info_chart_view`.
 
+## Full-screen chart (`fullscreen_enabled`)
+
+With `fullscreen_enabled` on, a sensor page showing its chart has an arrow button at the
+right end of the range-button row (1h ... All), level with those buttons, its right edge
+on the chart's right edge. A tap grows the chart to everything under the top bar; the
+arrow turns into a collapse arrow, and a tap on it puts the page back. The switch is off by
+default (Settings › MORE › FULL SCREEN on the device, or System › Device Charts on the web
+page). **Off**, no arrow is created and the pages are drawn exactly as before.
+
+- **What full screen shows.** The top bar stays, with the back button, the chart/text
+  button, the period arrows and title (Month, Year) and pressure's altitude button. The
+  sensor's name, value, unit and status dot in the top bar are hidden, and the chart's
+  panel covers the thresholds and explanation text under it.
+- **Range buttons stay** (our pick), so 1h/3h/24h/Month/Year/Lifetime still switch in full
+  screen. Holding the chart still opens the multi-sensor chart (`multi_enabled`).
+- **Re-fit.** The panel moves into a page-sized box under the top bar and the chart grows
+  by the extra height; it keeps its width, its distance from the range buttons above it
+  and the room for the time labels under it (`ChartFullScreen::fullLayout`). The chart is
+  then redrawn at once, so the value labels, MAX/MIN/NOW tags, band, time labels and
+  overlays are placed from its new size, the same way they are on the normal page.
+- **Back to normal.** Another tap on the arrow, leaving the sensor page (including the
+  hold that opens the multi-sensor chart), changing sensor, switching the page to text,
+  opening pressure's altitude panel or turning the switch off all put the chart back.
+- The rules are in `src/ui/ChartFullScreen.{h,cpp}` (host tests in
+  `test/test_chart_full_screen`), the arrow and the move in
+  `src/ui/ChartFullScreenView.{h,cpp}`, which the render check
+  (`tools/tests/lvgl9_ui`, screens 23 to 27) draws with the device's own code.
+
 ## Settings
 
 All chart settings live in one `charts` section of the stored config. The single list of
@@ -32,6 +60,7 @@ saver and the web API all walk that list, so a new setting is one new row there.
 | `lifetime_enabled` | `false` | Lifetime range ("All") on every sensor chart |
 | `multi_enabled` | `false` | Multi-sensor chart, opened by holding a sensor chart |
 | `axis_enabled` | `false` | Value scale and pinned MAX/MIN/NOW tags on the single-sensor charts ("Value axis" below) |
+| `fullscreen_enabled` | `false` | Full-screen arrow on the sensor charts ("Full-screen chart" below) |
 
 - A key missing from the stored config keeps its default (off), like every other setting.
 - `StorageManager::saveChartsSettings` saves the whole section; when the save fails it puts

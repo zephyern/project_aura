@@ -57,6 +57,7 @@ void hide_graph_zone_bands(lv_obj_t **bands, uint8_t band_count) {
 } // namespace
 
 void UiController::release_all_sensor_graph_runtime_objects() {
+    release_chart_fullscreen();
     release_lvgl_obj(temp_graph_label_min_);
     release_lvgl_obj(temp_graph_label_now_);
     release_lvgl_obj(temp_graph_label_max_);
@@ -1154,6 +1155,7 @@ void UiController::sync_info_graph_button_state() {
     }
 
     lv_obj_set_ext_click_area(objects.btn_info_graph, 18);
+    sync_chart_fullscreen();
 }
 
 bool UiController::should_show_threshold_dots() const {
