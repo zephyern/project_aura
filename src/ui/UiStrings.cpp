@@ -8,6 +8,8 @@
 
 #include <stddef.h>
 
+#include "core/AppVersion.h"
+
 namespace UiStrings {
 
 namespace {
@@ -87,6 +89,28 @@ constexpr const char *kStringsFi[] = {
 static_assert(sizeof(kStringsFi) / sizeof(kStringsFi[0]) ==
               static_cast<size_t>(TextId::Count),
               "UiStrings: FI table size mismatch");
+
+constexpr size_t textLength(const char *text) {
+    size_t length = 0;
+    while (text[length] != '\0') {
+        ++length;
+    }
+    return length;
+}
+
+// The about text replaces its one "%s" with displayVersion().
+constexpr bool aboutTextFits(const char *const *table) {
+    return textLength(table[static_cast<size_t>(TextId::LabelAboutTextFormat)]) - 2 +
+               AppVersion::kDisplayVersionMaxLength + 1 <=
+           kAboutTextSize;
+}
+static_assert(aboutTextFits(kStringsEn) && aboutTextFits(kStringsDe) &&
+                  aboutTextFits(kStringsEs) && aboutTextFits(kStringsFr) &&
+                  aboutTextFits(kStringsIt) && aboutTextFits(kStringsPtBr) &&
+                  aboutTextFits(kStringsNl) && aboutTextFits(kStringsZh) &&
+                  aboutTextFits(kStringsJa) && aboutTextFits(kStringsPl) &&
+                  aboutTextFits(kStringsFi),
+              "UiStrings: an about text with the longest version does not fit kAboutTextSize");
 
 Language g_language = Language::EN;
 

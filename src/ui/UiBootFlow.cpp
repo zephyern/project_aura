@@ -205,8 +205,9 @@ void UiBootFlow::updateBootDiag(UiController &owner, uint32_t now_ms) {
                                                             owner.sensorManager.isSen66StartupProbePending());
 
     if (objects.lbl_diag_app_ver) {
-        snprintf(buf, sizeof(buf), "v%s", AppVersion::displayVersion());
-        owner.safe_label_set_text(objects.lbl_diag_app_ver, buf);
+        char version_text[AppVersion::kVersionLabelSize];
+        snprintf(version_text, sizeof(version_text), "v%s", AppVersion::displayVersion());
+        owner.safe_label_set_text(objects.lbl_diag_app_ver, version_text);
     }
     if (objects.lbl_diag_mac) {
         String mac = WiFi.macAddress();

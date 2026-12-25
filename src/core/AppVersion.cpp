@@ -38,6 +38,11 @@
 #define APP_BRANCH_BUILD 0
 #endif
 
+static_assert(sizeof(APP_VERSION "-" APP_BUILD_ID) - 1 <= AppVersion::kDisplayVersionMaxLength,
+              "APP_VERSION-APP_BUILD_ID is longer than AppVersion::kDisplayVersionMaxLength");
+static_assert(sizeof(APP_VERSION " - 7-dual-i2c") - 1 <= AppVersion::kDisplayVersionMaxLength,
+              "APP_VERSION - 7-dual-i2c is longer than AppVersion::kDisplayVersionMaxLength");
+
 namespace {
 
 bool isNumeric(char c) {

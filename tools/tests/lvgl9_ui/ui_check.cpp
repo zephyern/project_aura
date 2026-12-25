@@ -8,12 +8,15 @@
 #include "ui/UiCo2CardPresentation.h"
 #include "ui/UiOutdoorTemp.h"
 #include "ui/fonts.h"
+#include "ui/VersionLabelLayout.h"
+#include "core/AppVersion.h"
 #include "src/widgets/chart/lv_chart_private.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 static int flushed = 0;
@@ -544,6 +547,74 @@ static void set_more_example() {
     show(objects.label_more_restart, true);
 }
 
+static void save_screen(size_t pixels, const std::filesystem::path &path) {
+    FILE *out = std::fopen(path.string().c_str(), "wb");
+    assert(out);
+    std::fprintf(out, "P6\n800 480\n255\n");
+    for (size_t pixel = 0; pixel < pixels; ++pixel) {
+        lv_color_t rgb = ThemeColorStorage::decode(presented[pixel]);
+        const uint8_t data[] = {rgb.red, rgb.green, rgb.blue};
+        assert(std::fwrite(data, 1, 3, out) == 3);
+    }
+    std::fclose(out);
+}
+
+static void set_version_texts(const char *version, const char *about_format) {
+    char label[AppVersion::kVersionLabelSize];
+    std::snprintf(label, sizeof(label), "v%s", version);
+    lv_label_set_text(objects.label_boot_ver, label);
+    lv_label_set_text(objects.lbl_diag_app_ver, label);
+    char about[256];
+    std::snprintf(about, sizeof(about), about_format, version);
+    lv_label_set_text(objects.container_about_text, about);
+}
+
+// The boot logo, boot diagnostics and About texts with the longest version any
+// build may show (src/core/AppVersion.h), in every language: the boot line
+// stays one line, the diagnostics value stops before the Sensors column and
+// the About text ends above the QR code. Saves the three screens with a test
+// build of the stack's longest branch name for the PR's pictures.
+static void check_version_labels(lv_display_t *display, size_t pixels, const char *directory) {
+    VersionLabelLayout::apply();
+    const std::string prefix = "1.2.1-";
+    const std::string suffix = "-d8e85f4-7-dual-i2c";
+    const std::string longest =
+        prefix + std::string(AppVersion::kDisplayVersionMaxLength - prefix.size() - suffix.size(), 'w') + suffix;
+    assert(longest.size() == AppVersion::kDisplayVersionMaxLength);
+    const bool about_hidden = lv_obj_has_flag(objects.container_about, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(objects.container_about, LV_OBJ_FLAG_HIDDEN);
+    for (const Language &language : kLanguages) {
+        set_version_texts(longest.c_str(), language.texts[K_LabelAboutTextFormat]);
+        lv_screen_load(objects.page_settings);
+        lv_refr_now(display);
+        if (text_lines(objects.label_boot_ver) != 1) fail("boot version wraps", longest.c_str());
+        lv_area_t a;
+        lv_obj_update_layout(objects.lbl_diag_app_ver);
+        lv_obj_get_coords(objects.lbl_diag_app_ver, &a);
+        lv_area_t sensors;
+        lv_obj_get_coords(objects.lbl_diag_sensors_title, &sensors);
+        if (a.x2 >= sensors.x1) fail("diagnostics version reaches the Sensors column", longest.c_str());
+        lv_obj_update_layout(objects.container_about_text);
+        lv_obj_get_coords(objects.container_about_text, &a);
+        lv_area_t qr;
+        lv_obj_get_coords(objects.about_qr, &qr);
+        if (a.y2 >= qr.y1) fail("about text reaches the QR code", language.name);
+        check_inside_card(objects.card_about);
+    }
+    set_version_texts("1.2.1-charts-interval-publish-d8e85f4-7-dual-i2c", kEn[K_LabelAboutTextFormat]);
+    const char *names[] = {"version-boot.ppm", "version-diag.ppm", "version-about.ppm"};
+    lv_obj_t *screens[] = {objects.page_boot_logo, objects.page_boot_diag, objects.page_settings};
+    for (size_t index = 0; index < 3; ++index) {
+        lv_screen_load(screens[index]);
+        lv_refr_now(display);
+        assert(presented && flushed > 0);
+        save_screen(pixels, std::filesystem::path(directory) / names[index]);
+    }
+    lv_label_set_text_static(objects.label_boot_ver, "v1.0.0");
+    lv_label_set_text_static(objects.lbl_diag_app_ver, "v1.0.0");
+    if (about_hidden) lv_obj_add_flag(objects.container_about, LV_OBJ_FLAG_HIDDEN);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     std::filesystem::create_directories(argv[1]);
@@ -564,6 +635,7 @@ int main(int argc, char **argv) {
                            LV_DISPLAY_RENDER_MODE_DIRECT);
     lv_display_set_flush_cb(display, flush);
     create_screens();
+    check_version_labels(display, first.size(), argv[1]);
     assert(objects.label_co2_warmup);
     assert(lv_obj_has_flag(objects.label_co2_warmup, LV_OBJ_FLAG_HIDDEN));
     // Weather off: the generated card is the owner's, the split all hidden.
@@ -626,5 +698,5 @@ int main(int argc, char **argv) {
     lv_display_delete(display);
     lv_deinit();
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
-              "two-line temperature chart, Settings with MORE and the MORE page in every language rendered; all 65536 saved RGB565 colors round-trip.");
+              "two-line temperature chart, Settings with MORE and the MORE page in every language rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
 }

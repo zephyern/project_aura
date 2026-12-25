@@ -40,7 +40,7 @@ void UiController::update_settings_texts() {
     sync_back_button_label(objects.label_btn_about_back, false);
     sync_back_button_label(objects.label_btn_web_page_back, false);
     if (objects.container_about_text) {
-        char about_text[256];
+        char about_text[UiStrings::kAboutTextSize];
         snprintf(about_text, sizeof(about_text),
                  UiText::LabelAboutTextFormat(),
                  AppVersion::displayVersion());
