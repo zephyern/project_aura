@@ -98,6 +98,7 @@ class BuildIdScriptTests(unittest.TestCase):
                     )
                     self.assertIn(f'#define APP_BUILD_ID "{expected}"', header)
                     self.assertEqual(expected, json.loads(identity_json)["build_id"])
+                    self.assertIn("#define APP_BRANCH_BUILD 1", header)
 
     def test_build_branch_outside_the_safe_characters_is_rejected(self):
         def git_result(command, **_kwargs):
@@ -176,6 +177,7 @@ class BuildIdScriptTests(unittest.TestCase):
                     )
                     self.assertIn(profile["expected_build_id"], header)
                     self.assertNotIn("memlog-off-diag", header)
+                    self.assertIn("#define APP_BRANCH_BUILD 0", header)
                     identity = json.loads(identity_json)
                     self.assertEqual(profile["profile"], identity["hardware_profile"])
                     self.assertEqual(profile["target"], identity["hardware_target"])

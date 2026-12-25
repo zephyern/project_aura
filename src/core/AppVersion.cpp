@@ -32,6 +32,12 @@
 #define APP_FIRMWARE_FLAVOR "unknown"
 #endif
 
+// 1 for a branch build (scripts/set_build_id.py with AURA_BUILD_BRANCH): it
+// always shows its build ID, so it never looks like the official release.
+#ifndef APP_BRANCH_BUILD
+#define APP_BRANCH_BUILD 0
+#endif
+
 namespace {
 
 bool isNumeric(char c) {
@@ -83,14 +89,14 @@ const char *firmwareFlavor() {
 }
 
 const char *fullVersion() {
-    if (isStableRelease()) {
+    if (isStableRelease() && !APP_BRANCH_BUILD) {
         return APP_VERSION;
     }
     return APP_VERSION "-" APP_BUILD_ID;
 }
 
 const char *displayVersion() {
-    if (isStableRelease()) {
+    if (isStableRelease() && !APP_BRANCH_BUILD) {
         if (strcmp(APP_HARDWARE_PROFILE, "4_3") == 0) {
             return APP_VERSION " - 4.3";
         }

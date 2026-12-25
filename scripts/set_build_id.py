@@ -6,7 +6,9 @@ import re
 import subprocess
 
 # Optional: the branch a fork test build comes from. When set, the build ID
-# starts with it, so the screen shows e.g. 1.2.1-test-main-5383b77-7-dual-i2c.
+# starts with it and APP_BRANCH_BUILD is 1, so the screen shows the build ID
+# even on a plain version, e.g. 1.2.1-main-5383b77-7-dual-i2c instead of the
+# official "1.2.1 - 7-dual-i2c".
 BUILD_BRANCH_VARIABLE = "AURA_BUILD_BRANCH"
 
 
@@ -161,6 +163,7 @@ header = (
     f"#define APP_HARDWARE_TARGET {_c_string(hardware_target)}\n"
     f"#define APP_FIRMWARE_FLAVOR {_c_string(firmware_flavor)}\n"
     f"#define APP_OTA_IMAGE_TARGET {_c_string(ota_image_target)}\n"
+    f"#define APP_BRANCH_BUILD {1 if BUILD_BRANCH_VARIABLE in os.environ else 0}\n"
 )
 
 _write_if_changed(header_path, header)

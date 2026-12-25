@@ -3,10 +3,10 @@
 # elsewhere does nothing.
 #
 # On every push it runs the native tests and builds both firmware profiles with
-# ESP-IDF 6.1. The version is stamped <platformio.ini version>-test and the
-# build ID starts with the branch name, so the screen and dashboard show for
-# example 1.2.1-test-charts-value-axis-<commit>-7-dual-i2c (on main:
-# 1.2.1-test-main-<commit>-7-dual-i2c).
+# ESP-IDF 6.1. The build ID starts with the branch name and the firmware always
+# shows it, so the screen and dashboard show for example
+# 1.2.1-charts-value-axis-<commit>-7-dual-i2c (on main:
+# 1.2.1-main-<commit>-7-dual-i2c), never the official "1.2.1 - 7-dual-i2c".
 # Each profile's application image (the file the Aura web dashboard's Firmware
 # OTA upload accepts) and its SHA-256 sum are kept as an artifact of the run.
 # When the branch has an open pull request, one comment on it (found by a hidden
@@ -72,7 +72,6 @@ jobs:
       - name: Build
         shell: bash
         env:
-          AURA_VERSION_LABEL: test
           AURA_BUILD_BRANCH: ${{ github.ref_name }}
         run: scripts/build_idf.sh --profile "${{ matrix.profile }}" --idf-path "$IDF_PATH" --jobs 4
       - name: Check the build left the checkout clean
@@ -104,15 +103,17 @@ jobs:
           app_version="$(sed -n 's/^set(AURA_APP_VERSION "\(.*\)")$/\1/p' "$build/generated/aura-build.cmake")"
           build_id="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["build_id"])' \
             "$build/generated/build-identity.json")"
-          case "$app_version" in
-            *-test) ;;
-            *) echo "::error::Version '$app_version' does not end in -test"; exit 1 ;;
-          esac
           case "$build_id" in
             "$branch-$short_sha"|"$branch-$short_sha-7-dual-i2c") ;;
             *) echo "::error::Build ID '$build_id' is not branch $branch at commit $short_sha"; exit 1 ;;
           esac
+          # The firmware shows <version>-<build ID> for a branch build
+          # (src/core/AppVersion.cpp); the official form never has the branch.
           shown="$app_version-$build_id"
+          case "$shown" in
+            *"-$branch-$short_sha"*) ;;
+            *) echo "::error::Shown version '$shown' lacks branch $branch and commit $short_sha"; exit 1 ;;
+          esac
           if ! grep -a -F -q "$shown" "$build/aura_aq.bin"; then
             echo "::error::'$shown' is not in $build/aura_aq.bin"
             exit 1
