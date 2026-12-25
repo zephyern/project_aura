@@ -33,8 +33,23 @@ bool fullLayout(const Layout &normal, int32_t area_height, Layout &out) {
     if (area_height <= normal.panel.height) return false;
     out.panel.y = 0;
     out.panel.height = area_height;
-    out.chart.y = above;
-    out.chart.height = area_height - above - below;
+    out.chart.y = kFullChartTop;
+    out.chart.height = area_height - kFullChartTop - below;
+    return true;
+}
+
+bool HiddenButtons::contains(void *button) const {
+    for (size_t i = 0; i < count_; ++i) {
+        if (buttons_[i] == button) return true;
+    }
+    return false;
+}
+
+bool HiddenButtons::add(void *button, bool was_hidden) {
+    if (!button || count_ >= kMax || contains(button)) return false;
+    buttons_[count_] = button;
+    was_hidden_[count_] = was_hidden;
+    ++count_;
     return true;
 }
 

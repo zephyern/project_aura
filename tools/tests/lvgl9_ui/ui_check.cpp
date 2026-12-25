@@ -484,39 +484,57 @@ static bool overlaps(lv_obj_t *a, lv_obj_t *b) {
     return first.x1 <= second.x2 && second.x1 <= first.x2 && first.y1 <= second.y2 && second.y1 <= first.y2;
 }
 
-// The arrow sits on the range row, right of the last range button, its right
-// edge on the chart's; with the chart grown the chart stays under the top bar
-// and inside the screen.
+// On the normal page the arrow sits on the range row, right of the last range
+// button, its right edge on the chart's. In full screen every button on the
+// page is hidden but the arrow, which sits in the top bar at the back
+// button's right end; the chart grows under the top bar, inside the screen.
 static void check_full_layout(lv_obj_t *panel, lv_obj_t *chart, lv_obj_t *last_range, bool full) {
     lv_obj_update_layout(lv_screen_active());
     lv_obj_update_layout(panel);
-    lv_area_t arrow, chart_area, last, header;
+    lv_area_t arrow, chart_area, last, header, back;
     lv_obj_get_coords(g_full_arrow, &arrow);
     lv_obj_get_coords(chart, &chart_area);
     lv_obj_get_coords(last_range, &last);
     lv_obj_get_coords(objects.container_settings_header_1, &header);
-    if (arrow.x2 != chart_area.x2) fail("full-screen arrow", "right edge is not the chart's right edge");
-    if (arrow.x1 <= last.x2) fail("full-screen arrow", "overlaps the last range button");
-    if (arrow.y1 != last.y1 || arrow.y2 != last.y2) fail("full-screen arrow", "not level with the range buttons");
+    lv_obj_get_coords(objects.btn_back_1, &back);
     if (overlaps(g_full_arrow, chart)) fail("full-screen arrow", "covers the chart");
-    if (full) {
-        if (chart_area.y1 <= header.y2) fail("full-screen chart", "reaches into the top bar");
-        if (chart_area.y2 >= 480) fail("full-screen chart", "runs off the screen");
-        if (lv_area_get_height(&chart_area) <= 174) fail("full-screen chart", "did not grow");
+    if (!full) {
+        if (arrow.x2 != chart_area.x2) fail("full-screen arrow", "right edge is not the chart's right edge");
+        if (arrow.x1 <= last.x2) fail("full-screen arrow", "overlaps the last range button");
+        if (arrow.y1 != last.y1 || arrow.y2 != last.y2) fail("full-screen arrow", "not level with the range buttons");
+        for (lv_obj_t *button : {objects.btn_back_1, objects.btn_info_graph, last_range})
+            if (lv_obj_has_flag(button, LV_OBJ_FLAG_HIDDEN)) fail("full-screen chart", "a button stayed hidden after leaving");
+        return;
     }
+    if (lv_obj_get_parent(g_full_arrow) != objects.container_settings_header_1)
+        fail("full-screen arrow", "not in the top bar");
+    if (arrow.x2 != back.x2 || arrow.y1 != back.y1 || arrow.y2 != back.y2)
+        fail("full-screen arrow", "not at the back button's right end");
+    if (overlaps(g_full_arrow, objects.label_sensor_info_title)) fail("full-screen arrow", "covers the sensor name");
+    for (lv_obj_t *button : {objects.btn_back_1, objects.btn_info_graph, objects.btn_chart_period_prev,
+                             objects.btn_chart_period_next, objects.btn_set_altitude})
+        if (!lv_obj_has_flag(button, LV_OBJ_FLAG_HIDDEN)) fail("full-screen chart", "a top-bar button is showing");
+    for (uint32_t i = 0; i < lv_obj_get_child_count(panel); ++i) {
+        lv_obj_t *child = lv_obj_get_child(panel, static_cast<int32_t>(i));
+        if (lv_obj_has_flag(child, LV_OBJ_FLAG_CHECKABLE) && !lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN))
+            fail("full-screen chart", "a range button is showing");
+    }
+    if (chart_area.y1 <= header.y2) fail("full-screen chart", "reaches into the top bar");
+    if (chart_area.y2 >= 480) fail("full-screen chart", "runs off the screen");
+    if (lv_area_get_height(&chart_area) <= 315) fail("full-screen chart", "not taller than with the range buttons");
+    std::printf("full-screen chart: %d px high\n", static_cast<int>(lv_area_get_height(&chart_area)));
 }
 
 static void full_arrow_on(lv_obj_t *panel, lv_obj_t *chart, bool full) {
     if (!g_full_arrow) g_full_arrow = ChartFullScreenView::createArrow(panel, chart, full_icon_colour());
-    ChartFullScreenView::placeArrow(g_full_arrow, panel, chart, full, full_icon_colour());
+    ChartFullScreenView::placeArrow(g_full_arrow, panel, chart, objects.btn_back_1, full, full_icon_colour());
     lv_obj_remove_flag(g_full_arrow, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void full_screen_off() {
     if (g_full_saved.panel) ChartFullScreenView::leave(g_full_host, g_full_saved);
     if (g_full_arrow) lv_obj_add_flag(g_full_arrow, LV_OBJ_FLAG_HIDDEN);
-    for (lv_obj_t *obj : {objects.label_sensor_info_title, objects.label_sensor_value, objects.label_sensor_info_unit,
-                          objects.dot_sensor_info})
+    for (lv_obj_t *obj : {objects.label_sensor_value, objects.label_sensor_info_unit, objects.dot_sensor_info})
         show(obj, true);
 }
 
@@ -524,9 +542,13 @@ static void full_screen_off() {
 static void full_screen_on(lv_obj_t *panel, lv_obj_t *chart) {
     if (!g_full_host)
         g_full_host = ChartFullScreenView::createHost(objects.page_sensors_info, objects.container_settings_header_1);
-    if (!ChartFullScreenView::enter(g_full_host, panel, chart, g_full_saved)) fail("full-screen chart", "layout");
-    for (lv_obj_t *obj : {objects.label_sensor_info_title, objects.label_sensor_value, objects.label_sensor_info_unit,
-                          objects.dot_sensor_info})
+    lv_obj_t *const top_bar_buttons[ChartFullScreenView::kTopBarButtons] = {
+        objects.btn_back_1, objects.btn_info_graph, objects.btn_chart_period_prev, objects.btn_chart_period_next,
+        objects.btn_set_altitude};
+    if (ChartFullScreenView::enter(g_full_host, panel, chart, top_bar_buttons, g_full_saved) !=
+        ChartFullScreenView::Enter::Entered)
+        fail("full-screen chart", "layout");
+    for (lv_obj_t *obj : {objects.label_sensor_value, objects.label_sensor_info_unit, objects.dot_sensor_info})
         show(obj, false);
 }
 
@@ -805,17 +827,20 @@ int main(int argc, char **argv) {
             full_screen_on(objects.temperature_info_graph, objects.chart_temp_info);
             draw_temp_chart(288, 5.0 / 60.0, 288, 5.0 / 60.0, objects.btn_temp_range_24h);
             show(g_full_host, true);
+            ChartFullScreenView::hideButtons(g_full_saved);  // after the page's own drawing, as the device
             full_arrow_on(objects.temperature_info_graph, objects.chart_temp_info, true);
         }
         if (index == 25) {
             draw_temp_chart(240, 3.0, 30, 24.0, objects.btn_temp_range_month);
             show(g_full_host, true);
+            ChartFullScreenView::hideButtons(g_full_saved);  // after the page's own drawing, as the device
             full_arrow_on(objects.temperature_info_graph, objects.chart_temp_info, true);
         }
         if (index == 26) {
             full_screen_off();
             full_screen_on(objects.co2_info_graph, objects.chart_co2_info);
             draw_co2_chart();
+            ChartFullScreenView::hideButtons(g_full_saved);
             full_arrow_on(objects.co2_info_graph, objects.chart_co2_info, true);
         }
         if (index == 27) {

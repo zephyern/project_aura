@@ -81,8 +81,42 @@ void test_full_layout_grows_the_chart_into_the_area() {
     TEST_ASSERT_TRUE(ChartFullScreen::fullLayout(screenLayout(), kArea, full));
     TEST_ASSERT_EQUAL_INT32(0, full.panel.y);
     TEST_ASSERT_EQUAL_INT32(409, full.panel.height);
-    TEST_ASSERT_EQUAL_INT32(66, full.chart.y);           // range buttons stay above it
-    TEST_ASSERT_EQUAL_INT32(409 - 66 - 28, full.chart.height);  // 28 px left for the time labels
+    TEST_ASSERT_EQUAL_INT32(ChartFullScreen::kFullChartTop, full.chart.y);  // range buttons hidden: none above it
+    TEST_ASSERT_EQUAL_INT32(12, full.chart.y);
+    TEST_ASSERT_EQUAL_INT32(409 - 12 - 28, full.chart.height);  // 369 px; 28 px left for the time labels
+}
+
+void test_hidden_buttons_remember_what_each_was() {
+    int range_1h = 0, month = 0, back = 0;
+    ChartFullScreen::HiddenButtons buttons;
+    TEST_ASSERT_TRUE(buttons.add(&range_1h, false));
+    TEST_ASSERT_TRUE(buttons.add(&month, true));  // Month switched off: stays hidden after full screen
+    TEST_ASSERT_TRUE(buttons.add(&back, false));
+    TEST_ASSERT_EQUAL_UINT32(3, buttons.count());
+    TEST_ASSERT_EQUAL_PTR(&range_1h, buttons.button(0));
+    TEST_ASSERT_FALSE(buttons.wasHidden(0));
+    TEST_ASSERT_EQUAL_PTR(&month, buttons.button(1));
+    TEST_ASSERT_TRUE(buttons.wasHidden(1));
+    TEST_ASSERT_FALSE(buttons.wasHidden(2));
+    TEST_ASSERT_TRUE(buttons.contains(&back));
+    TEST_ASSERT_NULL(buttons.button(3));
+    TEST_ASSERT_FALSE(buttons.wasHidden(3));
+}
+
+void test_hidden_buttons_refuse_null_twice_and_too_many() {
+    ChartFullScreen::HiddenButtons buttons;
+    TEST_ASSERT_FALSE(buttons.add(nullptr, false));
+    int same = 0;
+    TEST_ASSERT_TRUE(buttons.add(&same, false));
+    TEST_ASSERT_FALSE(buttons.add(&same, true));  // a second add would overwrite what it was
+    TEST_ASSERT_FALSE(buttons.wasHidden(0));
+    int many[ChartFullScreen::HiddenButtons::kMax] = {};
+    for (size_t i = 1; i < ChartFullScreen::HiddenButtons::kMax; ++i) TEST_ASSERT_TRUE(buttons.add(&many[i], false));
+    TEST_ASSERT_FALSE(buttons.add(&many[0], false));  // full
+    TEST_ASSERT_EQUAL_UINT32(ChartFullScreen::HiddenButtons::kMax, buttons.count());
+    buttons.clear();
+    TEST_ASSERT_EQUAL_UINT32(0, buttons.count());
+    TEST_ASSERT_TRUE(buttons.add(&same, true));
 }
 
 void test_full_layout_refuses_what_cannot_grow() {
@@ -106,5 +140,7 @@ int main(int, char **) {
     RUN_TEST(test_leaving_the_page_ends_it);
     RUN_TEST(test_full_layout_grows_the_chart_into_the_area);
     RUN_TEST(test_full_layout_refuses_what_cannot_grow);
+    RUN_TEST(test_hidden_buttons_remember_what_each_was);
+    RUN_TEST(test_hidden_buttons_refuse_null_twice_and_too_many);
     return UNITY_END();
 }

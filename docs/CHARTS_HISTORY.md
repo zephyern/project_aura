@@ -22,25 +22,33 @@ device behaves, not an optional feature, so it has no switch. The rules are in
 
 With `fullscreen_enabled` on, a sensor page showing its chart has an arrow button at the
 right end of the range-button row (1h ... All), level with those buttons, its right edge
-on the chart's right edge. A tap grows the chart to everything under the top bar; the
-arrow turns into a collapse arrow, and a tap on it puts the page back. The switch is off by
+on the chart's right edge. A tap grows the chart to everything under the top bar and hides every other button; the
+arrow turns into a collapse arrow in the top bar, and a tap on it puts the page back. The switch is off by
 default (Settings › MORE › FULL SCREEN on the device, or System › Device Charts on the web
 page). **Off**, no arrow is created and the pages are drawn exactly as before.
 
-- **What full screen shows.** The top bar stays, with the back button, the chart/text
-  button, the period arrows and title (Month, Year) and pressure's altitude button. The
-  sensor's name, value, unit and status dot in the top bar are hidden, and the chart's
-  panel covers the thresholds and explanation text under it.
-- **Range buttons stay** (our pick), so 1h/3h/24h/Month/Year/Lifetime still switch in full
-  screen. Holding the chart still opens the multi-sensor chart (`multi_enabled`).
-- **Re-fit.** The panel moves into a page-sized box under the top bar and the chart grows
-  by the extra height; it keeps its width, its distance from the range buttons above it
-  and the room for the time labels under it (`ChartFullScreen::fullLayout`). The chart is
-  then redrawn at once, so the value labels, MAX/MIN/NOW tags, band, time labels and
-  overlays are placed from its new size, the same way they are on the normal page.
+- **What full screen shows.** Only the chart, the top bar with the sensor's name (or, on
+  Month and Year, the period title) and the collapse arrow. Every other button on the page
+  is hidden: the range buttons (1h ... Lifetime), back, the chart/text button, the period
+  arrows and pressure's altitude button. The sensor's value, unit and status dot are
+  hidden too, and the chart's panel covers the thresholds and explanation text under it.
+  Holding the chart still opens the multi-sensor chart (`multi_enabled`).
+- **The arrow moves into the top bar** (our pick), at the right end where the back
+  button was and as tall as it, so it covers no data and the chart can start right under
+  the top bar.
+- **Re-fit.** The panel moves into a page-sized box under the top bar. With the range
+  buttons hidden the chart starts `ChartFullScreen::kFullChartTop` (12 px) below the top
+  bar and keeps its width and the room for the time labels under it
+  (`ChartFullScreen::fullLayout`): 369 px high on the 800x480 screen, against 174 px on
+  the normal page. The chart is then redrawn at once, so the value labels, MAX/MIN/NOW
+  tags, band, time labels and overlays are placed from its new size, the same way they
+  are on the normal page.
 - **Back to normal.** Another tap on the arrow, leaving the sensor page (including the
   hold that opens the multi-sensor chart), changing sensor, switching the page to text,
-  opening pressure's altitude panel or turning the switch off all put the chart back.
+  opening pressure's altitude panel or turning the switch off all put the chart back. Every
+  hidden button gets back the visibility it had when full screen started
+  (`ChartFullScreen::HiddenButtons`); the ones with their own rules (Month/Year/Lifetime
+  switches, chart/text, altitude, period arrows) are then set by those rules.
 - The rules are in `src/ui/ChartFullScreen.{h,cpp}` (host tests in
   `test/test_chart_full_screen`), the arrow and the move in
   `src/ui/ChartFullScreenView.{h,cpp}`, which the render check

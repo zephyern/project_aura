@@ -61,7 +61,15 @@ void UiController::sync_chart_fullscreen() {
     const bool shown = chart_fullscreen_chart_shown();
     const bool full = chart_full_.sync(enabled, shown, static_cast<int>(info_sensor));
     if (!full && chart_full_saved_.panel) {
+        // Every hidden button gets back what it had when full screen started.
         ChartFullScreenView::leave(chart_full_host_, chart_full_saved_);
+        // Then the ones with their own rules (range switches, chart/text,
+        // altitude, period arrows and title, the sensor's name and value) are
+        // set by those rules, as on any redraw; sync_info_graph_button_state
+        // comes back here with nothing left to put back.
+        sync_info_graph_button_state();
+        sync_pressure_altitude_ui();
+        sync_chart_period_header();
         // Redraw the chart, its labels and the header at their normal size.
         invalidate_active_graph_refresh_cache();
         data_dirty = true;
@@ -81,11 +89,13 @@ void UiController::sync_chart_fullscreen() {
         chart_full_arrow_ = ChartFullScreenView::createArrow(panel, chart, icon);
         lv_obj_add_event_cb(chart_full_arrow_, on_chart_fullscreen_event_cb, LV_EVENT_CLICKED, nullptr);
     }
-    ChartFullScreenView::placeArrow(chart_full_arrow_, panel, chart, full, icon);
+    ChartFullScreenView::placeArrow(chart_full_arrow_, panel, chart, objects.btn_back_1, full, icon);
 
     if (full) {
-        // Only the chart under the top bar: no name, value, unit or dot.
-        set_visible(objects.label_sensor_info_title, false);
+        // Only the chart, the sensor's name (or the period title) and the
+        // arrow: no other button, value, unit or dot. The redraw's own rules
+        // show some of these again, so this runs after them every time.
+        ChartFullScreenView::hideButtons(chart_full_saved_);
         set_visible(objects.label_sensor_value, false);
         set_visible(objects.label_sensor_info_unit, false);
         set_visible(objects.dot_sensor_info, false);
@@ -108,10 +118,19 @@ void UiController::on_chart_fullscreen_event(lv_event_t *e) {
                 chart_full_host_ =
                     ChartFullScreenView::createHost(objects.page_sensors_info, objects.container_settings_header_1);
             }
-            if (!ChartFullScreenView::enter(chart_full_host_, panel, chart, chart_full_saved_)) {
+            lv_obj_t *const top_bar_buttons[ChartFullScreenView::kTopBarButtons] = {
+                objects.btn_back_1, objects.btn_info_graph, objects.btn_chart_period_prev,
+                objects.btn_chart_period_next, objects.btn_set_altitude};
+            const ChartFullScreenView::Enter entered =
+                ChartFullScreenView::enter(chart_full_host_, panel, chart, top_bar_buttons, chart_full_saved_);
+            if (entered == ChartFullScreenView::Enter::LayoutDoesNotFit) {
                 LOGE(kTag, "sensor %d's chart does not fit full screen (panel %d px high, area %d px)",
                      static_cast<int>(info_sensor), static_cast<int>(lv_obj_get_height(panel)),
                      static_cast<int>(lv_obj_get_height(chart_full_host_)));
+                chart_full_.leavePage();
+            } else if (entered == ChartFullScreenView::Enter::TooManyButtons) {
+                LOGE(kTag, "sensor %d's page has more than %u buttons to hide in full screen",
+                     static_cast<int>(info_sensor), static_cast<unsigned>(ChartFullScreen::HiddenButtons::kMax));
                 chart_full_.leavePage();
             }
         }
