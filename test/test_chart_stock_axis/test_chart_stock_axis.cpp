@@ -101,6 +101,19 @@ void test_pressure_inhg() {
                 3000, 5);
 }
 
+void test_pm05_low_readings_keep_the_stock_span() {
+    // PM0.5 readings 1..4 #/cm3 (Dec 25, 2026): the stock chart keeps its
+    // 200 minimum span, clamped at zero, so 0..50 in one 50 step.
+    ChartStockAxis::Config c;
+    c.fallback_center = 250.0f;
+    c.min_span = 200.0f;
+    c.fallback_half_span = 200.0f;
+    c.fallback_step = 100.0f;
+    c.point_scale = 1.0f;
+    c.clamp_min_zero = true;
+    assertRange(ChartStockAxis::standard(1.0f, 4.0f, 2.0f, c), 0.0f, 50.0f, 50.0f, 0, 50, 3);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_standard_pads_the_values_by_a_rounded_step);
@@ -113,5 +126,6 @@ int main(int, char **) {
     RUN_TEST(test_humidity_stops_at_100);
     RUN_TEST(test_pressure_hpa);
     RUN_TEST(test_pressure_inhg);
+    RUN_TEST(test_pm05_low_readings_keep_the_stock_span);
     return UNITY_END();
 }

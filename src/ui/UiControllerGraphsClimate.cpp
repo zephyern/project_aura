@@ -287,7 +287,6 @@ void UiController::update_temperature_info_graph() {
     }
 
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = profile.min_span;
     axis_limits.point_scale = 10.0f;
     const uint8_t vertical_divisions = (profile.vertical_divisions > 0) ? profile.vertical_divisions : 15;
     // Weather on: the left axis is labelled for the indoor line; both lines share it.
@@ -351,7 +350,6 @@ void UiController::update_humidity_info_graph() {
     float scale_min = has_values ? stats.scale_min : 50.0f;
     float scale_max = has_values ? stats.scale_max : 50.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 10.0f;
     axis_limits.point_scale = 10.0f;
     axis_limits.floor_zero = true;
     axis_limits.has_ceiling = true;

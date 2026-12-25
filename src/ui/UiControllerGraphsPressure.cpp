@@ -114,7 +114,6 @@ void UiController::update_pressure_info_graph() {
     float scale_min = has_values ? stats.scale_min : fallback_pressure;
     float scale_max = has_values ? stats.scale_max : fallback_pressure;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = pressure_display_uses_inhg() ? 0.06f : 2.0f;
     axis_limits.point_scale = point_scale;
     GraphAxisRange axis;
     if (!apply_chart_axis(objects.chart_pressure_info, scale_min, scale_max, axis_limits,

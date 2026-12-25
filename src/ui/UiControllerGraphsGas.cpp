@@ -135,7 +135,6 @@ void UiController::update_voc_info_graph() {
     float scale_min = has_values ? stats.scale_min : 100.0f;
     float scale_max = has_values ? stats.scale_max : 100.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 80.0f;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = false;
     ChartStockAxis::Config stock_config;
@@ -276,7 +275,6 @@ void UiController::update_nox_info_graph() {
     float scale_min = has_values ? stats.scale_min : 50.0f;
     float scale_max = has_values ? stats.scale_max : 50.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 60.0f;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = false;
     ChartStockAxis::Config stock_config;
@@ -490,7 +488,10 @@ void UiController::update_optional_gas_info_graph() {
 
     float scale_min = has_values ? stats.scale_min : 0.0f;
     float scale_max = has_values ? stats.scale_max : profile.orange_max_ppm;
-    if (profile.classification == UiOptionalGasProfile::ClassificationMode::NormalRange) {
+    // Upstream widens the scale to show the whole normal range; with the
+    // chart look on, the axis fits the readings alone.
+    if (!chart_axis_enabled() &&
+        profile.classification == UiOptionalGasProfile::ClassificationMode::NormalRange) {
         scale_min = fminf(scale_min, profile.normal_min - 0.5f);
         scale_max = fmaxf(scale_max, profile.normal_max + 0.5f);
     }
@@ -499,7 +500,6 @@ void UiController::update_optional_gas_info_graph() {
         // The axis is in the unit the sensor shows (DfrOptionalGasSensor::displayValue).
         const float shown_scale = DfrOptionalGasSensor::displayScale(profile.type);
         ChartValueAxis::Limits axis_limits;
-        axis_limits.min_span = (profile.graph_min_span_ppm) * shown_scale;
         axis_limits.point_scale = (point_scale) / shown_scale;
         axis_limits.floor_zero = true;
         GraphAxisRange shown_axis;
@@ -652,7 +652,6 @@ void UiController::update_hcho_info_graph() {
     float scale_min = has_values ? stats.scale_min : 20.0f;
     float scale_max = has_values ? stats.scale_max : 20.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 40.0f;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = true;
     ChartStockAxis::Config stock_config;
@@ -793,7 +792,6 @@ void UiController::update_co2_info_graph() {
     float scale_min = has_values ? stats.scale_min : 700.0f;
     float scale_max = has_values ? stats.scale_max : 700.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 150.0f;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = false;
     ChartStockAxis::Config stock_config;
@@ -936,7 +934,6 @@ void UiController::update_co_info_graph() {
     float scale_max = has_values ? stats.scale_max : Config::AQ_CO_GREEN_MAX_PPM;
     const float fallback = Config::AQ_CO_GREEN_MAX_PPM * 0.5f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 5.0f;
     axis_limits.point_scale = 10.0f;
     axis_limits.floor_zero = true;
     ChartStockAxis::Config stock_config;

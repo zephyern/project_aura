@@ -132,7 +132,6 @@ void UiController::update_pm05_info_graph() {
     float scale_min = has_values ? stats.scale_min : 0.0f;
     float scale_max = has_values ? stats.scale_max : kFallbackValue;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = kMinSpan;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = true;
     ChartStockAxis::Config stock_config;
@@ -287,7 +286,6 @@ void UiController::update_pm25_4_info_graph() {
     float scale_min = has_values ? stats.scale_min : 0.0f;
     float scale_max = has_values ? stats.scale_max : fallback_value;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = min_span;
     axis_limits.point_scale = 10.0f;
     axis_limits.floor_zero = true;
     ChartStockAxis::Config stock_config;
@@ -441,7 +439,6 @@ void UiController::update_pm1_10_info_graph() {
     float scale_max = has_values ? stats.scale_max : fallback_value;
     const float fallback_step = pm10_selected ? 10.0f : 2.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = min_span;
     axis_limits.point_scale = 10.0f;
     axis_limits.floor_zero = true;
     ChartStockAxis::Config stock_config;
