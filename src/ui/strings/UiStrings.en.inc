@@ -426,6 +426,7 @@
     "MONTH\nVIEW",
     "YEAR\nVIEW",
     "LIFETIME\nVIEW",
+    "SCALE +\nTAGS",
     "WEATHER\nSERVICE",
     "Restart to start or stop the history log.",
     "Weather key and place: set on the web page.",

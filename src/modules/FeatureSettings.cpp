@@ -40,6 +40,7 @@ bool isOn(const Config::StoredConfig &config, Switch which) {
         case Switch::ChartMonth: return config.charts.month_enabled;
         case Switch::ChartYear: return config.charts.year_enabled;
         case Switch::ChartLifetime: return config.charts.lifetime_enabled;
+        case Switch::ChartAxis: return config.charts.axis_enabled;
         case Switch::Weather: return config.weather_enabled;
     }
     return false;
@@ -59,6 +60,7 @@ bool set(const Targets &targets, Switch which, bool on) {
         case Switch::ChartMonth: charts.month_enabled = on; break;
         case Switch::ChartYear: charts.year_enabled = on; break;
         case Switch::ChartLifetime: charts.lifetime_enabled = on; break;
+        case Switch::ChartAxis: charts.axis_enabled = on; break;
         case Switch::Weather: return saveWeather(targets.storage, targets.weather, on, nullptr, nullptr);
     }
     return saveCharts(targets.storage, charts);

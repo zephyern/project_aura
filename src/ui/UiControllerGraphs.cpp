@@ -158,7 +158,8 @@ bool UiController::should_refresh_active_graph(InfoSensor sensor, TempGraphRange
         (temp_units_c != graph_refresh_units_c_) ||
         (night_mode != graph_refresh_night_mode_) ||
         (theme_sig != graph_refresh_theme_sig_) ||
-        (chart_band_enabled() != graph_refresh_band_);
+        (chart_band_enabled() != graph_refresh_band_) ||
+        (chart_axis_enabled() != graph_refresh_axis_);
     const bool history_changed =
         (history_count != graph_refresh_history_count_) ||
         (history_epoch != graph_refresh_epoch_);
@@ -179,6 +180,7 @@ void UiController::mark_active_graph_refreshed(InfoSensor sensor, TempGraphRange
     graph_refresh_night_mode_ = night_mode;
     graph_refresh_theme_sig_ = active_graph_theme_signature();
     graph_refresh_band_ = chart_band_enabled();
+    graph_refresh_axis_ = chart_axis_enabled();
     graph_refresh_last_ms_ = millis();
 }
 
@@ -192,6 +194,7 @@ void UiController::invalidate_active_graph_refresh_cache() {
     graph_refresh_night_mode_ = night_mode;
     graph_refresh_theme_sig_ = active_graph_theme_signature();
     graph_refresh_band_ = chart_band_enabled();
+    graph_refresh_axis_ = chart_axis_enabled();
     graph_refresh_last_ms_ = 0;
 }
 
@@ -601,6 +604,8 @@ UiController::SensorGraphProfile UiController::build_temperature_graph_profile()
             profile.vertical_divisions = 13;
             break;
     }
+    profile.horizontal_divisions_min = 3;
+    profile.horizontal_divisions_max = 12;
     profile.unit = temp_units_c ? UiText::UnitC() : UiText::UnitF();
     profile.label_min = "MIN";
     profile.label_now = "NOW";
@@ -858,9 +863,8 @@ lv_obj_t *UiController::create_graph_tag(lv_obj_t *chart) {
     lv_obj_set_style_pad_bottom(label, kGraphTagPadY, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_radius(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_border_width(label, kGraphTagBorder, LV_PART_MAIN | LV_STATE_DEFAULT);
-    // Solid, so a line never shows through a tag; solid_tag_bg gives the
-    // colour the 70 % see-through tag used to show.
-    lv_obj_set_style_bg_opa(label, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+    // 70 % see-through; set_graph_tag_bg makes it solid with the value scale on.
+    lv_obj_set_style_bg_opa(label, LV_OPA_70, LV_PART_MAIN | LV_STATE_DEFAULT);
     return label;
 }
 
@@ -880,6 +884,18 @@ lv_color_t shown_bg(lv_obj_t *obj) {
 
 lv_color_t UiController::solid_tag_bg(lv_obj_t *chart, lv_color_t tint) {
     return lv_color_mix(tint, shown_bg(chart), LV_OPA_70);
+}
+
+void UiController::set_graph_tag_bg(lv_obj_t *chart, lv_obj_t *tag, lv_color_t tint) {
+    if (chart_axis_enabled()) {
+        // Solid, so a line never shows through a tag, in the colour the 70 %
+        // see-through tag shows.
+        lv_obj_set_style_bg_opa(tag, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_color(tag, solid_tag_bg(chart, tint), LV_PART_MAIN | LV_STATE_DEFAULT);
+        return;
+    }
+    lv_obj_set_style_bg_opa(tag, LV_OPA_70, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(tag, tint, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
 void UiController::ensure_graph_badge(lv_obj_t *chart,
@@ -926,7 +942,7 @@ void UiController::style_graph_stat_overlays(lv_obj_t *chart,
             continue;
         }
         lv_obj_set_style_text_color(label, text, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_color(label, solid_tag_bg(chart, badge_bg), LV_PART_MAIN | LV_STATE_DEFAULT);
+        set_graph_tag_bg(chart, label, badge_bg);
         lv_obj_set_style_border_color(label, border, LV_PART_MAIN | LV_STATE_DEFAULT);
     }
 }

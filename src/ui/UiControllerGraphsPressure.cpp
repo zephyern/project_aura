@@ -117,8 +117,11 @@ void UiController::update_pressure_info_graph() {
     axis_limits.min_span = pressure_display_uses_inhg() ? 0.06f : 2.0f;
     axis_limits.point_scale = point_scale;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_pressure_info, scale_min, scale_max, axis_limits,
-                          pressure_display_unit(), vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_pressure_info, scale_min, scale_max, axis_limits,
+                          pressure_display_unit(), vertical_divisions,
+                          ChartStockAxis::pressure(scale_min, scale_max, latest_p, fallback_pressure,
+                                                   pressure_display_uses_inhg(), point_scale),
+                          axis)) {
         return;
     }
 

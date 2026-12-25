@@ -426,6 +426,7 @@
     "MAAND-\nWEERGAVE",
     "JAAR-\nWEERGAVE",
     "TOTAAL-\nWEERGAVE",
+    "SCHAAL +\nLABELS",
     "WEER-\nDIENST",
     "Herstart om het geschiedenislog te starten of te stoppen.",
     "Weersleutel en plaats: via de webpagina.",

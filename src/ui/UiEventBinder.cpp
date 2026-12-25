@@ -583,6 +583,7 @@ void UiEventBinder::applyToggleStylesForAvailableObjects(UiController &owner, in
         objects.btn_more_month,
         objects.btn_more_year,
         objects.btn_more_lifetime,
+        objects.btn_more_chart_axis,
         objects.btn_more_weather,
         objects.btn_pm25_info,
         objects.btn_pm4_info,

@@ -23,8 +23,11 @@ void UiController::apply_temperature_graph_theme(const SensorGraphProfile &profi
         return;
     }
 
+    const uint8_t initial_horizontal = chart_axis_enabled()
+        ? ChartValueAxis::kLabels
+        : ((profile.horizontal_divisions_min > 0) ? profile.horizontal_divisions_min : 3);
     const uint8_t initial_vertical = (profile.vertical_divisions > 0) ? profile.vertical_divisions : 15;
-    apply_standard_info_chart_theme(objects.chart_temp_info, ChartValueAxis::kLabels, initial_vertical);
+    apply_standard_info_chart_theme(objects.chart_temp_info, initial_horizontal, initial_vertical);
 }
 
 void UiController::ensure_temperature_graph_overlays() {
@@ -56,9 +59,16 @@ void UiController::update_temperature_graph_overlays(const SensorGraphProfile &p
         temp_graph_label_now_,
         temp_graph_label_max_);
 
-    // Weather on (docs/WEATHER.md): the outdoor line has its own tags; these
-    // stay the indoor line's.
-    update_temp_outdoor_tags(profile, outdoor);
+    if (chart_axis_enabled()) {
+        // Weather on (docs/WEATHER.md): the outdoor line has its own tags;
+        // these stay the indoor line's.
+        update_temp_outdoor_tags(profile, outdoor);
+    } else if (outdoor) {
+        // Weather on, value scale off: each chip shows both lines, each value
+        // in its line's colour.
+        set_temp_stat_chips(profile, has_values, min_temp, max_temp, latest_temp, *outdoor);
+        return;
+    }
     for (lv_obj_t *label : {temp_graph_label_min_, temp_graph_label_now_, temp_graph_label_max_}) {
         lv_label_set_recolor(label, false);
     }
@@ -281,9 +291,16 @@ void UiController::update_temperature_info_graph() {
     axis_limits.point_scale = 10.0f;
     const uint8_t vertical_divisions = (profile.vertical_divisions > 0) ? profile.vertical_divisions : 15;
     // Weather on: the left axis is labelled for the indoor line; both lines share it.
+    ChartStockAxis::TemperatureConfig stock_config;
+    stock_config.min_span = profile.min_span;
+    stock_config.fallback = fallback;
+    stock_config.units_c = temp_units_c;
+    stock_config.horizontal_divisions_min = profile.horizontal_divisions_min;
+    stock_config.horizontal_divisions_max = profile.horizontal_divisions_max;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_temp_info, scale_min, scale_max, axis_limits, profile.unit,
-                          vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_temp_info, scale_min, scale_max, axis_limits, profile.unit,
+                          vertical_divisions,
+                          ChartStockAxis::temperature(scale_min, scale_max, latest_temp, stock_config), axis)) {
         return;
     }
     update_temperature_zone_overlay(profile, axis.y_min_display, axis.y_max_display);
@@ -340,7 +357,8 @@ void UiController::update_humidity_info_graph() {
     axis_limits.has_ceiling = true;
     axis_limits.ceiling = 100.0f;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_rh_info, scale_min, scale_max, axis_limits, "%", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_rh_info, scale_min, scale_max, axis_limits, "%", vertical_divisions,
+                          ChartStockAxis::humidity(scale_min, scale_max), axis)) {
         return;
     }
     update_humidity_zone_overlay(axis.y_min_display, axis.y_max_display);

@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The MORE settings page: on-device switches for the optional features
-// (history log, card-full action, chart band and long ranges, weather).
+// (history log, card-full action, chart band, long ranges and value scale,
+// weather).
 // Each switch saves through FeatureSettings, the same functions the web page
 // handlers use, so the device and the web page change one stored setting.
 // The weather API key and location stay on the web page.
@@ -28,6 +29,7 @@ const UiController::MoreSwitch UiController::kMoreSwitches[] = {
     {&objects_t::btn_more_month, FeatureSettings::Switch::ChartMonth},
     {&objects_t::btn_more_year, FeatureSettings::Switch::ChartYear},
     {&objects_t::btn_more_lifetime, FeatureSettings::Switch::ChartLifetime},
+    {&objects_t::btn_more_chart_axis, FeatureSettings::Switch::ChartAxis},
     {&objects_t::btn_more_weather, FeatureSettings::Switch::Weather},
 };
 const size_t UiController::kMoreSwitchCount = sizeof(kMoreSwitches) / sizeof(kMoreSwitches[0]);
@@ -121,6 +123,9 @@ void UiController::update_settings_more_texts() {
     if (objects.label_btn_more_year) safe_label_set_text(objects.label_btn_more_year, UiText::LabelMoreYear());
     if (objects.label_btn_more_lifetime) {
         safe_label_set_text(objects.label_btn_more_lifetime, UiText::LabelMoreLifetime());
+    }
+    if (objects.label_btn_more_chart_axis) {
+        safe_label_set_text(objects.label_btn_more_chart_axis, UiText::LabelMoreChartAxis());
     }
     if (objects.label_btn_more_weather) safe_label_set_text(objects.label_btn_more_weather, UiText::LabelMoreWeather());
     if (objects.label_more_web_only) safe_label_set_text(objects.label_more_web_only, UiText::MsgMoreWebOnly());

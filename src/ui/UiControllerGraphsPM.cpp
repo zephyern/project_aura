@@ -135,8 +135,16 @@ void UiController::update_pm05_info_graph() {
     axis_limits.min_span = kMinSpan;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = true;
+    ChartStockAxis::Config stock_config;
+    stock_config.fallback_center = kFallbackValue;
+    stock_config.min_span = kMinSpan;
+    stock_config.fallback_half_span = kMinSpan;
+    stock_config.fallback_step = 100.0f;
+    stock_config.point_scale = 1.0f;
+    stock_config.clamp_min_zero = true;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_pm05_info, scale_min, scale_max, axis_limits, "#/cm3", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_pm05_info, scale_min, scale_max, axis_limits, "#/cm3", vertical_divisions,
+                          ChartStockAxis::standard(scale_min, scale_max, latest_value, stock_config), axis)) {
         return;
     }
     update_pm05_zone_overlay(axis.y_min_display, axis.y_max_display);
@@ -282,8 +290,16 @@ void UiController::update_pm25_4_info_graph() {
     axis_limits.min_span = min_span;
     axis_limits.point_scale = 10.0f;
     axis_limits.floor_zero = true;
+    ChartStockAxis::Config stock_config;
+    stock_config.fallback_center = fallback_value;
+    stock_config.min_span = min_span;
+    stock_config.fallback_half_span = min_span;
+    stock_config.fallback_step = 5.0f;
+    stock_config.point_scale = 10.0f;
+    stock_config.clamp_min_zero = true;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_pm25_4_graph, scale_min, scale_max, axis_limits, "ug/m3", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_pm25_4_graph, scale_min, scale_max, axis_limits, "ug/m3", vertical_divisions,
+                          ChartStockAxis::standard(scale_min, scale_max, latest_value, stock_config), axis)) {
         return;
     }
     update_pm25_4_zone_overlay(axis.y_min_display, axis.y_max_display);
@@ -428,8 +444,16 @@ void UiController::update_pm1_10_info_graph() {
     axis_limits.min_span = min_span;
     axis_limits.point_scale = 10.0f;
     axis_limits.floor_zero = true;
+    ChartStockAxis::Config stock_config;
+    stock_config.fallback_center = fallback_value;
+    stock_config.min_span = min_span;
+    stock_config.fallback_half_span = min_span;
+    stock_config.fallback_step = fallback_step;
+    stock_config.point_scale = 10.0f;
+    stock_config.clamp_min_zero = true;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_pm1_10_info, scale_min, scale_max, axis_limits, "ug/m3", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_pm1_10_info, scale_min, scale_max, axis_limits, "ug/m3", vertical_divisions,
+                          ChartStockAxis::standard(scale_min, scale_max, latest_value, stock_config), axis)) {
         return;
     }
     update_pm1_10_zone_overlay(axis.y_min_display, axis.y_max_display);
