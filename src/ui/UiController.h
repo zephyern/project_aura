@@ -1185,7 +1185,9 @@ private:
     bool data_dirty = true;
     bool last_web_backlight_request_pending_ = false;
     bool lvgl_ready = false;
-    static constexpr size_t kScreenSlotCount = 17; // screen ids are 1..16
+    // One slot per screen id (1.._SCREEN_ID_LAST). UiController.cpp checks this
+    // against ScreensEnum at compile time, so a new screen can't be left unbound.
+    static constexpr size_t kScreenSlotCount = 18; // screen ids are 1..17
     bool screen_events_bound_[kScreenSlotCount] = {};
     bool theme_events_bound_ = false;
     int pending_screen_id = 0;
