@@ -18,7 +18,7 @@
 #include <stdint.h>
 
 #include "core/Logger.h"
-#include "modules/DailyHistorySwitch.h"
+#include "modules/LongHistory.h"
 #include "ui/UiText.h"
 #include "ui/ui.h"
 
@@ -48,7 +48,7 @@ void UiController::on_more_switch_event_cb(lv_event_t *e) { if (instance_) insta
 void UiController::on_more_card_full_event_cb(lv_event_t *e) { if (instance_) instance_->on_more_card_full(e); }
 
 FeatureSettings::Targets UiController::feature_targets() {
-    return FeatureSettings::Targets{storage, historySwitch, weatherManager, historySwitch.cardReady()};
+    return FeatureSettings::Targets{storage, longHistory, weatherManager, longHistory.cardReady()};
 }
 
 void UiController::on_settings_more(lv_event_t *e) {
@@ -135,7 +135,7 @@ void UiController::sync_settings_more() {
                 note = UiText::MsgMoreLogFailed();
                 break;
             case MoreNote::None:
-                if (cfg.history_log_enabled && !historySwitch.logOn()) note = UiText::MsgMoreLogFailed();
+                if (cfg.history_log_enabled && !longHistory.enabled()) note = UiText::MsgMoreLogFailed();
                 break;
         }
         if (note) {

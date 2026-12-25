@@ -140,15 +140,16 @@ test('active recovery and paused recovery keep manual reconnect disabled', () =>
   }
 });
 
-test('long-term history on: clear confirms name the long-term files and the first day', () => {
+test('long-term history on: clear confirms add the long-term files and the first day', () => {
   const h=harness();
   const payload={...healthy(), long_history:{first_day:'2026-11-07'}};
   payload.daily={...payload.daily, pending_day_count:0, pending_retry_ms:0, dropped_pending_days:0,
     current_day_units_c:true, preferred_units_c:true};
   h.context.renderSdHistoryStatus(payload);
   assert.equal(h.context.sdClearHistoryConfirmText(payload),
-    'Delete ALL long-term history on the SD card? Every 15-minute, hourly, daily and weekly file since 2026-11-07, and the old daily file, will be deleted. This cannot be undone.');
-  assert.equal(h.context.sdClearCurrentConfirmText(payload), "Delete today's history only? Earlier days are kept.");
+    'Delete daily CSV and current day history, and ALL long-term history on the SD card? Every 15-minute, hourly, daily and weekly file since 2026-11-07 will be deleted. This cannot be undone.');
+  assert.equal(h.context.sdClearCurrentConfirmText(payload),
+    "Delete current day history snapshot and today's long-term history? Earlier days are kept.");
   assert.equal(h.get('sdClearHistoryBtn').disabled,false);
   assert.equal(h.get('sdExportCsvBtn').attrs['aria-disabled'],'false');
 });
@@ -170,12 +171,12 @@ test('clear future-dated history shows only with the long-term log running', () 
   assert.equal(h.get('sdClearFutureBtn').disabled,false);
 });
 
-test('history settings say when the log could not start', () => {
+test('history settings say only when the log could not start (it switches at once)', () => {
   const h=harness();
-  assert.equal(h.context.historySettingsNote({log_enabled:true, log_failed:true}),
+  assert.equal(h.context.historySettingsNote({log_enabled:true, log_running:false, log_failed:true}),
     'The history log could not start on this device. See the device log.');
-  assert.equal(h.context.historySettingsNote({log_enabled:true, log_failed:false}), '');
-  assert.equal(h.context.historySettingsNote({log_enabled:false, log_failed:false}), '');
+  assert.equal(h.context.historySettingsNote({log_enabled:true, log_running:true, log_failed:false}), '');
+  assert.equal(h.context.historySettingsNote({log_enabled:false, log_running:false, log_failed:false}), '');
 });
 
 // Every chart switch on the page: [field, element id prefix].

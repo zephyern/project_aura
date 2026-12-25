@@ -19,8 +19,9 @@ Settings grid moved.
   `src/modules/FeatureSettings.{h,cpp}` (`saveHistory`, `saveCharts`,
   `saveWeather`, and `set`/`isOn` for the page), which call the same
   `StorageManager` save and apply the same side effects (the history log started
-  or stopped through `DailyHistorySwitch`, the card-full action, the weather
-  manager reconfigured).
+  or stopped at once through `LongHistory::setEnabled`, the card-full action, the
+  weather manager reconfigured). The upstream daily history always runs and is not
+  switched ([LONG_HISTORY.md](LONG_HISTORY.md)).
 - A switch saves as soon as it is tapped. If the save fails it is logged
   (`SettingsMore`) and the switch shows the stored value again.
 - The Month, Year and Lifetime views are drawn from the history log, so they
@@ -46,7 +47,7 @@ Settings grid moved.
 Host tests: `test/test_feature_settings` (a switch set through the page's
 function shows on the web page's GET, and a web POST shows on the page; the log
 on, off and on again live; busy and could-not-start refusals) and
-`test/test_daily_history_switch` (only the running history writes the card),
-plus the renders in `tools/tests/lvgl9_ui/ui_check.cpp` (screens 21 to 24, 23
+`test/test_daily_histories_together` (both histories write the card without
+interleaving), plus the renders in `tools/tests/lvgl9_ui/ui_check.cpp` (screens 21 to 24, 23
 with the SD-card-required note and 24 with the history-busy note; every
 language's texts fit).

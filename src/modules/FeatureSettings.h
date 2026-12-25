@@ -8,7 +8,7 @@
 #include "config/AppConfig.h"
 #include "modules/StorageManager.h"
 
-class DailyHistorySwitch;
+class LongHistory;
 class WeatherManager;
 
 // Saving the optional feature switches (history log, card-full action, chart
@@ -23,8 +23,9 @@ class WeatherManager;
 // - turning on the log or a range needs a ready SD card. Without one nothing
 //   is saved and the result is CardRequired, so the page can say so.
 // Each change is one save of all of it. The log switch applies at once: the
-// daily history switch (DailyHistorySwitch) starts or stops the long-term
-// history log right after the save. If it cannot, the save is undone.
+// long-term history (LongHistory) starts or stops right after the save. If it
+// cannot, the save is undone. The upstream daily history always runs and is
+// not touched by any of this.
 namespace FeatureSettings {
 
 enum class Result : uint8_t {
@@ -52,13 +53,13 @@ bool usesHistoryLog(const ChartsSettings::Values &charts);
 // history.log_enabled / history.full_action, both applied at once through
 // `history`. Turning the log off also turns off the Month, Year and Lifetime
 // ranges.
-Result saveHistory(StorageManager &storage, DailyHistorySwitch &history, bool card_ready, bool log_enabled,
+Result saveHistory(StorageManager &storage, LongHistory &history, bool card_ready, bool log_enabled,
                    StorageHealth::FullAction full_action);
 
 // charts.* switches; the charts read the stored values when they draw. When
 // a Month, Year or Lifetime range is on, the history log is saved on too and
 // started through `history`.
-Result saveCharts(StorageManager &storage, DailyHistorySwitch &history, bool card_ready,
+Result saveCharts(StorageManager &storage, LongHistory &history, bool card_ready,
                   const ChartsSettings::Values &values);
 
 // weather.enabled plus, when not null, a new API key or location; the weather
@@ -84,7 +85,7 @@ enum class Switch : uint8_t {
 // What a switch change touches besides the stored settings.
 struct Targets {
     StorageManager &storage;
-    DailyHistorySwitch &history;   // starts or stops the history log
+    LongHistory &history;          // the history log, started or stopped at once
     WeatherManager &weather;
     bool card_ready;               // the SD card is mounted and usable now
 };

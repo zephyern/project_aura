@@ -194,10 +194,10 @@ void DailyExtremaHistory::setNowEpochFn(NowEpochFn fn) {
     now_epoch_fn_ = fn ? fn : &DailyExtremaHistory::nowEpochRaw;
 }
 
-bool DailyExtremaHistory::begin(DailyHistoryStorage &storage, bool initial_units_c) {
+void DailyExtremaHistory::begin(DailyHistoryStorage &storage, bool initial_units_c) {
     ScopedLock guard(*this);
     if (!guard.locked()) {
-        return false;
+        return;
     }
     storage_ = &storage;
     memset(&state_, 0, sizeof(state_));
@@ -222,7 +222,6 @@ bool DailyExtremaHistory::begin(DailyHistoryStorage &storage, bool initial_units
     last_pending_attempt_ms_ = 0;
     pending_retry_delay_ms_ = 0;
     pending_failure_count_ = 0;
-    return true;
 }
 
 void DailyExtremaHistory::setPreferredUnitsC(bool units_c) {
@@ -1086,25 +1085,6 @@ void DailyExtremaHistory::flush() {
     if (!guard.locked()) {
         return;
     }
-    flushLocked();
-}
-
-bool DailyExtremaHistory::end() {
-    ScopedLock guard(*this);
-    if (!guard.locked()) {
-        return false;
-    }
-    if (storage_) {
-        flushLocked();
-        if (!last_write_ok_) {
-            Logger::log(Logger::Warn, "DailyHistory", "stopped with the last save failed; today's values not kept");
-        }
-    }
-    storage_ = nullptr;
-    return true;
-}
-
-void DailyExtremaHistory::flushLocked() {
     if (backward_day_hold_) {
         if (now_epoch_fn_() >= last_update_epoch_) {
             saveStateIfDue(millis(), true, pending_failure_count_ > 0);

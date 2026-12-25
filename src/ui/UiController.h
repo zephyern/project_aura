@@ -44,7 +44,6 @@ class MqttManager;
 class ChartsHistory;
 class DailyExtremaHistory;
 class LongHistory;
-class DailyHistorySwitch;
 struct _objects_t; // ui/screens.h (EEZ generated)
 typedef struct _objects_t objects_t;
 class ThemeManager;
@@ -70,7 +69,6 @@ struct UiContext {
     ChartsHistory &chartsHistory;
     DailyExtremaHistory &dailyExtremaHistory;
     LongHistory &longHistory;
-    DailyHistorySwitch &historySwitch;
     WeatherManager &weatherManager;
     TimeManager &timeManager;
     ThemeManager &themeManager;
@@ -1226,7 +1224,6 @@ private:
     ChartsHistory &chartsHistory;
     DailyExtremaHistory &dailyExtremaHistory;
     LongHistory &longHistory;
-    DailyHistorySwitch &historySwitch;
     WeatherManager &weatherManager;
     TimeManager &timeManager;
     ThemeManager &themeManager;

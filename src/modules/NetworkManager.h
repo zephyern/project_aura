@@ -30,7 +30,6 @@ class SensorManager;
 class SdCardManager;
 class DailyExtremaHistory;
 class LongHistory;
-class DailyHistorySwitch;
 class WeatherManager;
 
 class AuraNetworkManager {
@@ -59,10 +58,9 @@ public:
     void attachWebUiBridge(WebUiBridge &webUiBridge);
     void attachDisplayThresholds(DisplayThresholdManager &displayThresholds);
     void attachSensorManager(SensorManager &sensorManager);
-    // Both daily histories and the switch that picks the one running; the
-    // history routes ask the switch on every request.
-    void attachDailyHistory(SdCardManager &sdCard, DailyExtremaHistory &dailyExtrema, LongHistory &longHistory,
-                            DailyHistorySwitch &historySwitch);
+    // Both daily histories: the upstream one always runs; the long-term one
+    // runs while the history log is on.
+    void attachDailyHistory(SdCardManager &sdCard, DailyExtremaHistory &dailyExtrema, LongHistory &longHistory);
     void attachWeather(WeatherManager &weather);
     void attachCommandQueue(NetworkCommandQueue &commandQueue);
     void setStateChangeCallback(StateChangeCallback cb, void *ctx);

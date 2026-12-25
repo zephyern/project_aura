@@ -26,9 +26,10 @@
 
 // The long-term history as one unit (docs/LONG_HISTORY.md): the 15-minute
 // logger, the hourly, daily and weekly writers and the week ladder, plus the
-// web operations on them (daily CSV download, today's CSV, clear all, clear
-// today). The main loop calls attach/setEnabled/poll; the web task calls the
-// rest. When the history log is on this replaces the upstream daily history.
+// web operations on them (clear all, clear today, clear future-dated). The
+// main loop calls attach/setEnabled/poll; the web task calls the
+// rest. It only adds to the upstream daily history (DailyExtremaHistory),
+// which always runs beside it and keeps its own files.
 class LongHistory {
 public:
     explicit LongHistory(DailyHistoryStorage &storage);
@@ -39,7 +40,7 @@ public:
     // False (logged) if the charts interval listener or a row listener is taken.
     bool attach(ChartsHistory &history);
     bool attached() const { return attached_; }
-    // Starts or stops the writers (DailyHistorySwitch). Stopping drops the
+    // Starts or stops the writers (FeatureSettings, at once). Stopping drops the
     // quarter, hour, day and week still in memory, as a restart does; nothing
     // is held open on the card. False (nothing changed, logged) when the
     // history is busy: its lock could not be taken or a web operation (clear)
@@ -65,18 +66,6 @@ public:
     void poll(time_t now, bool time_trusted, const Space &space);
     // The verdict of the last poll (any task; never blocks).
     StorageHealth::Status health() const;
-
-    // The daily CSV in the upstream daily.csv format, generated from the
-    // daily records. Chunks go to `sink`; `bytes` is the total. Only records
-    // ending at or before `end_limit` are included and `last_end` returns
-    // the newest end included, so a second call with that limit produces
-    // exactly the same text (records are only ever appended).
-    using TextSink = bool (*)(const char *text, size_t len, void *context);
-    enum class CsvResult : uint8_t { Ready, NoRecords, Failed };
-    CsvResult dailyCsv(bool units_c, uint32_t end_limit, TextSink sink, void *context, size_t &bytes,
-                       uint32_t &last_end) const;
-    // Today's record so far (the daily writer's open bucket), same format with header.
-    bool currentDayCsv(bool units_c, String &out) const;
 
     // Earliest local day ("YYYY-MM-DD") of any record; false when there is none.
     bool firstDay(char *out, size_t len) const;
@@ -106,9 +95,6 @@ public:
     // records always reach the present.
     ChartRead weeklyChart(ChartCaller caller, uint32_t weeks, uint32_t start, uint32_t end, ChartRecordFn fn,
                           void *context) const;
-    // Local day key and largest sample count of today's record so far.
-    bool currentDay(uint32_t &day_key, uint32_t &sample_count) const;
-    bool lastWriteOk() const;
 
     // One entry per removed group or cut file.
     struct OpResult {
@@ -125,8 +111,8 @@ public:
     // Busy: another operation or the main loop holds the history. NoTime:
     // today's local midnight could not be computed (clock not set).
     enum class OpStatus : uint8_t { Done, Busy, Off, NoTime };
-    // Deletes every long-term history file and the upstream daily files, then
-    // starts recording again from nothing.
+    // Deletes every long-term history file, then starts recording again from
+    // nothing. The upstream daily history's files are not touched.
     OpStatus clearAll(OpResults &results);
     // Deletes everything from today's local midnight on (15-minute rows and
     // the summaries that contain them) and rebuilds the summaries from the

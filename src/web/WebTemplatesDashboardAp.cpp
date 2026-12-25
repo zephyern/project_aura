@@ -2591,18 +2591,18 @@ function setSdServiceButtonsDisabled(disabled) {
   });
 }
 
-// With the long-term history log on (payload.long_history present) the clear
-// buttons delete the long-term files, and the confirm says so plainly.
+// With the long-term history log running (payload.long_history present) the
+// clear buttons also delete the long-term files, and the confirm says so.
 function sdClearHistoryConfirmText(payload) {
   const longHistory = payload && payload.long_history;
   if (!longHistory) return 'Delete daily CSV and current day history?';
   const since = typeof longHistory.first_day === 'string' ? ' since ' + longHistory.first_day : '';
-  return 'Delete ALL long-term history on the SD card? Every 15-minute, hourly, daily and weekly file' +
-    since + ', and the old daily file, will be deleted. This cannot be undone.';
+  return 'Delete daily CSV and current day history, and ALL long-term history on the SD card? ' +
+    'Every 15-minute, hourly, daily and weekly file' + since + ' will be deleted. This cannot be undone.';
 }
 function sdClearCurrentConfirmText(payload) {
   if (!(payload && payload.long_history)) return 'Delete current day history snapshot?';
-  return "Delete today's history only? Earlier days are kept.";
+  return "Delete current day history snapshot and today's long-term history? Earlier days are kept.";
 }
 
 const SD_CLEAR_FUTURE_CONFIRM = 'Delete all history dated in the future? Use this only if the clock ' +

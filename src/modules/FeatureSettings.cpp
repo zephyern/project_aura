@@ -4,7 +4,7 @@
 #include "modules/FeatureSettings.h"
 
 #include "core/Logger.h"
-#include "modules/DailyHistorySwitch.h"
+#include "modules/LongHistory.h"
 #include "modules/WeatherManager.h"
 
 namespace FeatureSettings {
@@ -28,7 +28,7 @@ bool turnsOnCardUse(const Config::StoredConfig &before, bool log_after, const Ch
 }
 
 // The one save behind saveHistory and saveCharts: saved, then applied.
-Result save(StorageManager &storage, DailyHistorySwitch &history, bool card_ready, bool log_enabled,
+Result save(StorageManager &storage, LongHistory &history, bool card_ready, bool log_enabled,
             StorageHealth::FullAction full_action, const ChartsSettings::Values &charts) {
     const Config::StoredConfig &cfg = storage.config();
     if (!card_ready && turnsOnCardUse(cfg, log_enabled, charts)) return Result::CardRequired;
@@ -42,15 +42,22 @@ Result save(StorageManager &storage, DailyHistorySwitch &history, bool card_read
         history.setFullAction(full_action);
         return Result::Saved;
     }
-    const DailyHistorySwitch::Result applied = history.apply(log_enabled, full_action);
-    if (applied == DailyHistorySwitch::Result::Switched) return Result::Saved;
+    history.setFullAction(full_action);
+    Result failed = Result::Saved;
+    if (log_enabled && !history.attached()) {
+        LOGE("FeatureSettings", "history log not turned on: it could not attach at start");
+        failed = Result::LogUnavailable;
+    } else if (!history.setEnabled(log_enabled)) {
+        failed = Result::LogBusy;  // logged by setEnabled
+    }
+    if (failed == Result::Saved) return Result::Saved;
     // The history did not switch (nothing changed there): undo the save so
     // the stored settings say what runs.
     history.setFullAction(old_action);
     if (!storage.saveHistoryAndCharts(old_log, old_action, old_charts)) {
         LOGE("FeatureSettings", "history log not switched and the previous settings could not be saved back");
     }
-    return applied == DailyHistorySwitch::Result::Busy ? Result::LogBusy : Result::LogUnavailable;
+    return failed;
 }
 
 }  // namespace
@@ -62,7 +69,7 @@ bool usesHistoryLog(const ChartsSettings::Values &charts) {
     return false;
 }
 
-Result saveHistory(StorageManager &storage, DailyHistorySwitch &history, bool card_ready, bool log_enabled,
+Result saveHistory(StorageManager &storage, LongHistory &history, bool card_ready, bool log_enabled,
                    StorageHealth::FullAction full_action) {
     ChartsSettings::Values charts = storage.config().charts;
     if (!log_enabled) {
@@ -71,7 +78,7 @@ Result saveHistory(StorageManager &storage, DailyHistorySwitch &history, bool ca
     return save(storage, history, card_ready, log_enabled, full_action, charts);
 }
 
-Result saveCharts(StorageManager &storage, DailyHistorySwitch &history, bool card_ready,
+Result saveCharts(StorageManager &storage, LongHistory &history, bool card_ready,
                   const ChartsSettings::Values &values) {
     const Config::StoredConfig &cfg = storage.config();
     const bool log_enabled = cfg.history_log_enabled || usesHistoryLog(values);
