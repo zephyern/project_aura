@@ -3,8 +3,10 @@
 # elsewhere does nothing.
 #
 # On every push it runs the native tests and builds both firmware profiles with
-# ESP-IDF 6.1. The version is stamped <platformio.ini version>-test, so the
-# screen and dashboard show for example 1.2.1-test-<commit>-7-dual-i2c.
+# ESP-IDF 6.1. The version is stamped <platformio.ini version>-test and the
+# build ID starts with the branch name, so the screen and dashboard show for
+# example 1.2.1-test-charts-value-axis-<commit>-7-dual-i2c (on main:
+# 1.2.1-test-main-<commit>-7-dual-i2c).
 # Each profile's application image (the file the Aura web dashboard's Firmware
 # OTA upload accepts) and its SHA-256 sum are kept as an artifact of the run.
 # When the branch has an open pull request, one comment on it (found by a hidden
@@ -71,6 +73,7 @@ jobs:
         shell: bash
         env:
           AURA_VERSION_LABEL: test
+          AURA_BUILD_BRANCH: ${{ github.ref_name }}
         run: scripts/build_idf.sh --profile "${{ matrix.profile }}" --idf-path "$IDF_PATH" --jobs 4
       - name: Check the build left the checkout clean
         shell: bash
@@ -91,9 +94,12 @@ jobs:
       - name: Check the shown version and name the dashboard OTA file
         id: files
         shell: bash
+        env:
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           build="build-idf-${{ matrix.profile }}"
+          branch="$BRANCH"
           short_sha="$(git rev-parse --short=7 HEAD)"
           app_version="$(sed -n 's/^set(AURA_APP_VERSION "\(.*\)")$/\1/p' "$build/generated/aura-build.cmake")"
           build_id="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["build_id"])' \
@@ -103,8 +109,8 @@ jobs:
             *) echo "::error::Version '$app_version' does not end in -test"; exit 1 ;;
           esac
           case "$build_id" in
-            "$short_sha"|"$short_sha-7-dual-i2c") ;;
-            *) echo "::error::Build ID '$build_id' is not commit $short_sha"; exit 1 ;;
+            "$branch-$short_sha"|"$branch-$short_sha-7-dual-i2c") ;;
+            *) echo "::error::Build ID '$build_id' is not branch $branch at commit $short_sha"; exit 1 ;;
           esac
           shown="$app_version-$build_id"
           if ! grep -a -F -q "$shown" "$build/aura_aq.bin"; then
@@ -187,7 +193,7 @@ jobs:
             done
             {
               echo "$marker"
-              echo "### Test firmware for \`$short_sha\`"
+              echo "### Test firmware for \`$BRANCH\` at \`$short_sha\`"
               echo
               echo "Not yet tried on a real device. Download the zip for your screen (you must be signed in to GitHub), unzip it, then upload the .bin in the Aura dashboard: System > Firmware OTA."
               echo
@@ -201,7 +207,7 @@ jobs:
           else
             {
               echo "$marker"
-              echo "### No test firmware for \`$short_sha\`"
+              echo "### No test firmware for \`$BRANCH\` at \`$short_sha\`"
               echo
               echo "[The run]($RUN_URL) failed (tests: $TESTS, firmware: $FIRMWARE), so there is nothing to install for this commit."
             } > comment.md

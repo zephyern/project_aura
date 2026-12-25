@@ -68,6 +68,54 @@ def run_build_id_script(project_dir: Path, build_dir: Path, **environment_option
 
 
 class BuildIdScriptTests(unittest.TestCase):
+    def test_build_branch_leads_the_build_id(self):
+        def git_result(command, **_kwargs):
+            return "" if command[1] == "status" else "5383b77"
+
+        seven_inch = {
+            "profile": "7_dual_i2c",
+            "target": "aura-aq-7-v1",
+            "suffix": "7-dual-i2c",
+            "environment": "project_aura_7",
+            "gt911_address": "0x5D",
+        }
+        cases = (
+            ("charts-value-axis", seven_inch, "charts-value-axis-5383b77-7-dual-i2c"),
+            ("main", seven_inch, "main-5383b77-7-dual-i2c"),
+            ("main", {}, "main-5383b77"),
+            ("release_1.2.x", {}, "release_1.2.x-5383b77"),
+        )
+        with tempfile.TemporaryDirectory() as temp_dir, patch(
+            "subprocess.check_output", side_effect=git_result
+        ):
+            temp_root = Path(temp_dir)
+            for index, (branch, options, expected) in enumerate(cases):
+                with self.subTest(branch=branch, expected=expected), patch.dict(
+                    "os.environ", {"AURA_BUILD_BRANCH": branch}
+                ):
+                    header, identity_json = run_build_id_script(
+                        temp_root, temp_root / f"build-{index}", **options
+                    )
+                    self.assertIn(f'#define APP_BUILD_ID "{expected}"', header)
+                    self.assertEqual(expected, json.loads(identity_json)["build_id"])
+
+    def test_build_branch_outside_the_safe_characters_is_rejected(self):
+        def git_result(command, **_kwargs):
+            return "" if command[1] == "status" else "5383b77"
+
+        with tempfile.TemporaryDirectory() as temp_dir, patch(
+            "subprocess.check_output", side_effect=git_result
+        ):
+            temp_root = Path(temp_dir)
+            for index, branch in enumerate(("", "feature/charts", "a b", 'quote"d')):
+                with self.subTest(branch=branch), patch.dict(
+                    "os.environ", {"AURA_BUILD_BRANCH": branch}
+                ):
+                    build_dir = temp_root / f"build-{index}"
+                    with self.assertRaisesRegex(RuntimeError, "AURA_BUILD_BRANCH must be"):
+                        run_build_id_script(temp_root, build_dir)
+                    self.assertFalse((build_dir / "generated").exists())
+
     def test_retired_seven_inch_profile_and_suffix_are_rejected(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             temp_root = Path(temp_dir)
