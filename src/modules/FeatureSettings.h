@@ -15,20 +15,44 @@ class WeatherManager;
 // band and long ranges, weather). The web page handlers and the on-device
 // MORE settings page both call these, so a switch flipped in either place
 // lands in the same stored setting with the same side effects.
+//
+// The Month, Year and Lifetime chart ranges are drawn from the history log on
+// the SD card, so the log and those ranges change together:
+// - turning on a range also turns on the log;
+// - turning off the log also turns off the ranges;
+// - turning on the log or a range needs a ready SD card. Without one nothing
+//   is saved and the result is CardRequired, so the page can say so.
+// Each change is one save of all of it.
 namespace FeatureSettings {
+
+enum class Result : uint8_t {
+    Saved,
+    CardRequired,  // the change turns on the log or a range and no SD card is ready
+    SaveFailed,    // the config file could not be written; nothing changed
+};
+
+// The text the web API returns with CardRequired.
+constexpr const char *kCardRequiredMessage =
+    "An SD card is required first: the history log and the Month, Year and Lifetime views are saved on it. "
+    "Insert a card, then try again.";
+
+// True when any of the Month, Year or Lifetime ranges is on.
+bool usesHistoryLog(const ChartsSettings::Values &charts);
 
 // history.log_enabled / history.full_action. `running` is the long-term
 // history when it is running (nullptr otherwise); the card-full action is
-// applied to it at once, the log switch only at the next start.
-bool saveHistory(StorageManager &storage, LongHistory *running, bool log_enabled,
-                 StorageHealth::FullAction full_action);
+// applied to it at once, the log switch only at the next start. Turning the
+// log off also turns off the Month, Year and Lifetime ranges.
+Result saveHistory(StorageManager &storage, LongHistory *running, bool card_ready, bool log_enabled,
+                   StorageHealth::FullAction full_action);
 
 // True when the saved history log switch differs from what is running, so
 // a restart is needed for it to take effect.
 bool historyRestartRequired(const Config::StoredConfig &config, bool log_running);
 
-// charts.* switches; the charts read the stored values when they draw.
-bool saveCharts(StorageManager &storage, const ChartsSettings::Values &values);
+// charts.* switches; the charts read the stored values when they draw. When
+// a Month, Year or Lifetime range is on, the history log is saved on too.
+Result saveCharts(StorageManager &storage, bool card_ready, const ChartsSettings::Values &values);
 
 // weather.enabled plus, when not null, a new API key or location; the weather
 // manager is reconfigured from the saved values at once.
@@ -55,13 +79,14 @@ struct Targets {
     StorageManager &storage;
     LongHistory *running_history;  // nullptr when the long-term history is not running
     WeatherManager &weather;
+    bool card_ready;               // the SD card is mounted and usable now
 };
 
 bool isOn(const Config::StoredConfig &config, Switch which);
 
-// Saves `which` = `on`, keeping every other setting, through the same save
-// function the web page uses for that setting. False (nothing changed) if the
-// save failed.
-bool set(const Targets &targets, Switch which, bool on);
+// Saves `which` = `on` through the same save function the web page uses for
+// that setting, keeping every other setting except the ones tied to it
+// above. Anything but Saved means nothing changed.
+Result set(const Targets &targets, Switch which, bool on);
 
 }  // namespace FeatureSettings

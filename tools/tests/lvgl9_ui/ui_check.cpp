@@ -654,6 +654,10 @@ static void check_more_page_texts() {
         }
         for (lv_obj_t *note : {objects.label_more_restart, objects.label_more_web_only})
             if (text_lines(note) > 2) fail(language.name, lv_label_get_text(note));
+        // The same note says an SD card is required when a switch was refused.
+        lv_label_set_text(objects.label_more_restart, language.texts[K_MsgMoreCardRequired]);
+        lv_obj_update_layout(objects.page_settings_more);
+        if (text_lines(objects.label_more_restart) > 2) fail(language.name, language.texts[K_MsgMoreCardRequired]);
         lv_obj_update_layout(objects.page_settings);
         if (text_lines(objects.label_btn_settings_more) != 1) fail(language.name, language.texts[K_LabelSettingsMore]);
         check_inside_card(objects.btn_settings_more);
@@ -748,6 +752,17 @@ static void check_version_labels(lv_display_t *display, size_t pixels, const cha
     if (about_hidden) lv_obj_add_flag(objects.container_about, LV_OBJ_FLAG_HIDDEN);
 }
 
+// A switch refused without an SD card (UiController::sync_settings_more):
+// every switch off and the note says a card is required.
+static void set_more_card_required_example() {
+    for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
+                             objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime,
+                             objects.btn_more_chart_axis, objects.btn_more_chart_full, objects.btn_more_weather})
+        lv_obj_remove_state(button, LV_STATE_CHECKED);
+    lv_label_set_text(objects.label_more_restart, kEn[K_MsgMoreCardRequired]);
+    show(objects.label_more_restart, true);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     std::filesystem::create_directories(argv[1]);
@@ -787,7 +802,8 @@ int main(int argc, char **argv) {
         objects.page_sensors_info, objects.page_sensors_info, objects.page_settings,
         objects.page_settings_more,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
-        objects.page_sensors_info, objects.page_sensors_info};
+        objects.page_sensors_info, objects.page_sensors_info,
+        objects.page_settings_more};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
         if (index == 15) {
@@ -848,6 +864,8 @@ int main(int argc, char **argv) {
             draw_co2_chart();
             full_arrow_on(objects.co2_info_graph, objects.chart_co2_info, false);
         }
+        // The MORE page again, with a switch refused for want of an SD card.
+        if (index == 28) set_more_card_required_example();
         lv_screen_load(screens[index]);
         if (index == 23 || index == 27) {
             lv_obj_t *panel = index == 23 ? objects.temperature_info_graph : objects.co2_info_graph;
@@ -881,5 +899,5 @@ int main(int argc, char **argv) {
     // checked after the last screen, and the process ends here.
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
               "two-line temperature chart, Settings with MORE and the MORE page in every language, and the full-screen chart arrow and layout "
-              "(temperature 24h and Month, CO2) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
+              "(temperature 24h and Month, CO2) and the MORE page with the SD-card-required note rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
 }

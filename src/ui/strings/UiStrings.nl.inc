@@ -431,3 +431,4 @@
     "WEER-\nDIENST",
     "Herstart om het geschiedenislog te starten of te stoppen.",
     "Weersleutel en plaats: via de webpagina.",
+    "Eerst is een SD-kaart nodig. Plaats er een en probeer opnieuw.",

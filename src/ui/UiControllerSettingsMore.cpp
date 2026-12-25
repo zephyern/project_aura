@@ -7,6 +7,10 @@
 // Each switch saves through FeatureSettings, the same functions the web page
 // handlers use, so the device and the web page change one stored setting.
 // The weather API key and location stay on the web page.
+// Turning on the history log or a Month, Year or Lifetime view needs an SD
+// card; without one the switch stays off and the note beside the history
+// switches says a card is required (the same note shows when a restart is
+// needed to start or stop the log).
 
 #include "ui/UiController.h"
 
@@ -43,11 +47,13 @@ void UiController::on_more_switch_event_cb(lv_event_t *e) { if (instance_) insta
 void UiController::on_more_card_full_event_cb(lv_event_t *e) { if (instance_) instance_->on_more_card_full(e); }
 
 FeatureSettings::Targets UiController::feature_targets() {
-    return FeatureSettings::Targets{storage, longHistory.enabled() ? &longHistory : nullptr, weatherManager};
+    return FeatureSettings::Targets{storage, longHistory.enabled() ? &longHistory : nullptr, weatherManager,
+                                    longHistory.cardReady()};
 }
 
 void UiController::on_settings_more(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
+    more_card_note_ = false;
     pending_screen_id = SCREEN_ID_PAGE_SETTINGS_MORE;
 }
 
@@ -61,10 +67,8 @@ void UiController::on_more_switch(lv_event_t *e) {
     lv_obj_t *btn = static_cast<lv_obj_t *>(lv_event_get_target(e));
     const auto which = static_cast<FeatureSettings::Switch>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
     const bool on = lv_obj_has_state(btn, LV_STATE_CHECKED);
-    if (!FeatureSettings::set(feature_targets(), which, on)) {
-        LOGE(kTag, "failed to save switch %u", static_cast<unsigned>(which));
-    }
-    // Always show what is stored, so a failed save puts the switch back.
+    note_more_result(FeatureSettings::set(feature_targets(), which, on), static_cast<unsigned>(which));
+    // Always show what is stored, so a refused or failed save puts the switch back.
     sync_settings_more();
 }
 
@@ -72,10 +76,23 @@ void UiController::on_more_card_full(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
     const FeatureSettings::Switch which = FeatureSettings::Switch::CardFullStop;
     const bool on = !FeatureSettings::isOn(storage.config(), which);
-    if (!FeatureSettings::set(feature_targets(), which, on)) {
-        LOGE(kTag, "failed to save the card-full action");
-    }
+    note_more_result(FeatureSettings::set(feature_targets(), which, on), static_cast<unsigned>(which));
     sync_settings_more();
+}
+
+void UiController::note_more_result(FeatureSettings::Result result, unsigned which) {
+    switch (result) {
+        case FeatureSettings::Result::Saved:
+            more_card_note_ = false;
+            return;
+        case FeatureSettings::Result::CardRequired:
+            LOGW(kTag, "switch %u needs an SD card; none is ready", which);
+            more_card_note_ = true;
+            return;
+        case FeatureSettings::Result::SaveFailed:
+            LOGE(kTag, "failed to save switch %u", which);
+            return;
+    }
 }
 
 void UiController::sync_settings_more() {
@@ -96,7 +113,16 @@ void UiController::sync_settings_more() {
                                 : UiText::LabelMoreCardFullDelete());
     }
     if (objects.label_more_restart) {
-        if (FeatureSettings::historyRestartRequired(cfg, longHistory.enabled())) {
+        // One note beside the history switches: card required wins, since
+        // nothing it refused was saved.
+        const char *note = nullptr;
+        if (more_card_note_) {
+            note = UiText::MsgMoreCardRequired();
+        } else if (FeatureSettings::historyRestartRequired(cfg, longHistory.enabled())) {
+            note = UiText::MsgMoreRestartLog();
+        }
+        if (note) {
+            safe_label_set_text(objects.label_more_restart, note);
             lv_obj_clear_flag(objects.label_more_restart, LV_OBJ_FLAG_HIDDEN);
         } else {
             lv_obj_add_flag(objects.label_more_restart, LV_OBJ_FLAG_HIDDEN);
@@ -113,7 +139,6 @@ void UiController::update_settings_more_texts() {
     if (objects.label_btn_more_history_log) {
         safe_label_set_text(objects.label_btn_more_history_log, UiText::LabelMoreHistoryLog());
     }
-    if (objects.label_more_restart) safe_label_set_text(objects.label_more_restart, UiText::MsgMoreRestartLog());
     if (objects.label_more_charts_caption) {
         safe_label_set_text(objects.label_more_charts_caption, UiText::LabelMoreChartsCaption());
     }

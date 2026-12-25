@@ -19,6 +19,7 @@
 #include "modules/SdCardManager.h"
 #include "modules/StorageHealth.h"
 #include "modules/StorageManager.h"
+#include "web/WebChartsSettingsApiUtils.h"
 #include "web/WebResponseUtils.h"
 
 namespace {
@@ -127,7 +128,7 @@ bool require_sd_ready(WebHandlerContext &context,
         server->send(503, "application/json", ota_busy_json);
         return false;
     }
-    if (!context.sd_card || !context.sd_card->isReady()) {
+    if (!WebDailyHistoryHandlers::sdCardReady(context)) {
         send_error(*server, 503, "SD card is not mounted");
         return false;
     }
@@ -632,9 +633,7 @@ void handleClearFuture(WebHandlerContext &context, bool ota_busy, const char *ot
     send_op_results(*server, context.long_history->clearFuture(time(nullptr), results), results);
 }
 
-namespace {
-
-void fill_history_settings(ArduinoJson::JsonObject root, const WebHandlerContext &context) {
+void fillHistorySettings(ArduinoJson::JsonObject root, const WebHandlerContext &context) {
     const Config::StoredConfig &cfg = context.storage->config();
     root["log_enabled"] = cfg.history_log_enabled;
     root["full_action"] = StorageHealth::fullActionName(cfg.history_full_action);
@@ -643,7 +642,28 @@ void fill_history_settings(ArduinoJson::JsonObject root, const WebHandlerContext
     root["restart_required"] = FeatureSettings::historyRestartRequired(cfg, long_history_on(context));
 }
 
-} // namespace
+bool sdCardReady(const WebHandlerContext &context) { return context.sd_card && context.sd_card->isReady(); }
+
+bool sendFeatureSaveError(WebRequest &server, FeatureSettings::Result result, const char *save_failed_message) {
+    switch (result) {
+        case FeatureSettings::Result::Saved:
+            return false;
+        case FeatureSettings::Result::CardRequired: {
+            ArduinoJson::JsonDocument doc;
+            ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
+            root["success"] = false;
+            root["error"] = FeatureSettings::kCardRequiredMessage;
+            root["error_code"] = "card_required";
+            send_json(server, 409, doc);
+            return true;
+        }
+        case FeatureSettings::Result::SaveFailed:
+            send_error(server, 500, save_failed_message);
+            return true;
+    }
+    send_error(server, 500, save_failed_message);
+    return true;
+}
 
 void handleSettingsGet(WebHandlerContext &context) {
     if (!context.server) return;
@@ -654,7 +674,7 @@ void handleSettingsGet(WebHandlerContext &context) {
     ArduinoJson::JsonDocument doc;
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
     root["success"] = true;
-    fill_history_settings(root, context);
+    fillHistorySettings(root, context);
     send_json(*context.server, 200, doc);
 }
 
@@ -696,15 +716,15 @@ void handleSettingsPost(WebHandlerContext &context, bool ota_busy, const char *o
         send_error(*server, 400, "full_action must be auto_delete or stop_recording");
         return;
     }
-    if (!FeatureSettings::saveHistory(*context.storage, context.long_history, obj["log_enabled"].as<bool>(),
-                                      action)) {
-        send_error(*server, 500, "Failed to save history settings");
-        return;
-    }
+    const FeatureSettings::Result result = FeatureSettings::saveHistory(
+        *context.storage, context.long_history, sdCardReady(context), obj["log_enabled"].as<bool>(), action);
+    if (sendFeatureSaveError(*server, result, "Failed to save history settings")) return;
     ArduinoJson::JsonDocument doc;
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
     root["success"] = true;
-    fill_history_settings(root, context);
+    fillHistorySettings(root, context);
+    WebChartsSettingsApiUtils::fillSettingsJson(root["charts"].to<ArduinoJson::JsonObject>(),
+                                                context.storage->config().charts);
     send_json(*server, 200, doc);
 }
 

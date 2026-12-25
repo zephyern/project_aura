@@ -189,13 +189,15 @@ const CHART_KEYS = [
   ['axis_enabled', 'chartsAxis'],
   ['fullscreen_enabled', 'chartsFullscreen'],
 ];
+const HISTORY_OFF = {log_enabled:false, full_action:'auto_delete', restart_required:false};
 const chartReply = values => ({success:true, ...Object.fromEntries(CHART_KEYS.map(([key]) => [key, values(key)]))});
 
 test('chart switches: each click flips its switch and the save sends every field', async () => {
   for (const [key, prefix] of CHART_KEYS) {
     const h=harness();
     h.replies.set('/api/charts/settings', chartReply(() => false));
-    h.context.postJson=async (url, body) => { h.calls.push(['POST',url,plain(body)]); return {success:true, ...plain(body)}; };
+    h.context.postJson=async (url, body) => { h.calls.push(['POST',url,plain(body)]);
+      return {success:true, ...plain(body), history:HISTORY_OFF}; };
     h.context.initChartSettingsUI();
     await settle();
     const btn=h.get('chartsSettingsSaveBtn');
@@ -279,7 +281,7 @@ test('history log switch: a click flips it, the save sends it and the button wal
   btn.fire('click');
   assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn saving','Saving...',true]);
   assert.deepEqual(h.calls.at(-1), ['POST','/api/history/settings',{log_enabled:true, full_action:'stop_recording'}]);
-  finish({success:true, log_enabled:true, full_action:'stop_recording', restart_required:true});
+  finish({success:true, log_enabled:true, full_action:'stop_recording', restart_required:true, charts:chartReply(() => false)});
   await settle();
   assert.deepEqual([btn.className, btn.textContent], ['save-btn saved','Saved']);
   assert.equal(h.get('historySettingsNote').textContent,'Restart to start the long-term history log.');
@@ -302,6 +304,63 @@ test('history settings: a refused or failed save shows the reason in red and kee
     assert.equal(h.get('historySettingsNote').className,'sd-note err');
     assert.equal(h.get('historyLogSw').classes.has('on'),true);
   }
+});
+
+test('a Month, Year or Lifetime range turns the history log on too, and says so', async () => {
+  for (const key of ['month_enabled', 'year_enabled', 'lifetime_enabled']) {
+    const h=harness();
+    h.context.postJson=async (url, body) => ({success:true, ...plain(body),
+      history:{log_enabled:true, full_action:'auto_delete', restart_required:false}});
+    h.context.renderHistorySettings(HISTORY_OFF);
+    h.context.renderChartSettings(chartReply(() => false));
+    h.context.initChartSettingsUI();
+    await settle();
+    const prefix = CHART_KEYS.find(([k]) => k === key)[1];
+    h.get(prefix + 'Toggle').fire('click');
+    await h.context.saveChartSettings();
+    assert.equal(h.get(prefix + 'Sw').classes.has('on'),true);
+    assert.equal(h.get('historyLogSw').classes.has('on'),true);
+    assert.equal(h.get('chartsSettingsNote').textContent,
+      'Chart settings saved. The history log is now on too, because Month, Year and Lifetime are drawn from it.');
+    assert.equal(h.get('chartsSettingsSaveBtn').className,'save-btn saved');
+  }
+});
+
+test('turning the history log off turns the Month, Year and Lifetime ranges off on the page', async () => {
+  const h=harness();
+  h.context.renderChartSettings(chartReply(k => k !== 'band_enabled'));
+  h.context.renderHistorySettings({log_enabled:true, full_action:'auto_delete', restart_required:false});
+  h.context.postJson=async (url, body) => ({success:true, ...plain(body), restart_required:false,
+    charts:chartReply(k => !['band_enabled', 'month_enabled', 'year_enabled', 'lifetime_enabled'].includes(k))});
+  h.context.initHistorySettingsUI();
+  await settle();
+  h.get('historyLogToggle').fire('click');
+  await h.context.saveHistorySettings();
+  assert.equal(h.get('historyLogSw').classes.has('on'),false);
+  for (const [key, prefix] of CHART_KEYS) {
+    assert.equal(h.get(prefix + 'Sw').classes.has('on'), !['band_enabled', 'month_enabled', 'year_enabled', 'lifetime_enabled'].includes(key), key);
+  }
+});
+
+test('without an SD card the switch the user turned on stays on and the reason shows in red', async () => {
+  const message='An SD card is required first.';
+  const h=harness();
+  h.context.postJson=async () => { throw new Error(message); };
+  h.context.renderHistorySettings(HISTORY_OFF);
+  h.context.renderChartSettings(chartReply(() => false));
+  h.context.initChartSettingsUI();
+  h.context.initHistorySettingsUI();
+  await settle();
+  h.get('chartsMonthToggle').fire('click');
+  await h.context.saveChartSettings();
+  assert.equal(h.get('chartsMonthSw').classes.has('on'),true);
+  assert.equal(h.get('historyLogSw').classes.has('on'),false);
+  assert.deepEqual([h.get('chartsSettingsNote').textContent, h.get('chartsSettingsNote').className], [message,'sd-note err']);
+  assert.equal(h.get('chartsSettingsSaveBtn').className,'save-btn error');
+  h.get('historyLogToggle').fire('click');
+  await h.context.saveHistorySettings();
+  assert.equal(h.get('historyLogSw').classes.has('on'),true);
+  assert.deepEqual([h.get('historySettingsNote').textContent, h.get('historySettingsNote').className], [message,'sd-note err']);
 });
 
 test('history settings: a load failure is shown on the page, never thrown', async () => {

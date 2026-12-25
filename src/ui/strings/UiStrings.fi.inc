@@ -439,3 +439,4 @@
     "SÄÄ-\nPALVELU",
     "Käynnistä uudelleen historian aloittamiseksi tai lopettamiseksi.",
     "Sääavain ja paikka: verkkosivulla.",
+    "Ensin tarvitaan SD-kortti. Aseta kortti ja yritä uudelleen.",

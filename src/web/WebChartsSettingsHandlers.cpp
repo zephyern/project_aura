@@ -8,6 +8,7 @@
 #include "modules/FeatureSettings.h"
 #include "modules/StorageManager.h"
 #include "web/WebChartsSettingsApiUtils.h"
+#include "web/WebDailyHistoryHandlers.h"
 #include "web/WebResponseUtils.h"
 
 namespace {
@@ -66,11 +67,16 @@ void handlePost(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         send_error(*server, 400, parsed.error_message.c_str());
         return;
     }
-    if (!FeatureSettings::saveCharts(*context.storage, parsed.values)) {
-        send_error(*server, 500, "Failed to save chart settings");
-        return;
-    }
-    send_settings(*server, context.storage->config().charts);
+    const FeatureSettings::Result result =
+        FeatureSettings::saveCharts(*context.storage, WebDailyHistoryHandlers::sdCardReady(context), parsed.values);
+    if (WebDailyHistoryHandlers::sendFeatureSaveError(*server, result, "Failed to save chart settings")) return;
+    // With the history settings, since a Month, Year or Lifetime range turns the log on.
+    ArduinoJson::JsonDocument doc;
+    ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
+    root["success"] = true;
+    WebChartsSettingsApiUtils::fillSettingsJson(root, context.storage->config().charts);
+    WebDailyHistoryHandlers::fillHistorySettings(root["history"].to<ArduinoJson::JsonObject>(), context);
+    send_json(*server, 200, doc);
 }
 
 } // namespace WebChartsSettingsHandlers

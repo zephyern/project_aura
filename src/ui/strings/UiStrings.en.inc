@@ -431,3 +431,4 @@
     "WEATHER\nSERVICE",
     "Restart to start or stop the history log.",
     "Weather key and place: set on the web page.",
+    "An SD card is required first. Insert one and try again.",

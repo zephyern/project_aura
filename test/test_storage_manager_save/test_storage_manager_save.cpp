@@ -850,7 +850,7 @@ void test_save_history_settings_persists_and_rolls_back() {
     TEST_ASSERT_FALSE(storage.config().history_log_enabled);
     TEST_ASSERT_EQUAL(static_cast<int>(StorageHealth::FullAction::AutoDelete),
                       static_cast<int>(storage.config().history_full_action));
-    TEST_ASSERT_TRUE(storage.saveHistorySettings(true, StorageHealth::FullAction::StopRecording));
+    TEST_ASSERT_TRUE(storage.saveHistoryAndCharts(true, StorageHealth::FullAction::StopRecording, storage.config().charts));
 
     StorageManager::preserveTestPersistenceForNextBegin();
     StorageManager reloaded;
@@ -860,7 +860,7 @@ void test_save_history_settings_persists_and_rolls_back() {
                       static_cast<int>(reloaded.config().history_full_action));
 
     StorageManager::setTestForceSaveFailure(true);
-    TEST_ASSERT_FALSE(reloaded.saveHistorySettings(false, StorageHealth::FullAction::AutoDelete));
+    TEST_ASSERT_FALSE(reloaded.saveHistoryAndCharts(false, StorageHealth::FullAction::AutoDelete, reloaded.config().charts));
     StorageManager::setTestForceSaveFailure(false);
     TEST_ASSERT_TRUE(reloaded.config().history_log_enabled);
     TEST_ASSERT_EQUAL(static_cast<int>(StorageHealth::FullAction::StopRecording),
@@ -918,7 +918,7 @@ void test_save_charts_settings_defaults_off_persists_and_rolls_back() {
     }
     ChartsSettings::Values on;
     for (const ChartsSettings::Field &field : ChartsSettings::kFields) on.*field.member = true;
-    TEST_ASSERT_TRUE(storage.saveChartsSettings(on));
+    TEST_ASSERT_TRUE(storage.saveHistoryAndCharts(false, StorageHealth::FullAction::AutoDelete, on));
 
     StorageManager::preserveTestPersistenceForNextBegin();
     StorageManager reloaded;
@@ -928,11 +928,16 @@ void test_save_charts_settings_defaults_off_persists_and_rolls_back() {
     }
 
     StorageManager::setTestForceSaveFailure(true);
-    TEST_ASSERT_FALSE(reloaded.saveChartsSettings(ChartsSettings::Values{}));
+    TEST_ASSERT_FALSE(reloaded.saveHistoryAndCharts(true, StorageHealth::FullAction::StopRecording,
+                                                    ChartsSettings::Values{}));
     StorageManager::setTestForceSaveFailure(false);
     for (const ChartsSettings::Field &field : ChartsSettings::kFields) {
         TEST_ASSERT_TRUE_MESSAGE(reloaded.config().charts.*field.member, field.key);
     }
+    // All or nothing: the history fields of the failed save were not kept either.
+    TEST_ASSERT_FALSE(reloaded.config().history_log_enabled);
+    TEST_ASSERT_EQUAL(static_cast<int>(StorageHealth::FullAction::AutoDelete),
+                      static_cast<int>(reloaded.config().history_full_action));
 }
 
 int main(int, char **) {

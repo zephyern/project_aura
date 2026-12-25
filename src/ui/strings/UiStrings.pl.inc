@@ -431,3 +431,4 @@
     "SERWIS\nPOGODY",
     "Uruchom ponownie, aby włączyć lub wyłączyć historię.",
     "Klucz i miejsce pogody: na stronie WWW.",
+    "Najpierw potrzebna jest karta SD. Włóż ją i spróbuj ponownie.",

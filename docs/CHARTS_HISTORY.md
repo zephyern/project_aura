@@ -92,8 +92,13 @@ saver and the web API all walk that list, so a new setting is one new row there.
 | `fullscreen_enabled` | `false` | Full-screen arrow on the sensor charts ("Full-screen chart" below) |
 
 - A key missing from the stored config keeps its default (off), like every other setting.
-- `StorageManager::saveChartsSettings` saves the whole section; when the save fails it puts
-  the previous values back, logs `failed to persist chart settings` and returns false.
+- `StorageManager::saveHistoryAndCharts` saves the whole section together with the history
+  settings; when the save fails it puts the previous values back, logs `failed to persist
+  history and chart settings` and returns false.
+- The Month, Year and Lifetime ranges are drawn from the history log
+  ([LONG_HISTORY.md](LONG_HISTORY.md)), so `FeatureSettings` changes them together: turning
+  on a range also turns on `history.log_enabled`, turning the log off turns the three ranges
+  off, and turning on the log or a range needs a ready SD card.
 - A saved change applies at the next chart refresh (within about five seconds); no restart.
 
 ### Web API
@@ -104,8 +109,13 @@ saver and the web API all walk that list, so a new setting is one new row there.
 `true` or `false`. Anything else is refused with HTTP 400 and an error that names the
 problem and lists the accepted keys, for example
 `Unknown field: bands (fields: band_enabled)` or `Missing field: band_enabled (fields: ...)`.
-During a firmware update it answers 503. A failed save answers 500. On success it returns
-the saved values in the same shape as the GET.
+During a firmware update it answers 503. A failed save answers 500. Turning on a Month, Year
+or Lifetime range with no SD card ready answers 409 with `"error_code":"card_required"` and
+"An SD card is required first: ..." and saves nothing. On success it returns the saved
+values in the same shape as the GET, plus `history`: the history settings (the GET of
+`/api/history/settings`), since a range may have turned the log on. The page shows both
+and says when the log was turned on too. On a refusal (no SD card, a failed save) the page keeps the
+switches as they were set and shows the reason in red under them.
 
 The dashboard's System tab has a **Device Charts** group with one checkbox per setting and
 a **Save chart settings** button. The band, the Month, Year and Lifetime ranges and the

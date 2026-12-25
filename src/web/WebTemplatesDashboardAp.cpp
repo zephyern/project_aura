@@ -815,15 +815,15 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
               <div class="toggle-sw" id="chartsBandSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsMonthToggle">
-              <span class="toggle-label">Month range (needs the long-term history log)</span>
+              <span class="toggle-label">Month range (turns on the history log; needs an SD card)</span>
               <div class="toggle-sw" id="chartsMonthSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsYearToggle">
-              <span class="toggle-label">Year range (needs the long-term history log)</span>
+              <span class="toggle-label">Year range (turns on the history log; needs an SD card)</span>
               <div class="toggle-sw" id="chartsYearSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsLifetimeToggle">
-              <span class="toggle-label">Lifetime range (needs the long-term history log)</span>
+              <span class="toggle-label">Lifetime range (turns on the history log; needs an SD card)</span>
               <div class="toggle-sw" id="chartsLifetimeSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsMultiToggle">
@@ -2713,6 +2713,8 @@ async function saveHistorySettings() {
     return;
   }
   renderHistorySettings(saved.value);
+  // Turning the log off also turns off the Month, Year and Lifetime ranges.
+  renderChartSettings(saved.value.charts);
   settingsFormSaved(historyForm);
 }
 function initHistorySettingsUI() {
@@ -2795,8 +2797,15 @@ async function saveChartSettings() {
     setSettingsFormStatus(chartsForm, 'dirty');
     return;
   }
+  const logWasOn = historyForm.logEnabled;
   renderChartSettings(saved.value);
+  // A Month, Year or Lifetime range turns the history log on too.
+  renderHistorySettings(saved.value.history);
   settingsFormSaved(chartsForm);
+  if (saved.value.history.log_enabled && !logWasOn) {
+    setSettingsNote('chartsSettingsNote',
+      'Chart settings saved. The history log is now on too, because Month, Year and Lifetime are drawn from it.', 'warn');
+  }
 }
 function initChartSettingsUI() {
   setSettingsFormStatus(chartsForm, 'idle');

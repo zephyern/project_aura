@@ -373,6 +373,7 @@ inline const char *LabelMoreChartAxis() { return UiStrings::text(UiStrings::Text
 inline const char *LabelMoreChartFull() { return UiStrings::text(UiStrings::TextId::LabelMoreChartFull); }
 inline const char *LabelMoreWeather() { return UiStrings::text(UiStrings::TextId::LabelMoreWeather); }
 inline const char *MsgMoreRestartLog() { return UiStrings::text(UiStrings::TextId::MsgMoreRestartLog); }
+inline const char *MsgMoreCardRequired() { return UiStrings::text(UiStrings::TextId::MsgMoreCardRequired); }
 inline const char *MsgMoreWebOnly() { return UiStrings::text(UiStrings::TextId::MsgMoreWebOnly); }
 inline const char *LabelChartPeriodTitle() { return UiStrings::text(UiStrings::TextId::LabelChartPeriodTitle); }
 inline const char *MsgChartHistoryOff() { return UiStrings::text(UiStrings::TextId::MsgChartHistoryOff); }

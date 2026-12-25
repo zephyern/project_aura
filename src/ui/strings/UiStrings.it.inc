@@ -431,3 +431,4 @@
     "SERVIZIO\nMETEO",
     "Riavvia per avviare o fermare lo storico.",
     "Chiave e luogo meteo: dalla pagina web.",
+    "Serve prima una scheda SD. Inseriscila e riprova.",

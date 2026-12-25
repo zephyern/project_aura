@@ -431,3 +431,4 @@
     "SERVICE\nMÉTÉO",
     "Redémarrez pour démarrer ou arrêter l'historique.",
     "Clé et lieu météo : sur la page web.",
+    "Une carte SD est d'abord nécessaire. Insérez-la et réessayez.",

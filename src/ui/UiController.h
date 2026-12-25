@@ -419,8 +419,13 @@ private:
     void on_settings_more_back(lv_event_t *e);
     void on_more_switch(lv_event_t *e);
     void on_more_card_full(lv_event_t *e);
+    // Logs a refused or failed switch and sets more_card_note_.
+    void note_more_result(FeatureSettings::Result result, unsigned which);
     void sync_settings_more();
     void update_settings_more_texts();
+    // Set when a switch was refused because no SD card is ready; the page
+    // says a card is required until a switch saves or the page is opened again.
+    bool more_card_note_ = false;
     static void on_settings_more_event_cb(lv_event_t *e);
     static void on_settings_more_back_event_cb(lv_event_t *e);
     static void on_more_switch_event_cb(lv_event_t *e);

@@ -431,3 +431,4 @@
     "WETTER-\nDIENST",
     "Neustart nötig, um den Verlauf zu starten oder zu stoppen.",
     "Wetter-Schlüssel und Ort: auf der Webseite einstellen.",
+    "Zuerst ist eine SD-Karte nötig. Einlegen und erneut versuchen.",

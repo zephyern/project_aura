@@ -341,7 +341,11 @@ other field):
 
 - `log_enabled` (default off): the long-term history log. It is started or stopped only
   at boot, so the page says "Restart to start/stop the long-term history log." after a
-  change.
+  change. Turning it on needs a ready SD card: without one the POST answers 409 with
+  `"error_code":"card_required"` and saves nothing. Turning it off also turns off the
+  Month, Year and Lifetime chart ranges, which are drawn from it, and turning one of those
+  on turns the log on ([CHARTS_HISTORY.md](CHARTS_HISTORY.md)); the POST answers with the
+  chart settings too, as `charts`.
 - `full_action` (default `auto_delete`): what happens when the card is full (less than
   one day's data fits, or a write failed for lack of space). Applied at once.
 - Both also have switches on the device (Settings › MORE ›,

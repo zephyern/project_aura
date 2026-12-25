@@ -431,3 +431,4 @@
     "SERVICIO\nMETEO",
     "Reinicie para iniciar o detener el historial.",
     "Clave y lugar del tiempo: en la página web.",
+    "Primero se necesita una tarjeta SD. Insértela y vuelva a intentarlo.",

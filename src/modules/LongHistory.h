@@ -40,6 +40,8 @@ public:
     bool attach(ChartsHistory &history);
     void setEnabled(bool enabled);
     bool enabled() const { return enabled_; }
+    // The SD card is mounted and usable now (the switches that need it ask).
+    bool cardReady() const { return storage_.isReady(); }
     // What to do when the card is full (setting history.full_action).
     void setFullAction(StorageHealth::FullAction action) { full_action_.store(action); }
     // Free space on the card as last read by the SD card manager.
