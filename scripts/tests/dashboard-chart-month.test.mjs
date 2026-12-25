@@ -108,6 +108,7 @@ function harness({ values = { month_enabled: true, year_enabled: true, lifetime_
     renderChartCards: (el, rows, seriesByKey, options) => calls.push(['cards', rows, options]),
     refreshCharts: async () => calls.push(['refresh']),
     leaveMultiChart: () => {},
+    chartCardWithOutdoor: card => card, chartOutdoorOn: () => false,
     fetch: async url => {
       calls.push(['FETCH', url]);
       const reply = replies.get(url);

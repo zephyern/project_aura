@@ -85,7 +85,7 @@ function refreshContext(values, error) {
     otaUploadInFlight: false, otaAwaitingDeviceOutcome: false, otaRestartPending: false,
     chartsRefreshController: null, chartsRefreshToken: 0, chartGroup: 'core', chartRange: '24h',
     lastStateError: '', AbortController: class { abort() {} },
-    deviceChartValues: null, deviceChartError: '',
+    deviceChartValues: null, deviceChartError: '', deviceWeatherOn: false,
     esc: String,
     syncChartPeriodBar: () => {},
     syncMultiChart: () => {}, multiChartOpen: () => false,

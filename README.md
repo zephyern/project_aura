@@ -111,7 +111,7 @@ testing, and the 180-degree screen rotation setting for the 7" build.
 **UI and integration**
 - Smooth LVGL UI with night mode, custom themes, and status indicators
 - Optional chart extras, all off by default: a faded min/max band on the device and web dashboard charts, Month, Year and Lifetime ranges read from the long-term history, on the device and the web dashboard, and a multi-sensor chart with two Y axes, on the device and the web dashboard ([docs/CHARTS_HISTORY.md](docs/CHARTS_HISTORY.md))
-- Optional outdoor temperature from OpenWeatherMap, off by default, set up on the web page with your own free API key ([docs/WEATHER.md](docs/WEATHER.md))
+- Optional outdoor temperature from OpenWeatherMap, off by default, set up on the web page with your own free API key; when on, the temperature charts on the device and the web page add an outdoor line ([docs/WEATHER.md](docs/WEATHER.md))
 - Integrated web dashboard at `/dashboard`: live state, charts, events, settings sync, DAC page, OTA firmware update
 - Easy setup: Wi-Fi AP onboarding + mDNS access (`http://<hostname>.local`)
 - Home Assistant ready: automatic MQTT discovery and ready-to-use dashboard YAML

@@ -16,6 +16,7 @@
 #include "drivers/DfrOptionalGasSensor.h"
 #include "modules/ChartsHistory.h"
 #include "web/WebChartsApiUtils.h"
+#include "web/WebOutdoorCharts.h"
 #include "web/WebResponseUtils.h"
 
 namespace {
@@ -70,6 +71,14 @@ void handleData(WebHandlerContext &context, bool ota_busy) {
     }
 
     WebRequest &server = *context.server;
+    if (!context.weather) {
+        WebResponseUtils::sendNoStoreHeaders(server);
+        server.send(503,
+                    "application/json",
+                    "{\"success\":false,\"error\":\"Weather unavailable\","
+                    "\"error_code\":\"WEATHER_UNAVAILABLE\"}");
+        return;
+    }
     const ChartsRuntimeState &history = *context.charts_runtime;
     const std::unique_ptr<const ChartsRuntimeState::Snapshot> snapshot =
         history.copySnapshot();
@@ -125,7 +134,8 @@ void handleData(WebHandlerContext &context, bool ota_busy) {
         server.arg("window"),
         server.arg("group"),
         DfrOptionalGasSensor::unitForType(optional_gas_type),
-        server.arg("stats") == "1");
+        server.arg("stats") == "1",
+        WebOutdoorCharts::on(*context.weather));
 
     String json;
     serializeJson(doc, json);

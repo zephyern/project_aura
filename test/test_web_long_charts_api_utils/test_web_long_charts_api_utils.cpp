@@ -34,33 +34,54 @@ void setUp() {}
 void tearDown() {}
 
 void test_parse_accepts_month_metric_and_period() {
-    WebLongChartsApiUtils::ParseResult r = WebLongChartsApiUtils::parseRequest("month", "co2", "24323");
+    WebLongChartsApiUtils::ParseResult r = WebLongChartsApiUtils::parseRequest("month", "co2", "24323", false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_EQUAL_STRING("co2", r.request.metric->key);
     TEST_ASSERT_FALSE(r.request.latest);
     TEST_ASSERT_EQUAL_INT32(24323, r.request.period);
-    r = WebLongChartsApiUtils::parseRequest("month", "pm4", "latest");
+    r = WebLongChartsApiUtils::parseRequest("month", "pm4", "latest", false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_TRUE(r.request.latest);
     TEST_ASSERT_EQUAL_INT(ChartsHistory::METRIC_PM4, r.request.metric->metric);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Month), static_cast<int>(r.request.range));
-    r = WebLongChartsApiUtils::parseRequest("year", "temperature", "2026");
+    r = WebLongChartsApiUtils::parseRequest("year", "temperature", "2026", false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Year), static_cast<int>(r.request.range));
     TEST_ASSERT_EQUAL_INT32(2026, r.request.period);
-    r = WebLongChartsApiUtils::parseRequest("lifetime", "co2", "latest");
+    r = WebLongChartsApiUtils::parseRequest("lifetime", "co2", "latest", false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Lifetime), static_cast<int>(r.request.range));
     TEST_ASSERT_TRUE(r.request.latest);
 }
 
 void test_parse_refuses_bad_arguments() {
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("week", "co2", "1").ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "dust", "1").ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "").ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "-3").ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "12a").ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "1234567890").ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("week", "co2", "1", false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "dust", "1", false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "", false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "-3", false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "12a", false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "1234567890", false).ok);
+}
+
+// "outdoor_temp" is a metric only while weather is on (docs/WEATHER.md);
+// off, it is refused like any unknown key, as before.
+void test_parse_knows_outdoor_temperature_only_while_weather_is_on() {
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "outdoor_temp", "latest", false).ok);
+    TEST_ASSERT_EQUAL_STRING("Unknown metric",
+                             WebLongChartsApiUtils::parseRequest("month", "outdoor_temp", "latest", false).error);
+    WebLongChartsApiUtils::ParseResult r = WebLongChartsApiUtils::parseRequest("year", "outdoor_temp", "2026", true);
+    TEST_ASSERT_TRUE(r.ok);
+    TEST_ASSERT_EQUAL_INT(ChartsHistory::METRIC_OUTDOOR_TEMP, r.request.metric->metric);
+    TEST_ASSERT_EQUAL_STRING("C", r.request.metric->unit);
+    TEST_ASSERT_TRUE(WebLongChartsApiUtils::parseRequest("month", "co2", "latest", true).ok);
+    // The source rule the device uses for its own charts.
+    TEST_ASSERT_TRUE(ChartsHistory::metricHasSource(ChartsHistory::METRIC_OUTDOOR_TEMP));
+    TEST_ASSERT_TRUE(ChartsHistory::metricHasSource(ChartsHistory::METRIC_OPTIONAL_GAS));
+    TEST_ASSERT_FALSE(ChartsHistory::metricHasSource(ChartsHistory::METRIC_TEMPERATURE));
+    TEST_ASSERT_EQUAL_UINT8(ChartsHistory::OUTDOOR_SOURCE_API,
+                            ChartsHistory::chartSourceFor(ChartsHistory::METRIC_OUTDOOR_TEMP, 7));
+    TEST_ASSERT_EQUAL_UINT8(7, ChartsHistory::chartSourceFor(ChartsHistory::METRIC_OPTIONAL_GAS, 7));
+    TEST_ASSERT_EQUAL_UINT8(0, ChartsHistory::chartSourceFor(ChartsHistory::METRIC_CO2, 7));
 }
 
 // The page shows the device's own messages, in English.
@@ -102,7 +123,7 @@ void test_failures_carry_the_device_messages() {
 
 void test_month_json_has_line_band_and_gaps() {
     const WebChartsUtils::ChartMetricSpec *spec = nullptr;
-    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("optional_gas", spec));
+    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("optional_gas", false, spec));
     const int32_t period = ChartPeriod::monthIndex(2026, 12);
     ArduinoJson::JsonDocument doc;
     WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Month, *spec,
@@ -128,7 +149,7 @@ void test_month_json_has_line_band_and_gaps() {
 
 void test_year_json_names_the_year() {
     const WebChartsUtils::ChartMetricSpec *spec = nullptr;
-    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("temperature", spec));
+    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("temperature", false, spec));
     ArduinoJson::JsonDocument doc;
     WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Year, *spec,
                                          "C", 1.0f, 2026, WebLongChartsApiUtils::Periods{2025, 2026},
@@ -142,7 +163,7 @@ void test_year_json_names_the_year() {
 
 void test_lifetime_json_has_no_year_or_month() {
     const WebChartsUtils::ChartMetricSpec *spec = nullptr;
-    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("co2", spec));
+    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("co2", false, spec));
     ArduinoJson::JsonDocument doc;
     WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Lifetime, *spec,
                                          "ppm", 1.0f, 0, WebLongChartsApiUtils::Periods{0, 0}, twoSlotChart());
@@ -157,6 +178,7 @@ int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_parse_accepts_month_metric_and_period);
     RUN_TEST(test_parse_refuses_bad_arguments);
+    RUN_TEST(test_parse_knows_outdoor_temperature_only_while_weather_is_on);
     RUN_TEST(test_failures_carry_the_device_messages);
     RUN_TEST(test_month_json_has_line_band_and_gaps);
     RUN_TEST(test_year_json_names_the_year);

@@ -77,6 +77,29 @@ owner put it. With the setting off the card is exactly the original one.
 - Outdoor temperature is not in the multi-sensor chart yet.
 - The switch is on the web page only for now.
 
+### On the web dashboard
+
+The web page's charts follow the same rule (Daniel, Dec 25 2026, "Yes, add it
+to the web"): while weather is on (the device's status is not off), the
+**Temperature** chart on the Charts tab draws an **Indoor** line in its usual
+colour and an **Outdoor** line in cyan (`#00e5ff`), on every range, each with
+its own band when the band is on. The latest values and the min/max under the
+chart show both lines, indoor first, each in its line's colour; both are in
+the chosen temperature unit. The Compare button leaves the outdoor line out,
+like the device's multi-sensor chart. With weather off the charts are exactly
+the original ones.
+
+- `GET /api/charts?group=core` adds an `outdoor_temp` series (unit `C`) right
+  after `temperature` while weather is on; other groups never carry it, and
+  the shape version stays 3.
+- `GET /api/charts/long?metric=outdoor_temp` reads the month, year and
+  lifetime lines from the long-term history with the device's own reads and
+  its weather-API source rule (`ChartsHistory::chartSourceFor`); with weather
+  off the key is refused like any unknown metric.
+- The page reads the weather state once (`/api/weather/settings`) before its
+  first chart and again whenever the weather settings are saved or reloaded;
+  if that read fails the charts show the error in red instead of a chart.
+
 ## History
 
 Each successful reading is also recorded as the outdoor temperature metric
@@ -100,9 +123,11 @@ thermometer added later never mixes silently with weather-service readings.
   open day and any days waiting to be written.
 - The daily CSV gets an `outdoor_temp` row on days with outdoor data, in °C or
   °F like the indoor temperature.
-- Scope (Daniel, Nov 9 2026): device screen, charts and history only. The web
-  chart export (`/api/charts/history`) skips it, and MQTT and the DAC outputs
-  are unchanged.
+- Scope: device screen, charts and history, and the web page's charts (Daniel,
+  Dec 25 2026, replacing the Nov 9 device-only scope; see "On the web
+  dashboard" above). The chart export (`/api/charts?format=history`) still
+  skips it so its `aura.history.v3` layout stays the same, and MQTT and the
+  DAC outputs are unchanged.
 
 ## Web API
 

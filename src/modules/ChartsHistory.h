@@ -77,9 +77,15 @@ public:
     uint8_t optionalGasType() const { return optional_gas_type_; }
     // The source long-history records must carry to belong on `metric`'s
     // chart now: the fitted gas type, the weather API for outdoor, else 0.
-    uint8_t chartSource(Metric metric) const {
-        return metric == METRIC_OPTIONAL_GAS ? optional_gas_type_
+    uint8_t chartSource(Metric metric) const { return chartSourceFor(metric, optional_gas_type_); }
+    // The same, for a reader that holds the gas type itself (the web routes).
+    static constexpr uint8_t chartSourceFor(Metric metric, uint8_t optional_gas_type) {
+        return metric == METRIC_OPTIONAL_GAS ? optional_gas_type
              : metric == METRIC_OUTDOOR_TEMP ? static_cast<uint8_t>(OUTDOOR_SOURCE_API) : 0;
+    }
+    // Gas and outdoor records carry a source; only the current one belongs on a chart.
+    static constexpr bool metricHasSource(Metric metric) {
+        return metric == METRIC_OPTIONAL_GAS || metric == METRIC_OUTDOOR_TEMP;
     }
     uint32_t revision() const { return revision_; }
     bool entryFromOldest(uint16_t offset, Entry &out) const;

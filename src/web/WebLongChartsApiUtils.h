@@ -28,7 +28,8 @@ struct ParseResult {
     const char *error = "";
     Request request;
 };
-ParseResult parseRequest(const String &range, const String &metric, const String &period);
+// `outdoor`: weather is on, so "outdoor_temp" is a metric (docs/WEATHER.md).
+ParseResult parseRequest(const String &range, const String &metric, const String &period, bool outdoor);
 
 // The periods that can be shown (LongChartLoad::navigator).
 struct Periods {
