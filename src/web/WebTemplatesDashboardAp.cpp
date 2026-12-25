@@ -321,6 +321,12 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .chart-period-title { min-width: 10em; text-align: center; font-size: 14px; font-weight: 700; color: var(--text); }
     .chart-period-btn { border: 1px solid var(--border-medium); background: var(--surface); color: var(--text); border-radius: 8px; padding: 4px 14px; font-size: 16px; font-weight: 700; cursor: pointer; }
     .chart-period-btn.is-hidden { visibility: hidden; }
+    .chart-full-btn { border: 1px solid var(--border-medium); background: transparent; color: #9ca3af; border-radius: 6px; width: 26px; height: 22px; padding: 0; margin-left: 8px; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+    .chart-full-btn svg { width: 14px; height: 14px; display: block; }
+    #tab-charts.chart-full #crangeSeg, #tab-charts.chart-full #cgroupSeg, #tab-charts.chart-full .chart-compare-btn { display: none; }
+    #tab-charts.chart-full .chart-period-btn { visibility: hidden; }
+    #tab-charts.chart-full .chart-box:not(.chart-full-card) { display: none; }
+    #tab-charts.chart-full .chart-grid { grid-template-columns: 1fr; }
     .chart-compare-btn { border: 1px solid var(--border-medium); background: transparent; color: #9ca3af; border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 700; cursor: pointer; margin-left: 8px; }
     .multi-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
     .multi-head .chart-name { flex: 1; }
@@ -2123,7 +2129,12 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
     .filter(shouldShowChartCard)
     .map(chartCardForState)
     .map(chartCardWithOutdoor);
-  el.innerHTML = layout.map(card => {
+  const fullOn = chartFullEnabled();
+  if (!fullOn || chartFull.index === null || chartFull.index >= layout.length) leaveChartFull();
+  chartFullLast = fullOn ? [el, rows, seriesByKey, svgOptions] : null;
+  el.innerHTML = layout.map((card, cardIndex) => {
+    const fullCard = chartFull.index === cardIndex;
+    const chartHeight = fullCard ? chartFull.height : 140;
     const pressureCard = card.lines.some(line => line.key === 'pressure');
     const cardTitle = pressureCard ? pressureLabelText() : card.title;
     const lineKeys = card.lines.map(line => line.key);
@@ -2184,7 +2195,7 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
       ? { limits: valueAxisLimits(lineKeys[0], lineUnits[0]), fitted: null, lines: [] }
       : null;
     const svgHtml = rows.length >= 2
-      ? buildChartSvg(rows, lineKeys, lineColors, 140, Object.assign({
+      ? buildChartSvg(rows, lineKeys, lineColors, chartHeight, Object.assign({
           lineNames,
           lineUnits,
           lineDigits,
@@ -2192,7 +2203,8 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
           showPoints: true,
         }, svgOptions, valueAxis ? { valueAxis } : {}))
       : '<div class="no-data">Awaiting data</div>';
-    let plotHtml = `<div class="chart-svg-wrap">${svgHtml}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div>`;
+    const wrapStyle = fullCard ? ` style="height:${chartHeight}px"` : '';
+    let plotHtml = `<div class="chart-svg-wrap"${wrapStyle}>${svgHtml}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div>`;
     let footerHtml = `<div class="chart-minmax">
         ${minMaxHtml}
       </div>`;
@@ -2213,29 +2225,40 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
             `<span class="chart-tag" data-kind="${kind}" data-line="${idx}" data-index="${i}" style="color:${lineColors[idx]}">${label} ${esc(fmtValForKey(k, values[i], lineDigits[idx]))}</span>`;
         });
       });
-      plotHtml = `<div class="chart-axis-plot"><div class="chart-axis">${labels}</div>` +
-        `<div class="chart-svg-wrap" data-tag-lines="${esc(JSON.stringify(tagLines))}">${svgHtml}${tags}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div></div>`;
+      plotHtml = `<div class="chart-axis-plot"><div class="chart-axis"${wrapStyle}>${labels}</div>` +
+        `<div class="chart-svg-wrap"${wrapStyle} data-tag-lines="${esc(JSON.stringify(tagLines))}">${svgHtml}${tags}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div></div>`;
       footerHtml = '';
     }
 
     const compareBtn = multiChartEnabled()
       ? `<button class="chart-compare-btn" type="button" data-keys="${esc(lineKeys.filter(k => k !== 'outdoor_temp').join(','))}">Compare</button>`
       : '';
-    return `<div class="card-g7 chart-box">
+    const fullBtn = fullOn
+      ? `<button class="chart-full-btn" type="button" data-index="${cardIndex}" aria-label="${fullCard ? 'Leave full screen' : 'Full screen'}">${fullCard ? CHART_FULL_ICON_CLOSE : CHART_FULL_ICON_OPEN}</button>`
+      : '';
+    return `<div class="card-g7 chart-box${fullCard ? ' chart-full-card' : ''}">
       <div class="chart-head">
         <span class="chart-name">${esc(cardTitle)}${compareBtn}</span>
         <div class="chart-latest-row">
           ${latestItems.map(item =>
             `<span class="chart-latest-item" style="color:${item.color}">${isNum(item.value) ? fmtValForKey(item.key, item.value, item.digits) : '-'}</span>`
-          ).join('')}
+          ).join('')}${fullBtn}
         </div>
       </div>
       ${plotHtml}
       ${footerHtml}
     </div>`;
   }).join('');
+  if (chartFull.index !== null && fitChartFull(el)) {
+    renderChartCards(el, rows, seriesByKey, svgOptions);
+    return;
+  }
   bindChartPointTooltips(el);
   if (chartValueAxisOn()) placeChartCardTags(el);
+  if (fullOn) {
+    el.querySelectorAll('.chart-full-btn').forEach(btn => btn.addEventListener('click', () =>
+      toggleChartFull(Number(btn.getAttribute('data-index')))));
+  }
   if (multiChartEnabled()) {
     el.querySelectorAll('.chart-compare-btn').forEach(btn => btn.addEventListener('click', () =>
       openMultiChart(btn.getAttribute('data-keys').split(','))));
@@ -2746,6 +2769,7 @@ function renderChartSettings(settings) {
   for (const setting of CHART_SETTINGS) setChartSwitch(setting, settings[setting.key] === true);
   syncLongRangeButtons();
   syncMultiChart();
+  syncChartFull();
 }
 async function loadChartSettings() {
   const read = await readSettingsJson('/api/charts/settings');
@@ -4741,6 +4765,7 @@ function openMultiChart(keys) {
     }
   });
   multiChart.open = true;
+  leaveChartFull();
   refreshCharts().catch(() => {});
 }
 
@@ -4751,7 +4776,58 @@ function multiChartOpen() {
 // The page's own range or group buttons leave the multi-sensor chart.
 function leaveMultiChart() {
   multiChart.open = false;
+  leaveChartFull();
 }
+
+// Full-screen chart (charts.fullscreen_enabled; docs/CHARTS_HISTORY.md
+// "Full-screen chart"): an arrow on each chart card grows that chart to the
+// height of the window and, as on the device, hides every other button (range,
+// group, Compare, period arrows) and the other cards; the arrow then puts the
+// page back. Leaving the tab, Escape or turning the switch off end it. index
+// is the card's place in its group.
+const chartFull = { index: null, height: 140 };
+let chartFullLast = null;
+function chartFullEnabled() {
+  return !!(deviceChartValues && deviceChartValues.fullscreen_enabled === true);
+}
+function chartFullTabClass() {
+  const tab = document.getElementById('tab-charts');
+  if (tab) tab.classList.toggle('chart-full', chartFull.index !== null);
+}
+function leaveChartFull() {
+  chartFull.index = null;
+  chartFull.height = 140;
+  chartFullTabClass();
+}
+function toggleChartFull(index) {
+  if (chartFull.index === index) {
+    leaveChartFull();
+  } else {
+    chartFull.index = index;
+    chartFull.height = 140;
+    chartFullTabClass();
+    window.scrollTo(0, 0);
+  }
+  if (chartFullLast) renderChartCards(...chartFullLast);
+}
+// Turned off while open: back to the cards.
+function syncChartFull() {
+  if (chartFull.index !== null && !chartFullEnabled()) leaveChartFull();
+}
+// The full chart's height: the window below the plot's top, less the room
+// for its time labels and the card's padding (48 px, our pick), never less
+// than the normal 140 px. True when the chart must be drawn again at it.
+const CHART_FULL_BOTTOM_ROOM = 48;
+function fitChartFull(root) {
+  const wrap = root.querySelector('.chart-full-card .chart-svg-wrap');
+  if (!wrap) return false;
+  const height = Math.max(140, Math.floor(window.innerHeight - wrap.getBoundingClientRect().top - CHART_FULL_BOTTOM_ROOM));
+  if (height === chartFull.height) return false;
+  chartFull.height = height;
+  return true;
+}
+const CHART_FULL_ICON_OPEN = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 2.5h4v4M13.5 2.5l-5 5M6.5 13.5h-4v-4M2.5 13.5l5-5"/></svg>';
+const CHART_FULL_ICON_CLOSE = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13.5 6.5h-4v-4M9.5 6.5l5-5M2.5 9.5h4v4M6.5 9.5l-5 5"/></svg>';
 
 function closeMultiChart() {
   if (!multiChart.open) return;
@@ -5026,6 +5102,7 @@ function scheduleRefreshActive(delayMs) {
 // Tab nav
 // ─────────────────────────────────────────────
 function selectTab(tab) {
+  if (tab !== activeTab) leaveChartFull();
   activeTab = tab;
   document.querySelectorAll('.tab-btn').forEach(btn => {
     btn.classList.toggle('active', btn.getAttribute('data-tab') === tab);
@@ -5046,6 +5123,17 @@ function selectTab(tab) {
 // Tab buttons
 document.querySelectorAll('.tab-btn').forEach(btn => {
   btn.addEventListener('click', () => selectTab(btn.getAttribute('data-tab')));
+});
+
+// Full-screen chart: Escape puts the page back; a new window size redraws it.
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && chartFull.index !== null && chartFullLast) {
+    leaveChartFull();
+    renderChartCards(...chartFullLast);
+  }
+});
+window.addEventListener('resize', () => {
+  if (chartFull.index !== null && chartFullLast) renderChartCards(...chartFullLast);
 });
 
 // Chart group segment

@@ -55,6 +55,7 @@ function harness({ values = { multi_enabled: true }, replies = {} } = {}) {
     Math, Map, Set, Object, isFinite, Number, String,
     isNum: Number.isFinite, esc: String,
     deviceChartValues: values, chartsRefreshToken: 1,
+    chartFullEnabled: () => false, leaveChartFull: () => {}, chartFull: { index: null, height: 140 }, 
     settings: { tempUnit: 'c' },
     gasUnit: 'ppm',
     CHART_LAYOUTS: LAYOUTS,

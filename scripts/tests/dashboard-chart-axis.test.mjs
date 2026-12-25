@@ -168,6 +168,7 @@ function render(axisOn) {
       return '<svg></svg>';
     },
     bindChartPointTooltips: () => {}, multiChartEnabled: () => false,
+    chartFullEnabled: () => false, leaveChartFull: () => {}, chartFull: { index: null, height: 140 }, 
     temperatureUnitLabel: () => '\u00B0C',
     pressureLabelText: () => 'Pressure', pressureUnitLabel: () => 'hPa', pressureDigits: () => 1,
     payload: { timestamps: [1, 2, 3], series: [{ key: 'temperature', latest: 20.2, values: [21, 22.6, 20.2] }] },

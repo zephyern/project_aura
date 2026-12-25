@@ -90,6 +90,7 @@ function renderCard(on) {
     buildChartSvg: (rows, keys, colors, h, options) => { svgCalls.push({ keys, colors, options }); return '<svg></svg>'; },
     bindChartPointTooltips: () => {},
     multiChartEnabled: () => true, deviceChartValues: { axis_enabled: false },
+    chartFullEnabled: () => false, leaveChartFull: () => {}, chartFull: { index: null, height: 140 }, 
     temperatureUnitLabel: () => '\u00B0C',
     pressureLabelText: () => 'Pressure', pressureUnitLabel: () => 'hPa', pressureDigits: () => 1,
     payload: {
