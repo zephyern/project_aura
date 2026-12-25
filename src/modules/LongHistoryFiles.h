@@ -59,4 +59,9 @@ using RowFn = bool (*)(const QuarterHourRow::Row &row, size_t line_offset, void 
 ReadResult readQuarterFile(const DailyHistoryStorage &storage, const char *path, RowFn fn,
                            void *context, ReadStats &stats);
 
+// The same reader for summary files (span layout: hourly, daily, weekly).
+using SpanFn = bool (*)(const QuarterHourRow::SpanRow &row, size_t line_offset, void *context);
+ReadResult readSpanFile(const DailyHistoryStorage &storage, const char *path, SpanFn fn,
+                        void *context, ReadStats &stats);
+
 } // namespace LongHistoryFiles

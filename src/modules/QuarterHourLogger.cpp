@@ -68,15 +68,14 @@ bool QuarterHourLogger::prepare() {
             fail(storage_.lastFailureKind());
             return false;
         }
-        if (ForwardOnlyGuard::lastQuarterEpoch(storage_, path, last) ==
-            ForwardOnlyGuard::LastResult::Failed) {
+        const ForwardOnlyGuard::LastResult read = ForwardOnlyGuard::lastQuarterEpoch(storage_, path, last);
+        if (read == ForwardOnlyGuard::LastResult::Unsupported ||
+            read == ForwardOnlyGuard::LastResult::Failed) {
             // An unreadable newest file must not be appended to or overtaken
             // silently; it needs attention (or Clear history).
             LOGE(kTag, "cannot read the last row of %s; long-term history not recording", path);
-            // Storage reports no failure when the file itself is the problem
-            // (unsupported header): that is an invalid file.
-            const DailyStorageFailureKind kind = storage_.lastFailureKind();
-            fail(kind == DailyStorageFailureKind::None ? DailyStorageFailureKind::Invalid : kind);
+            fail(read == ForwardOnlyGuard::LastResult::Unsupported ? DailyStorageFailureKind::Invalid
+                                                                   : storage_.lastFailureKind());
             return false;
         }
     }
