@@ -45,6 +45,7 @@
 #include "modules/PressureHistory.h"
 #include "modules/ChartsHistory.h"
 #include "modules/DailyExtremaHistory.h"
+#include "modules/DailyHistorySwitch.h"
 #include "modules/LongHistory.h"
 #include "modules/WeatherManager.h"
 #include "modules/WeatherTask.h"
@@ -81,10 +82,11 @@ ChartsHistory chartsHistory;
 SdCardManager sdCardManager;
 LongHistory longHistory(sdCardManager);
 WeatherManager weatherManager;
-// Exactly one daily history runs, chosen once at boot by history.log_enabled:
-// the upstream DailyExtremaHistory when it is off, LongHistory when it is on.
-bool upstreamDailyActive = false;
+// Exactly one daily history runs, picked by history.log_enabled and switched
+// live by historySwitch: the upstream DailyExtremaHistory when it is off,
+// LongHistory when it is on.
 DailyExtremaHistory dailyExtremaHistory;
+DailyHistorySwitch historySwitch(longHistory, dailyExtremaHistory, sdCardManager);
 AuraNetworkManager networkManager;
 MqttManager mqttManager;
 ConnectivityRuntime connectivityRuntime;
@@ -136,6 +138,7 @@ UiContext ui_context{
     chartsHistory,
     dailyExtremaHistory,
     longHistory,
+    historySwitch,
     weatherManager,
     timeManager,
     themeManager,
@@ -735,23 +738,15 @@ void setup()
         (void)drain_runtime_panel_fault_domain();
     }
     sdCardManager.begin(board);
-    // One daily history at a time (docs/LONG_HISTORY.md): with the long-term
-    // log on, the upstream daily history is not started and its files are
-    // left as they are; the web routes then serve the long-term history.
-    // If the log is on but cannot attach (logged), no daily history runs at
-    // all rather than silently switching back to the upstream one.
-    const bool long_history_on = storage.config().history_log_enabled;
-    if (long_history_on) {
-        // Units only: the web download converts with the current setting.
-        dailyExtremaHistory.setPreferredUnitsC(temp_units_c);
-        // The card is prepared (tail repair, last row) on the first poll once ready.
-        longHistory.setFullAction(storage.config().history_full_action);
-        if (longHistory.attach(chartsHistory)) longHistory.setEnabled(true);
-    } else {
-        dailyExtremaHistory.begin(sdCardManager, temp_units_c);
-        upstreamDailyActive = true;
-    }
-    networkManager.attachDailyHistory(sdCardManager, dailyExtremaHistory, long_history_on ? &longHistory : nullptr);
+    // One daily history at a time (docs/LONG_HISTORY.md), switched live when
+    // history.log_enabled changes (FeatureSettings). With the long-term log on
+    // the upstream daily history is stopped and its files are left as they
+    // are; the web routes then serve the long-term history. If the log is on
+    // but cannot attach (logged), no daily history runs at all rather than
+    // silently the upstream one.
+    historySwitch.begin(chartsHistory, storage.config().history_log_enabled, temp_units_c,
+                        storage.config().history_full_action);
+    networkManager.attachDailyHistory(sdCardManager, dailyExtremaHistory, longHistory, historySwitch);
     // Optional outdoor temperature (docs/WEATHER.md); the task starts even when
     // off so turning it on from the web page needs no restart.
     weatherManager.configure(storage.config().weather_enabled, storage.config().weather_api_key,
@@ -910,7 +905,7 @@ void loop()
             if (!pressureHistory.flush(storage)) {
                 LOGW("Restart", "pressure history flush failed; previous snapshot preserved");
             }
-            if (upstreamDailyActive) dailyExtremaHistory.flush();
+            if (historySwitch.upstreamOn()) dailyExtremaHistory.flush();
             if (!sdCardManager.end()) {
                 LOGW("Restart", "SD card did not unmount cleanly before restart");
             }
@@ -924,7 +919,7 @@ void loop()
 
     const bool ota_busy = WebHandlersIsOtaBusy();
     sdCardManager.poll(millis(), ota_busy || restart_request_pending || !panel_i2c_ready);
-    if (sdCardManager.takeRecoverySuccess() && upstreamDailyActive) dailyExtremaHistory.storageRecovered();
+    if (sdCardManager.takeRecoverySuccess() && historySwitch.upstreamOn()) dailyExtremaHistory.storageRecovered();
     // Health may be false precisely because the port is paused, but a
     // permanently disabled shared I2C bus must never be followed by an OTA
     // resume that restarts touch traffic.
@@ -1105,10 +1100,10 @@ void loop()
     // history only updates on data changes, so do not defer this transition to
     // a future sensor sample.
     system_time_trusted = timeManager.isSystemTimeTrusted();
-    if (upstreamDailyActive && sensor_poll.data_changed) {
+    if (historySwitch.upstreamOn() && sensor_poll.data_changed) {
         dailyExtremaHistory.update(currentData, now, system_time_trusted);
     }
-    if (upstreamDailyActive && !wake_background_paused) {
+    if (historySwitch.upstreamOn() && !wake_background_paused) {
         dailyExtremaHistory.poll(now);
     }
     if (!wake_background_paused && sensor_i2c_ready) {

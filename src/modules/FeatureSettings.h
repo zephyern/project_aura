@@ -8,7 +8,7 @@
 #include "config/AppConfig.h"
 #include "modules/StorageManager.h"
 
-class LongHistory;
+class DailyHistorySwitch;
 class WeatherManager;
 
 // Saving the optional feature switches (history log, card-full action, chart
@@ -22,37 +22,44 @@ class WeatherManager;
 // - turning off the log also turns off the ranges;
 // - turning on the log or a range needs a ready SD card. Without one nothing
 //   is saved and the result is CardRequired, so the page can say so.
-// Each change is one save of all of it.
+// Each change is one save of all of it. The log switch applies at once: the
+// daily history switch (DailyHistorySwitch) starts or stops the long-term
+// history log right after the save. If it cannot, the save is undone.
 namespace FeatureSettings {
 
 enum class Result : uint8_t {
     Saved,
     CardRequired,  // the change turns on the log or a range and no SD card is ready
     SaveFailed,    // the config file could not be written; nothing changed
+    LogBusy,       // the history was busy (a clear running) and could not switch; nothing changed
+    LogUnavailable,  // the history log could not start on this device (logged at start); nothing changed
 };
 
 // The text the web API returns with CardRequired.
 constexpr const char *kCardRequiredMessage =
     "An SD card is required first: the history log and the Month, Year and Lifetime views are saved on it. "
     "Insert a card, then try again.";
+// The texts the web API returns with LogBusy and LogUnavailable.
+constexpr const char *kLogBusyMessage =
+    "The history is busy (a clear is running), so the history log was not switched. Nothing was changed. "
+    "Try again in a moment.";
+constexpr const char *kLogUnavailableMessage =
+    "The history log could not start on this device (see the device log). Nothing was changed.";
 
 // True when any of the Month, Year or Lifetime ranges is on.
 bool usesHistoryLog(const ChartsSettings::Values &charts);
 
-// history.log_enabled / history.full_action. `running` is the long-term
-// history when it is running (nullptr otherwise); the card-full action is
-// applied to it at once, the log switch only at the next start. Turning the
-// log off also turns off the Month, Year and Lifetime ranges.
-Result saveHistory(StorageManager &storage, LongHistory *running, bool card_ready, bool log_enabled,
+// history.log_enabled / history.full_action, both applied at once through
+// `history`. Turning the log off also turns off the Month, Year and Lifetime
+// ranges.
+Result saveHistory(StorageManager &storage, DailyHistorySwitch &history, bool card_ready, bool log_enabled,
                    StorageHealth::FullAction full_action);
 
-// True when the saved history log switch differs from what is running, so
-// a restart is needed for it to take effect.
-bool historyRestartRequired(const Config::StoredConfig &config, bool log_running);
-
 // charts.* switches; the charts read the stored values when they draw. When
-// a Month, Year or Lifetime range is on, the history log is saved on too.
-Result saveCharts(StorageManager &storage, bool card_ready, const ChartsSettings::Values &values);
+// a Month, Year or Lifetime range is on, the history log is saved on too and
+// started through `history`.
+Result saveCharts(StorageManager &storage, DailyHistorySwitch &history, bool card_ready,
+                  const ChartsSettings::Values &values);
 
 // weather.enabled plus, when not null, a new API key or location; the weather
 // manager is reconfigured from the saved values at once.
@@ -77,7 +84,7 @@ enum class Switch : uint8_t {
 // What a switch change touches besides the stored settings.
 struct Targets {
     StorageManager &storage;
-    LongHistory *running_history;  // nullptr when the long-term history is not running
+    DailyHistorySwitch &history;   // starts or stops the history log
     WeatherManager &weather;
     bool card_ready;               // the SD card is mounted and usable now
 };

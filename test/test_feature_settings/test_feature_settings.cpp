@@ -6,7 +6,8 @@
 // shows on the web page's GET, and a web POST shows in FeatureSettings::isOn
 // (what the MORE page draws). The Month, Year and Lifetime ranges and the
 // history log change together, and turning either on needs an SD card, on
-// both paths.
+// both paths. The log starts and stops at once (DailyHistorySwitch); when it
+// cannot, nothing is saved.
 
 #include <unity.h>
 #include <ArduinoJson.h>
@@ -14,6 +15,9 @@
 
 #include "ArduinoMock.h"
 #include "SdTempRoot.h"
+#include "modules/ChartsHistory.h"
+#include "modules/DailyExtremaHistory.h"
+#include "modules/DailyHistorySwitch.h"
 #include "modules/FeatureSettings.h"
 #include "modules/LongHistory.h"
 #include "modules/SdCardManager.h"
@@ -61,7 +65,12 @@ constexpr const char *kChartsBand =
 constexpr const char *kLogOn = "{\"log_enabled\":true,\"full_action\":\"auto_delete\"}";
 constexpr const char *kLogOff = "{\"log_enabled\":false,\"full_action\":\"auto_delete\"}";
 
+void takeIntervals(const ChartsHistory::CompletedInterval &, void *) {}
+
 // `card` = an SD card is in and mounted (a temporary host directory).
+// `log_attach_fails` = the charts listener is already taken, so the long-term
+// history cannot attach (DailyHistorySwitch::unavailable()). Started as
+// main.cpp does, from the stored settings.
 struct Harness {
     FakeWebRequest request;
     StorageManager storage;
@@ -69,20 +78,36 @@ struct Harness {
     SdTempRoot root;
     SdCardManager sd;
     LongHistory history{sd};
+    ChartsHistory charts;
+    DailyExtremaHistory daily;
+    DailyHistorySwitch history_switch{history, daily, sd};
     WebHandlerContext context;
-    explicit Harness(bool card = true) {
+    explicit Harness(bool card = true, bool log_attach_fails = false) {
         storage.begin();
         weather.setHttpGet(fakeGet);
         weather.configure(false, String(""), false, 0, 0);
         if (card) root.mount(sd);
+        if (log_attach_fails) TEST_ASSERT_TRUE(charts.setIntervalListener(&takeIntervals, nullptr));
+        history_switch.begin(charts, storage.config().history_log_enabled, true,
+                             storage.config().history_full_action);
         context.server = &request;
         context.storage = &storage;
         context.weather = &weather;
         context.sd_card = &sd;
+        context.daily_extrema = &daily;
+        context.long_history = &history;
+        context.history_switch = &history_switch;
     }
     // What the MORE page passes (UiController::feature_targets).
     FeatureSettings::Targets targets() {
-        return FeatureSettings::Targets{storage, nullptr, weather, history.cardReady()};
+        return FeatureSettings::Targets{storage, history_switch, weather, history_switch.cardReady()};
+    }
+    // The log runs exactly when `on`, and the upstream daily history otherwise.
+    void assertLogRuns(bool on) {
+        TEST_ASSERT_EQUAL(on, history_switch.logOn());
+        TEST_ASSERT_EQUAL(on, history.enabled());
+        TEST_ASSERT_EQUAL(!on, history_switch.upstreamOn());
+        TEST_ASSERT_EQUAL(on, get(WebDailyHistoryHandlers::handleSettingsGet)["log_running"].as<bool>());
     }
     ArduinoJson::JsonDocument get(void (*fn)(WebHandlerContext &)) {
         fn(context);
@@ -209,8 +234,10 @@ void test_device_range_turns_the_log_on_and_keeps_the_card_full_action() {
         ArduinoJson::JsonDocument doc = h.get(WebDailyHistoryHandlers::handleSettingsGet);
         TEST_ASSERT_TRUE(doc["log_enabled"].as<bool>());
         TEST_ASSERT_EQUAL_STRING("stop_recording", doc["full_action"].as<const char *>());
-        // The log starts at the next boot, so the restart note shows.
-        TEST_ASSERT_TRUE(doc["restart_required"].as<bool>());
+        // The log started at once.
+        TEST_ASSERT_TRUE(doc["log_running"].as<bool>());
+        TEST_ASSERT_FALSE(doc["log_failed"].as<bool>());
+        h.assertLogRuns(true);
     }
 }
 
@@ -220,7 +247,8 @@ void test_web_range_turns_the_log_on_and_answers_with_it() {
     TEST_ASSERT_TRUE(doc["success"].as<bool>());
     TEST_ASSERT_TRUE(doc["month_enabled"].as<bool>());
     TEST_ASSERT_TRUE(doc["history"]["log_enabled"].as<bool>());
-    TEST_ASSERT_TRUE(doc["history"]["restart_required"].as<bool>());
+    TEST_ASSERT_TRUE(doc["history"]["log_running"].as<bool>());
+    TEST_ASSERT_FALSE(doc["history"]["log_failed"].as<bool>());
     TEST_ASSERT_EQUAL_STRING("auto_delete", doc["history"]["full_action"].as<const char *>());
     TEST_ASSERT_TRUE(h.storage.config().history_log_enabled);
 }
@@ -384,16 +412,103 @@ void test_card_full_switch_keeps_the_log_switch_and_back() {
                              h.get(WebDailyHistoryHandlers::handleSettingsGet)["full_action"].as<const char *>());
 }
 
-void test_history_restart_note_matches_the_web_page() {
+// On, off, on again with no restart, from the device and from the web page.
+void test_history_log_switches_live_on_both() {
     Harness h;
-    // Not running in this harness (no long-term history attached).
-    TEST_ASSERT_FALSE(h.get(WebDailyHistoryHandlers::handleSettingsGet)["restart_required"].as<bool>());
-    TEST_ASSERT_FALSE(FeatureSettings::historyRestartRequired(h.storage.config(), false));
+    h.assertLogRuns(false);
     TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
                       static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, true)));
-    TEST_ASSERT_TRUE(h.get(WebDailyHistoryHandlers::handleSettingsGet)["restart_required"].as<bool>());
-    TEST_ASSERT_TRUE(FeatureSettings::historyRestartRequired(h.storage.config(), false));
-    TEST_ASSERT_FALSE(FeatureSettings::historyRestartRequired(h.storage.config(), true));
+    h.assertLogRuns(true);
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, false)));
+    h.assertLogRuns(false);
+    ArduinoJson::JsonDocument doc = h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    TEST_ASSERT_TRUE(doc["log_running"].as<bool>());
+    h.assertLogRuns(true);
+    h.post(kLogOff, WebDailyHistoryHandlers::handleSettingsPost);
+    h.assertLogRuns(false);
+    // A range from the web page starts it too, and the log off stops it.
+    h.post(kChartsMonth, WebChartsSettingsHandlers::handlePost);
+    h.assertLogRuns(true);
+    TEST_ASSERT_FALSE(h.get(WebDailyHistoryHandlers::handleSettingsGet)["log_failed"].as<bool>());
+}
+
+// Saved on at the last start: it runs from the start, no switch needed.
+void test_history_log_saved_on_runs_from_the_start() {
+    {
+        Harness h;
+        h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    }
+    StorageManager::preserveTestPersistenceForNextBegin();
+    Harness h;
+    h.assertLogRuns(true);
+}
+
+// A clear running holds the history: the switch is refused, nothing saved,
+// and both pages say why.
+void test_busy_history_changes_nothing_on_both() {
+    Harness h;
+    h.history.setOperationRunningForTest(true);
+    const Config::StoredConfig before = h.storage.config();
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::LogBusy),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, true)));
+    h.assertUnchanged(before);
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::LogBusy),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartYear, true)));
+    h.assertUnchanged(before);
+    ArduinoJson::JsonDocument doc = h.send(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    TEST_ASSERT_EQUAL(503, h.request.response_status);
+    TEST_ASSERT_EQUAL_STRING(FeatureSettings::kLogBusyMessage, doc["error"].as<const char *>());
+    h.send(kChartsMonth, WebChartsSettingsHandlers::handlePost);
+    TEST_ASSERT_EQUAL(503, h.request.response_status);
+    h.assertUnchanged(before);
+    h.history.setOperationRunningForTest(false);
+    h.assertLogRuns(false);
+    // And the other way: running, then busy, then off refused.
+    h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    h.history.setOperationRunningForTest(true);
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::LogBusy),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, false)));
+    TEST_ASSERT_TRUE(h.storage.config().history_log_enabled);
+    h.history.setOperationRunningForTest(false);
+    h.assertLogRuns(true);
+}
+
+// The long-term history could not attach at start: turning the log on is
+// refused with the reason, and a log saved on shows it failed.
+void test_log_that_cannot_start_is_refused_and_shown() {
+    {
+        Harness h(true, true);
+        const Config::StoredConfig before = h.storage.config();
+        TEST_ASSERT_EQUAL(static_cast<int>(Result::LogUnavailable),
+                          static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartMonth, true)));
+        h.assertUnchanged(before);
+        ArduinoJson::JsonDocument doc = h.send(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+        TEST_ASSERT_EQUAL(500, h.request.response_status);
+        TEST_ASSERT_EQUAL_STRING(FeatureSettings::kLogUnavailableMessage, doc["error"].as<const char *>());
+        h.assertUnchanged(before);
+        h.assertLogRuns(false);
+    }
+    {
+        Harness h;
+        h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    }
+    StorageManager::preserveTestPersistenceForNextBegin();
+    Harness h(true, true);
+    TEST_ASSERT_FALSE(h.history_switch.logOn());
+    TEST_ASSERT_FALSE(h.history_switch.upstreamOn());
+    ArduinoJson::JsonDocument doc = h.get(WebDailyHistoryHandlers::handleSettingsGet);
+    TEST_ASSERT_TRUE(doc["log_enabled"].as<bool>());
+    TEST_ASSERT_FALSE(doc["log_running"].as<bool>());
+    TEST_ASSERT_TRUE(doc["log_failed"].as<bool>());
+    // Other switches still save while the log stays as it is.
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartBand, true)));
+    // Turning it off starts the upstream daily history.
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, false)));
+    TEST_ASSERT_TRUE(h.history_switch.upstreamOn());
+    TEST_ASSERT_FALSE(h.get(WebDailyHistoryHandlers::handleSettingsGet)["log_failed"].as<bool>());
 }
 
 void test_saved_switches_survive_a_restart() {
@@ -427,7 +542,10 @@ int main(int, char **) {
     RUN_TEST(test_device_weather_switch_keeps_the_key_and_place_and_reconfigures);
     RUN_TEST(test_device_chart_switch_keeps_the_multi_chart_setting);
     RUN_TEST(test_card_full_switch_keeps_the_log_switch_and_back);
-    RUN_TEST(test_history_restart_note_matches_the_web_page);
+    RUN_TEST(test_history_log_switches_live_on_both);
+    RUN_TEST(test_history_log_saved_on_runs_from_the_start);
+    RUN_TEST(test_busy_history_changes_nothing_on_both);
+    RUN_TEST(test_log_that_cannot_start_is_refused_and_shown);
     RUN_TEST(test_saved_switches_survive_a_restart);
     return UNITY_END();
 }

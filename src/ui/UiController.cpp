@@ -354,6 +354,7 @@ UiController::UiController(const UiContext &context)
       chartsHistory(context.chartsHistory),
       dailyExtremaHistory(context.dailyExtremaHistory),
       longHistory(context.longHistory),
+      historySwitch(context.historySwitch),
       weatherManager(context.weatherManager),
       timeManager(context.timeManager),
       themeManager(context.themeManager),

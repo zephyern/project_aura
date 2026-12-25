@@ -210,14 +210,19 @@ void LongHistory::setWritersEnabled(bool enabled) {
     weekly_records_seen_ = UINT32_MAX;
 }
 
-void LongHistory::setEnabled(bool enabled) {
+bool LongHistory::setEnabled(bool enabled) {
     Lock lock(*this, kWebLockTimeoutMs);
     if (!lock.locked()) {
-        LOGE(kTag, "long-term history busy; setting not applied");
-        return;
+        LOGE(kTag, "long-term history busy; history log not switched %s", enabled ? "on" : "off");
+        return false;
+    }
+    if (op_running_) {
+        LOGE(kTag, "a clear is running; history log not switched %s", enabled ? "on" : "off");
+        return false;
     }
     enabled_ = enabled && attached_;
-    if (!op_running_) setWritersEnabled(enabled_);
+    setWritersEnabled(enabled_);
+    return enabled_ == enabled;
 }
 
 void LongHistory::intervalThunk(const ChartsHistory::CompletedInterval &interval, void *context) {

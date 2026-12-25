@@ -23,6 +23,7 @@ class SensorManager;
 class SdCardManager;
 class DailyExtremaHistory;
 class LongHistory;
+class DailyHistorySwitch;
 class WeatherManager;
 
 struct WebHandlerContext {
@@ -67,7 +68,9 @@ struct WebHandlerContext {
     SensorManager *sensor_manager = nullptr;
     SdCardManager *sd_card = nullptr;
     DailyExtremaHistory *daily_extrema = nullptr;
-    // Set only when the long-term history log is on; the history routes then serve it.
     LongHistory *long_history = nullptr;
+    // Which daily history runs, switched live; the history routes serve the
+    // long-term history while the log is on (DailyHistorySwitch::logOn()).
+    DailyHistorySwitch *history_switch = nullptr;
     WeatherManager *weather = nullptr;
 };

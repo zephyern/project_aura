@@ -9,15 +9,16 @@
 // The weather API key and location stay on the web page.
 // Turning on the history log or a Month, Year or Lifetime view needs an SD
 // card; without one the switch stays off and the note beside the history
-// switches says a card is required (the same note shows when a restart is
-// needed to start or stop the log).
+// switches says a card is required. The log starts and stops at once; when
+// it cannot (busy, or it could not start at all) the switch goes back and the
+// same note says why.
 
 #include "ui/UiController.h"
 
 #include <stdint.h>
 
 #include "core/Logger.h"
-#include "modules/LongHistory.h"
+#include "modules/DailyHistorySwitch.h"
 #include "ui/UiText.h"
 #include "ui/ui.h"
 
@@ -47,13 +48,12 @@ void UiController::on_more_switch_event_cb(lv_event_t *e) { if (instance_) insta
 void UiController::on_more_card_full_event_cb(lv_event_t *e) { if (instance_) instance_->on_more_card_full(e); }
 
 FeatureSettings::Targets UiController::feature_targets() {
-    return FeatureSettings::Targets{storage, longHistory.enabled() ? &longHistory : nullptr, weatherManager,
-                                    longHistory.cardReady()};
+    return FeatureSettings::Targets{storage, historySwitch, weatherManager, historySwitch.cardReady()};
 }
 
 void UiController::on_settings_more(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
-    more_card_note_ = false;
+    more_note_ = MoreNote::None;
     pending_screen_id = SCREEN_ID_PAGE_SETTINGS_MORE;
 }
 
@@ -83,14 +83,22 @@ void UiController::on_more_card_full(lv_event_t *e) {
 void UiController::note_more_result(FeatureSettings::Result result, unsigned which) {
     switch (result) {
         case FeatureSettings::Result::Saved:
-            more_card_note_ = false;
+            more_note_ = MoreNote::None;
             return;
         case FeatureSettings::Result::CardRequired:
             LOGW(kTag, "switch %u needs an SD card; none is ready", which);
-            more_card_note_ = true;
+            more_note_ = MoreNote::CardRequired;
             return;
         case FeatureSettings::Result::SaveFailed:
             LOGE(kTag, "failed to save switch %u", which);
+            return;
+        case FeatureSettings::Result::LogBusy:
+            LOGW(kTag, "switch %u: the history is busy, the log was not switched", which);
+            more_note_ = MoreNote::LogBusy;
+            return;
+        case FeatureSettings::Result::LogUnavailable:
+            LOGE(kTag, "switch %u: the history log could not start", which);
+            more_note_ = MoreNote::LogFailed;
             return;
     }
 }
@@ -113,13 +121,22 @@ void UiController::sync_settings_more() {
                                 : UiText::LabelMoreCardFullDelete());
     }
     if (objects.label_more_restart) {
-        // One note beside the history switches: card required wins, since
-        // nothing it refused was saved.
+        // One note beside the history switches: why the last switch was
+        // refused, else whether the saved log is on but could not start.
         const char *note = nullptr;
-        if (more_card_note_) {
-            note = UiText::MsgMoreCardRequired();
-        } else if (FeatureSettings::historyRestartRequired(cfg, longHistory.enabled())) {
-            note = UiText::MsgMoreRestartLog();
+        switch (more_note_) {
+            case MoreNote::CardRequired:
+                note = UiText::MsgMoreCardRequired();
+                break;
+            case MoreNote::LogBusy:
+                note = UiText::MsgMoreLogBusy();
+                break;
+            case MoreNote::LogFailed:
+                note = UiText::MsgMoreLogFailed();
+                break;
+            case MoreNote::None:
+                if (cfg.history_log_enabled && !historySwitch.logOn()) note = UiText::MsgMoreLogFailed();
+                break;
         }
         if (note) {
             safe_label_set_text(objects.label_more_restart, note);

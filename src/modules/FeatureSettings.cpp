@@ -3,7 +3,8 @@
 
 #include "modules/FeatureSettings.h"
 
-#include "modules/LongHistory.h"
+#include "core/Logger.h"
+#include "modules/DailyHistorySwitch.h"
 #include "modules/WeatherManager.h"
 
 namespace FeatureSettings {
@@ -26,13 +27,30 @@ bool turnsOnCardUse(const Config::StoredConfig &before, bool log_after, const Ch
     return false;
 }
 
-// The one save behind saveHistory and saveCharts.
-Result save(StorageManager &storage, LongHistory *running, bool card_ready, bool log_enabled,
+// The one save behind saveHistory and saveCharts: saved, then applied.
+Result save(StorageManager &storage, DailyHistorySwitch &history, bool card_ready, bool log_enabled,
             StorageHealth::FullAction full_action, const ChartsSettings::Values &charts) {
-    if (!card_ready && turnsOnCardUse(storage.config(), log_enabled, charts)) return Result::CardRequired;
+    const Config::StoredConfig &cfg = storage.config();
+    if (!card_ready && turnsOnCardUse(cfg, log_enabled, charts)) return Result::CardRequired;
+    const bool old_log = cfg.history_log_enabled;
+    const StorageHealth::FullAction old_action = cfg.history_full_action;
+    const ChartsSettings::Values old_charts = cfg.charts;
     if (!storage.saveHistoryAndCharts(log_enabled, full_action, charts)) return Result::SaveFailed;
-    if (running) running->setFullAction(full_action);
-    return Result::Saved;
+    // Only a change of the log switches the history; anything else leaves it
+    // as it runs.
+    if (log_enabled == old_log) {
+        history.setFullAction(full_action);
+        return Result::Saved;
+    }
+    const DailyHistorySwitch::Result applied = history.apply(log_enabled, full_action);
+    if (applied == DailyHistorySwitch::Result::Switched) return Result::Saved;
+    // The history did not switch (nothing changed there): undo the save so
+    // the stored settings say what runs.
+    history.setFullAction(old_action);
+    if (!storage.saveHistoryAndCharts(old_log, old_action, old_charts)) {
+        LOGE("FeatureSettings", "history log not switched and the previous settings could not be saved back");
+    }
+    return applied == DailyHistorySwitch::Result::Busy ? Result::LogBusy : Result::LogUnavailable;
 }
 
 }  // namespace
@@ -44,24 +62,20 @@ bool usesHistoryLog(const ChartsSettings::Values &charts) {
     return false;
 }
 
-Result saveHistory(StorageManager &storage, LongHistory *running, bool card_ready, bool log_enabled,
+Result saveHistory(StorageManager &storage, DailyHistorySwitch &history, bool card_ready, bool log_enabled,
                    StorageHealth::FullAction full_action) {
     ChartsSettings::Values charts = storage.config().charts;
     if (!log_enabled) {
         for (bool ChartsSettings::Values::*range : kLogRanges) charts.*range = false;
     }
-    return save(storage, running, card_ready, log_enabled, full_action, charts);
+    return save(storage, history, card_ready, log_enabled, full_action, charts);
 }
 
-bool historyRestartRequired(const Config::StoredConfig &config, bool log_running) {
-    return config.history_log_enabled != log_running;
-}
-
-Result saveCharts(StorageManager &storage, bool card_ready, const ChartsSettings::Values &values) {
+Result saveCharts(StorageManager &storage, DailyHistorySwitch &history, bool card_ready,
+                  const ChartsSettings::Values &values) {
     const Config::StoredConfig &cfg = storage.config();
     const bool log_enabled = cfg.history_log_enabled || usesHistoryLog(values);
-    // The card-full action is unchanged, so the running history needs nothing.
-    return save(storage, nullptr, card_ready, log_enabled, cfg.history_full_action, values);
+    return save(storage, history, card_ready, log_enabled, cfg.history_full_action, values);
 }
 
 bool saveWeather(StorageManager &storage, WeatherManager &weather, bool enabled, const String *new_api_key,
@@ -93,10 +107,10 @@ Result set(const Targets &targets, Switch which, bool on) {
     ChartsSettings::Values charts = cfg.charts;
     switch (which) {
         case Switch::HistoryLog:
-            return saveHistory(targets.storage, targets.running_history, targets.card_ready, on,
+            return saveHistory(targets.storage, targets.history, targets.card_ready, on,
                                cfg.history_full_action);
         case Switch::CardFullStop:
-            return saveHistory(targets.storage, targets.running_history, targets.card_ready,
+            return saveHistory(targets.storage, targets.history, targets.card_ready,
                                cfg.history_log_enabled,
                                on ? StorageHealth::FullAction::StopRecording
                                   : StorageHealth::FullAction::AutoDelete);
@@ -110,7 +124,7 @@ Result set(const Targets &targets, Switch which, bool on) {
             return saveWeather(targets.storage, targets.weather, on, nullptr, nullptr) ? Result::Saved
                                                                                         : Result::SaveFailed;
     }
-    return saveCharts(targets.storage, targets.card_ready, charts);
+    return saveCharts(targets.storage, targets.history, targets.card_ready, charts);
 }
 
 }  // namespace FeatureSettings

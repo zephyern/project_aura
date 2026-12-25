@@ -14,6 +14,7 @@
 #include "core/LocalDate.h"
 #include "modules/DailyExtremaHistory.h"
 #include "modules/FeatureSettings.h"
+#include "modules/DailyHistorySwitch.h"
 #include "modules/LongHistory.h"
 #include "modules/LongHistoryFiles.h"
 #include "modules/SdCardManager.h"
@@ -161,7 +162,9 @@ void add_remove_result(ArduinoJson::JsonArray results,
 
 constexpr const char *kLongDailyPath = LongHistoryFiles::kDailyRoot;
 
-bool long_history_on(const WebHandlerContext &context) { return context.long_history != nullptr; }
+bool long_history_on(const WebHandlerContext &context) {
+    return context.long_history && context.history_switch && context.history_switch->logOn();
+}
 
 bool long_units_c(const WebHandlerContext &context) {
     return context.daily_extrema ? context.daily_extrema->preferredUnitsC() : true;
@@ -637,9 +640,10 @@ void fillHistorySettings(ArduinoJson::JsonObject root, const WebHandlerContext &
     const Config::StoredConfig &cfg = context.storage->config();
     root["log_enabled"] = cfg.history_log_enabled;
     root["full_action"] = StorageHealth::fullActionName(cfg.history_full_action);
-    // The log is started or stopped only at boot.
+    // The log starts and stops at once; it differs from the saved switch only
+    // when the log could not start at all (logged at start).
     root["log_running"] = long_history_on(context);
-    root["restart_required"] = FeatureSettings::historyRestartRequired(cfg, long_history_on(context));
+    root["log_failed"] = cfg.history_log_enabled && !long_history_on(context);
 }
 
 bool sdCardReady(const WebHandlerContext &context) { return context.sd_card && context.sd_card->isReady(); }
@@ -659,6 +663,12 @@ bool sendFeatureSaveError(WebRequest &server, FeatureSettings::Result result, co
         }
         case FeatureSettings::Result::SaveFailed:
             send_error(server, 500, save_failed_message);
+            return true;
+        case FeatureSettings::Result::LogBusy:
+            send_error(server, 503, FeatureSettings::kLogBusyMessage);
+            return true;
+        case FeatureSettings::Result::LogUnavailable:
+            send_error(server, 500, FeatureSettings::kLogUnavailableMessage);
             return true;
     }
     send_error(server, 500, save_failed_message);
@@ -686,8 +696,8 @@ void handleSettingsPost(WebHandlerContext &context, bool ota_busy, const char *o
         server->send(503, "application/json", ota_busy_json);
         return;
     }
-    if (!context.storage) {
-        send_error(*server, 503, "Storage unavailable");
+    if (!context.storage || !context.history_switch) {
+        send_error(*server, 503, !context.storage ? "Storage unavailable" : "Daily history unavailable");
         return;
     }
     ArduinoJson::JsonDocument body;
@@ -717,7 +727,7 @@ void handleSettingsPost(WebHandlerContext &context, bool ota_busy, const char *o
         return;
     }
     const FeatureSettings::Result result = FeatureSettings::saveHistory(
-        *context.storage, context.long_history, sdCardReady(context), obj["log_enabled"].as<bool>(), action);
+        *context.storage, *context.history_switch, sdCardReady(context), obj["log_enabled"].as<bool>(), action);
     if (sendFeatureSaveError(*server, result, "Failed to save history settings")) return;
     ArduinoJson::JsonDocument doc;
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();

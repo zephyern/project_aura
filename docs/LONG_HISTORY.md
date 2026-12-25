@@ -272,12 +272,36 @@ pending last bucket, level keeps updating once started).
 
 `src/modules/LongHistory.{h,cpp}` holds the whole long-term history (15-minute logger,
 hourly, daily and weekly writers, week ladder) and the web operations on it. Exactly one
-daily history runs, chosen at boot by `history.log_enabled`:
+daily history runs, picked by `history.log_enabled` and switched live, with no restart,
+by `src/modules/DailyHistorySwitch.{h,cpp}`:
 
 - **Off (default):** the upstream daily history (`DailyExtremaHistory`, `daily.csv`) runs
   and every SD-card route and button behaves exactly as before.
-- **On:** the upstream daily history is not started and its files are left untouched on
+- **On:** the upstream daily history is stopped and its files are left untouched on
   the card. If the log cannot start (logged), neither history runs; nothing switches back.
+
+The switch (one `std::mutex`, so the device page and the web page never switch at once):
+
+- At start it attaches the long-term history to the charts whether the log is on or
+  not, so turning it on later needs no restart. If that attach fails (logged), the log
+  cannot be turned on until the next start; turning it on is refused with
+  "The history log could not start on this device (see the device log). Nothing was
+  changed." (HTTP 500), and the device note says "The history log could not start. See
+  the device log." (`MsgMoreLogFailed`).
+- **Off → on:** `DailyExtremaHistory::end()` first, under its own lock: it saves what is
+  due (as `flush()` does) and lets go of the card, so it writes nothing more. Then
+  `LongHistory::setEnabled(true)`; the long-term history prepares the card on its next
+  poll as it does after a start.
+- **On → off:** `LongHistory::setEnabled(false)` first, under its own lock: the writers
+  stop and hold no file open; the quarter, hour, day and week still in memory are dropped,
+  as at a restart (the 15-minute rows already on the card are kept, and the summaries are
+  rebuilt from them when the log is turned on again). Then `DailyExtremaHistory::begin()`,
+  which restores today's values from its state file.
+- A clear running holds the long-term history, so a switch then is refused, both pages
+  say "The history is busy ..." (HTTP 503; `MsgMoreLogBusy`) and nothing is saved. A
+  switch that fails after the save puts the stored settings back.
+- The web routes ask the switch on every request (`DailyHistorySwitch::logOn()`), so they
+  serve the other history the moment it changes.
 
 With the log on, the existing web routes serve the long-term history:
 
@@ -339,9 +363,9 @@ Two settings, both under `history` in the config and on the web page (System tab
 history, `GET`/`POST /api/history/settings`; the POST needs both fields and refuses any
 other field):
 
-- `log_enabled` (default off): the long-term history log. It is started or stopped only
-  at boot, so the page says "Restart to start/stop the long-term history log." after a
-  change. Turning it on needs a ready SD card: without one the POST answers 409 with
+- `log_enabled` (default off): the long-term history log, started or stopped at once
+  (above). The GET also says `log_running` and `log_failed` (saved on but not running,
+  because it could not start; the page then says so). Turning it on needs a ready SD card: without one the POST answers 409 with
   `"error_code":"card_required"` and saves nothing. Turning it off also turns off the
   Month, Year and Lifetime chart ranges, which are drawn from it, and turning one of those
   on turns the log on ([CHARTS_HISTORY.md](CHARTS_HISTORY.md)); the POST answers with the
@@ -350,7 +374,7 @@ other field):
   one day's data fits, or a write failed for lack of space). Applied at once.
 - Both also have switches on the device (Settings › MORE ›,
   [SETTINGS_MORE.md](SETTINGS_MORE.md)), saved through the same `FeatureSettings`
-  function as the web page, and the device shows the same restart note.
+  function as the web page, and the device shows the same notes.
   - `auto_delete` removes the oldest whole month of 15-minute files
     (`15min/YYYY/MM`), never the current UTC month and never a summary, so the month,
     year and lifetime charts keep their data. After a deletion nothing more is deleted

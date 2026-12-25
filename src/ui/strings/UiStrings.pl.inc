@@ -429,6 +429,7 @@
     "SKALA +\nETYKIETY",
     "PEŁNY\nEKRAN",
     "SERWIS\nPOGODY",
-    "Uruchom ponownie, aby włączyć lub wyłączyć historię.",
+    "Nie udało się uruchomić historii. Zobacz dziennik urządzenia.",
     "Klucz i miejsce pogody: na stronie WWW.",
     "Najpierw potrzebna jest karta SD. Włóż ją i spróbuj ponownie.",
+    "Historia jest zajęta. Spróbuj ponownie za chwilę.",

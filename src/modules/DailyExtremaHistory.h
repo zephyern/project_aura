@@ -33,7 +33,8 @@ public:
     DailyExtremaHistory();
     ~DailyExtremaHistory();
 
-    void begin(DailyHistoryStorage &storage, bool initial_units_c);
+    // False (nothing changed) when its lock could not be taken.
+    bool begin(DailyHistoryStorage &storage, bool initial_units_c);
     void setPreferredUnitsC(bool units_c);
     void update(const SensorData &data,
                 uint32_t now_ms,
@@ -45,6 +46,11 @@ public:
 #endif
     void poll(uint32_t now_ms);
     void flush();
+    // Stops the daily history for a live switch to the long-term history log
+    // (DailyHistorySwitch): saves what is due, as flush() does, then lets go
+    // of the card, so nothing more is written until begin(). False (nothing
+    // changed) when its lock could not be taken.
+    bool end();
     void storageRecovered();
 
     bool hasCurrentDay() const;
@@ -232,6 +238,7 @@ private:
 
     bool lock(uint32_t timeout_ms = 1000) const;
     void unlock() const;
+    void flushLocked();
     uint32_t currentSampleCountLocked() const;
     bool ensureDay(uint32_t day_key, time_t current_epoch);
     bool shouldHoldBackwardDay(time_t current_epoch,

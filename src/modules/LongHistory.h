@@ -38,12 +38,23 @@ public:
 
     // False (logged) if the charts interval listener or a row listener is taken.
     bool attach(ChartsHistory &history);
-    void setEnabled(bool enabled);
-    bool enabled() const { return enabled_; }
+    bool attached() const { return attached_; }
+    // Starts or stops the writers (DailyHistorySwitch). Stopping drops the
+    // quarter, hour, day and week still in memory, as a restart does; nothing
+    // is held open on the card. False (nothing changed, logged) when the
+    // history is busy: its lock could not be taken or a web operation (clear)
+    // is running.
+    bool setEnabled(bool enabled);
+    bool enabled() const { return enabled_.load(); }
+#ifdef UNIT_TEST
+    // Holds the history as a running web operation (a clear) would.
+    void setOperationRunningForTest(bool running) { op_running_ = running; }
+#endif
     // The SD card is mounted and usable now (the switches that need it ask).
     bool cardReady() const { return storage_.isReady(); }
     // What to do when the card is full (setting history.full_action).
     void setFullAction(StorageHealth::FullAction action) { full_action_.store(action); }
+    StorageHealth::FullAction fullAction() const { return full_action_.load(); }
     // Free space on the card as last read by the SD card manager.
     struct Space {
         bool known = false;
@@ -169,7 +180,7 @@ private:
     SummaryWriter weekly_;
     uint32_t weekly_records_seen_ = UINT32_MAX; // forces one ladder update after preparation
     bool attached_ = false;
-    bool enabled_ = false;
+    std::atomic<bool> enabled_{false};
     bool op_running_ = false;
     std::atomic<StorageHealth::FullAction> full_action_{StorageHealth::kDefaultFullAction};
     std::atomic<bool> time_trusted_{false}; // as given to the last poll

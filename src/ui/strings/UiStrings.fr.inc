@@ -429,6 +429,7 @@
     "ÉCHELLE +\nREPÈRES",
     "PLEIN\nÉCRAN",
     "SERVICE\nMÉTÉO",
-    "Redémarrez pour démarrer ou arrêter l'historique.",
+    "L'historique n'a pas pu démarrer. Voir le journal de l'appareil.",
     "Clé et lieu météo : sur la page web.",
     "Une carte SD est d'abord nécessaire. Insérez-la et réessayez.",
+    "L'historique est occupé. Réessayez dans un instant.",

@@ -2667,13 +2667,13 @@ function settingsFormSaved(form) {
   setTimeout(() => { if (form.status === 'saved') setSettingsFormStatus(form, 'idle'); }, 2500);
 }
 
-// history.log_enabled starts or stops the log only at boot.
+// history.log_enabled starts or stops the log at once; log_failed means it
+// is saved on but could not start (the device log says why).
 const historyForm = makeSettingsForm('historySettingsSaveBtn', 'Save History');
 historyForm.logEnabled = false;
 function historySettingsNote(settings) {
-  if (!settings || settings.restart_required !== true) return '';
-  return settings.log_enabled ? 'Restart to start the long-term history log.' :
-    'Restart to stop the long-term history log.';
+  if (!settings || settings.log_failed !== true) return '';
+  return 'The history log could not start on this device. See the device log.';
 }
 function setHistoryLogSwitch(on) {
   historyForm.logEnabled = on === true;
@@ -2716,6 +2716,8 @@ async function saveHistorySettings() {
   // Turning the log off also turns off the Month, Year and Lifetime ranges.
   renderChartSettings(saved.value.charts);
   settingsFormSaved(historyForm);
+  // The log switched at once, so the SD history panel shows the other history now.
+  refreshSdHistory({ silent: true }).catch(() => {});
 }
 function initHistorySettingsUI() {
   setSettingsFormStatus(historyForm, 'idle');
@@ -2805,6 +2807,7 @@ async function saveChartSettings() {
   if (saved.value.history.log_enabled && !logWasOn) {
     setSettingsNote('chartsSettingsNote',
       'Chart settings saved. The history log is now on too, because Month, Year and Lifetime are drawn from it.', 'warn');
+    refreshSdHistory({ silent: true }).catch(() => {});
   }
 }
 function initChartSettingsUI() {
