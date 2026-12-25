@@ -183,6 +183,7 @@ const CHART_KEYS = [
   ['band_enabled', 'chartsBand'],
   ['month_enabled', 'chartsMonth'],
   ['year_enabled', 'chartsYear'],
+  ['lifetime_enabled', 'chartsLifetime'],
 ];
 const chartReply = values => ({success:true, ...Object.fromEntries(CHART_KEYS.map(([key]) => [key, values(key)]))});
 
