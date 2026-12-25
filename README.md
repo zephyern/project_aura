@@ -34,3 +34,4 @@ here was photographed on a real panel.
 | `axis-switch-chart-off-vs-on.png`, `axis-switch-two-line-off-vs-on.png`, `axis-switch-hint-off-vs-on.png` | Chart value scale and pinned tags switch: off (stock) vs on |
 | `axis-switch-more-page.png`, `axis-switch-web.png` | The SCALE + TAGS switch on the MORE page and the web page |
 | `axis-switch-pm05-low-readings.png` | PM0.5 chart with low readings: switched-on scale before vs after fitting the readings, and the stock scale |
+| `history-live-switch-web.png` | History log and Month/Year/Lifetime on the web page: no SD card, card in (log turned on with the view), history busy |
