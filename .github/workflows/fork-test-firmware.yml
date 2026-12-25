@@ -72,6 +72,17 @@ jobs:
         env:
           AURA_VERSION_LABEL: test
         run: scripts/build_idf.sh --profile "${{ matrix.profile }}" --idf-path "$IDF_PATH" --jobs 4
+      - name: Check the build left the checkout clean
+        shell: bash
+        run: |
+          set -euo pipefail
+          git status --short
+          changed="$(git status --porcelain)"
+          if [ -n "$changed" ]; then
+            echo "::error::The build changed or added tracked-tree files, so the build ID ends in -dirty. Commit or ignore them: $(printf '%s' "$changed" | tr '\n' ' ')"
+            git diff
+            exit 1
+          fi
       - name: Check the OTA hardware target and flavor
         shell: bash
         run: |
