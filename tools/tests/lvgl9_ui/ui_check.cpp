@@ -478,10 +478,10 @@ static ChartFullScreenView::Saved g_full_saved;
 static lv_color_t full_icon_colour() { return lv_obj_get_style_text_color(objects.label_temp_value_1, LV_PART_MAIN); }
 
 static bool overlaps(lv_obj_t *a, lv_obj_t *b) {
-    lv_area_t first, second, common;
+    lv_area_t first, second;
     lv_obj_get_coords(a, &first);
     lv_obj_get_coords(b, &second);
-    return lv_area_intersect(&common, &first, &second);
+    return first.x1 <= second.x2 && second.x1 <= first.x2 && first.y1 <= second.y2 && second.y1 <= first.y2;
 }
 
 // The arrow sits on the range row, right of the last range button, its right
