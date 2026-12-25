@@ -670,22 +670,7 @@ void UiEventBinder::applyCheckedStatesForAvailableObjects(UiController &owner, i
     set_checked(objects.btn_ah_info, owner.info_sensor == UiController::INFO_AH);
     set_checked(objects.btn_mr_info, owner.info_sensor == UiController::INFO_MR);
     set_checked(objects.btn_dp_info, owner.info_sensor == UiController::INFO_DP);
-    const bool pressure_info_selected =
-        owner.info_sensor == UiController::INFO_PRESSURE_3H ||
-        owner.info_sensor == UiController::INFO_PRESSURE_24H;
-    const bool info_graph_checked =
-        ((owner.info_sensor == UiController::INFO_TEMP) && owner.temp_graph_mode_) ||
-        ((owner.info_sensor == UiController::INFO_RH) && owner.rh_graph_mode_) ||
-        ((owner.info_sensor == UiController::INFO_VOC) && owner.voc_graph_mode_) ||
-        ((owner.info_sensor == UiController::INFO_NOX) && owner.nox_graph_mode_) ||
-        ((owner.info_sensor == UiController::INFO_OPTIONAL_GAS) && owner.optional_gas_graph_mode_) ||
-        ((owner.info_sensor == UiController::INFO_HCHO) && owner.hcho_graph_mode_) ||
-        ((owner.info_sensor == UiController::INFO_CO2) && owner.co2_graph_mode_) ||
-        ((owner.info_sensor == UiController::INFO_PM05) && owner.pm05_graph_mode_) ||
-        (((owner.info_sensor == UiController::INFO_PM25) || (owner.info_sensor == UiController::INFO_PM4)) && owner.pm25_4_graph_mode_) ||
-        (((owner.info_sensor == UiController::INFO_PM1) || (owner.info_sensor == UiController::INFO_PM10)) && owner.pm1_10_graph_mode_) ||
-        ((owner.info_sensor == UiController::INFO_CO) && owner.co_graph_mode_) ||
-        (pressure_info_selected && owner.pressure_graph_mode_);
+    const bool info_graph_checked = owner.info_chart_shown();
     set_checked(objects.btn_info_graph, info_graph_checked);
     set_checked(objects.btn_temp_range_1h, owner.temp_graph_range_ == UiController::TEMP_GRAPH_RANGE_1H);
     set_checked(objects.btn_temp_range_3h, owner.temp_graph_range_ == UiController::TEMP_GRAPH_RANGE_3H);

@@ -62,8 +62,8 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_value, buf);
             lv_color_t temp_col = currentData.temp_valid ? getTempColor(currentData.temperature) : color_inactive();
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(temp_col));
-            set_temperature_info_mode(temp_graph_mode_);
-            if (temp_graph_mode_ &&
+            set_temperature_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_TEMP, temp_graph_range_, temperature_graph_points())) {
                 update_temperature_info_graph();
             }
@@ -83,8 +83,8 @@ void UiController::update_sensor_info_ui() {
             lv_color_t voc_col = gas_warmup ? color_blue()
                                             : (currentData.voc_valid ? getVOCColor(currentData.voc_index) : color_inactive());
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(voc_col));
-            set_voc_info_mode(voc_graph_mode_);
-            if (voc_graph_mode_ &&
+            set_voc_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_VOC, voc_graph_range_, voc_graph_points())) {
                 update_voc_info_graph();
             }
@@ -104,8 +104,8 @@ void UiController::update_sensor_info_ui() {
             lv_color_t nox_col = gas_warmup ? color_blue()
                                             : (currentData.nox_valid ? getNOxColor(currentData.nox_index) : color_inactive());
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(nox_col));
-            set_nox_info_mode(nox_graph_mode_);
-            if (nox_graph_mode_ &&
+            set_nox_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_NOX, nox_graph_range_, nox_graph_points())) {
                 update_nox_info_graph();
             }
@@ -157,8 +157,8 @@ void UiController::update_sensor_info_ui() {
 
             lv_color_t gas_col = warmup ? color_blue() : getOptionalGasColor(type, currentData.optional_gas_ppm, valid);
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(gas_col));
-            set_optional_gas_info_mode(optional_gas_graph_mode_);
-            if (optional_gas_graph_mode_ &&
+            set_optional_gas_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_OPTIONAL_GAS,
                                             optional_gas_graph_range_,
                                             optional_gas_graph_points())) {
@@ -190,8 +190,8 @@ void UiController::update_sensor_info_ui() {
             lv_color_t hcho_col = hcho_warmup ? color_blue()
                                               : getHCHOColor(currentData.hcho, currentData.hcho_valid);
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(hcho_col));
-            set_hcho_info_mode(hcho_graph_mode_);
-            if (hcho_graph_mode_ &&
+            set_hcho_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_HCHO, hcho_graph_range_, hcho_graph_points())) {
                 update_hcho_info_graph();
             }
@@ -228,8 +228,8 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t co2_col = currentData.co2_valid ? getCO2Color(currentData.co2) : color_inactive();
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(co2_col));
-            set_co2_info_mode(co2_graph_mode_);
-            if (co2_graph_mode_ &&
+            set_co2_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_CO2, co2_graph_range_, co2_graph_points())) {
                 update_co2_info_graph();
             }
@@ -249,8 +249,8 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t hum_col = currentData.hum_valid ? getHumidityColor(currentData.humidity) : color_inactive();
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(hum_col));
-            set_rh_info_mode(rh_graph_mode_);
-            if (rh_graph_mode_ &&
+            set_rh_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_RH, rh_graph_range_, humidity_graph_points())) {
                 update_humidity_info_graph();
             }
@@ -349,8 +349,8 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t pm05_col = currentData.pm05_valid ? getPM05Color(currentData.pm05) : color_inactive();
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(pm05_col));
-            set_pm05_info_mode(pm05_graph_mode_);
-            if (pm05_graph_mode_ &&
+            set_pm05_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_PM05, pm05_graph_range_, pm05_graph_points())) {
                 update_pm05_info_graph();
             }
@@ -382,8 +382,8 @@ void UiController::update_sensor_info_ui() {
                 ? (pm4_selected ? getPM4Color(value) : getPM25Color(value))
                 : color_inactive();
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(pm_col));
-            set_pm25_4_info_mode(pm25_4_graph_mode_);
-            if (pm25_4_graph_mode_ &&
+            set_pm25_4_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(info_sensor, pm25_4_graph_range_, pm25_4_graph_points())) {
                 update_pm25_4_info_graph();
             }
@@ -407,8 +407,8 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t pm10_col = currentData.pm10_valid ? getPM10Color(currentData.pm10) : color_inactive();
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(pm10_col));
-            set_pm1_10_info_mode(pm1_10_graph_mode_);
-            if (pm1_10_graph_mode_ &&
+            set_pm1_10_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_PM10, pm1_10_graph_range_, pm1_10_graph_points())) {
                 update_pm1_10_info_graph();
             }
@@ -430,8 +430,8 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t pm1_col = pm1_available ? getPM1Color(currentData.pm1) : color_inactive();
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(pm1_col));
-            set_pm1_10_info_mode(pm1_10_graph_mode_);
-            if (pm1_10_graph_mode_ &&
+            set_pm1_10_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_PM1, pm1_10_graph_range_, pm1_10_graph_points())) {
                 update_pm1_10_info_graph();
             }
@@ -453,8 +453,8 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_info_unit, "ppm");
             lv_color_t co_col = co_valid ? getCOColor(currentData.co_ppm) : color_inactive();
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(co_col));
-            set_co_info_mode(co_graph_mode_);
-            if (co_graph_mode_ &&
+            set_co_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(INFO_CO, co_graph_range_, co_graph_points())) {
                 update_co_info_graph();
             }
@@ -544,9 +544,8 @@ void UiController::update_sensor_info_ui() {
             set_chip_color(objects.chip_delta_4, delta_3h_color);
             set_chip_color(objects.chip_delta_25, delta_24h_color);
             set_dot_color(objects.dot_sensor_info, delta_3h_color);
-            const bool pressure_graph_available = pressure_altitude_is_set();
-            set_pressure_info_mode(pressure_graph_available && pressure_graph_mode_);
-            if (pressure_graph_available && pressure_graph_mode_ &&
+            set_pressure_info_mode(info_chart_shown());
+            if (info_chart_shown() &&
                 should_refresh_active_graph(info_sensor, pressure_graph_range_, pressure_graph_points())) {
                 update_pressure_info_graph();
             }
@@ -585,7 +584,7 @@ void UiController::restore_sensor_info_selection() {
                 unit = temp_units_c ? UiText::UnitC() : UiText::UnitF();
             }
             safe_label_set_text(objects.label_sensor_info_unit, unit);
-            set_temperature_info_mode(temp_graph_mode_);
+            set_temperature_info_mode(info_chart_shown());
             update_sensor_info_ui();
             break;
         }
@@ -602,7 +601,7 @@ void UiController::restore_sensor_info_selection() {
                 unit = UiText::UnitIndex();
             }
             safe_label_set_text(objects.label_sensor_info_unit, unit);
-            set_voc_info_mode(voc_graph_mode_);
+            set_voc_info_mode(info_chart_shown());
             update_sensor_info_ui();
             break;
         }
@@ -613,7 +612,7 @@ void UiController::restore_sensor_info_selection() {
                 safe_label_set_text(objects.label_sensor_info_title, "NOx");
             }
             safe_label_set_text(objects.label_sensor_info_unit, UiText::UnitIndex());
-            set_nox_info_mode(nox_graph_mode_);
+            set_nox_info_mode(info_chart_shown());
             update_sensor_info_ui();
             break;
         }
@@ -636,7 +635,7 @@ void UiController::restore_sensor_info_selection() {
             set_visible(objects.label_hcho_text, true);
             set_visible(objects.label_aqi_text, false);
             set_visible(objects.aqi_info_thresholds, false);
-            set_hcho_info_mode(hcho_graph_mode_);
+            set_hcho_info_mode(info_chart_shown());
             update_sensor_info_ui();
             break;
         }
@@ -668,7 +667,7 @@ void UiController::restore_sensor_info_selection() {
                 unit = "ppm";
             }
             safe_label_set_text(objects.label_sensor_info_unit, unit);
-            set_co2_info_mode(co2_graph_mode_);
+            set_co2_info_mode(info_chart_shown());
             update_sensor_info_ui();
             break;
         }
@@ -699,9 +698,6 @@ void UiController::restore_sensor_info_selection() {
 
 void UiController::select_humidity_info(InfoSensor sensor) {
     info_sensor = sensor;
-    if (sensor != INFO_RH) {
-        rh_graph_mode_ = false;
-    }
     hide_all_sensor_info_containers();
 
     const bool show_rh_ah = (sensor == INFO_RH) || (sensor == INFO_AH);
@@ -712,7 +708,7 @@ void UiController::select_humidity_info(InfoSensor sensor) {
     set_visible(objects.ah_info, sensor == INFO_AH);
     set_visible(objects.mr_info, sensor == INFO_MR);
     set_visible(objects.dp_info, sensor == INFO_DP);
-    set_rh_info_mode((sensor == INFO_RH) && rh_graph_mode_);
+    set_rh_info_mode((sensor == INFO_RH) && info_chart_shown());
 
     set_checked_state(objects.btn_rh_info, sensor == INFO_RH);
     set_checked_state(objects.btn_ah_info, sensor == INFO_AH);
@@ -739,7 +735,7 @@ void UiController::select_pm_info(InfoSensor sensor) {
 
     if (sensor == INFO_CO) {
         set_visible(objects.co_info, true);
-        set_co_info_mode(co_graph_mode_);
+        set_co_info_mode(info_chart_shown());
         if (objects.label_sensor_info_title) {
             safe_label_set_text(objects.label_sensor_info_title, "CO");
         }
@@ -766,14 +762,14 @@ void UiController::select_pm_info(InfoSensor sensor) {
     set_visible(objects.pm1_info_thresholds, sensor == INFO_PM1);
     set_visible(objects.pm10_info_thresholds, sensor == INFO_PM10);
     if (sensor == INFO_PM05) {
-        set_pm05_info_mode(pm05_graph_mode_);
+        set_pm05_info_mode(info_chart_shown());
     }
     if (pm25_pm4_group) {
         set_checked_state(objects.btn_pm25_info, sensor == INFO_PM25);
         set_checked_state(objects.btn_pm4_info, sensor == INFO_PM4);
         if (objects.btn_pm25_info) lv_obj_move_foreground(objects.btn_pm25_info);
         if (objects.btn_pm4_info) lv_obj_move_foreground(objects.btn_pm4_info);
-        set_pm25_4_info_mode(pm25_4_graph_mode_);
+        set_pm25_4_info_mode(info_chart_shown());
     }
     if (pm1_pm10_group) {
         set_checked_state(objects.btn_pm10_info, sensor == INFO_PM10);
@@ -781,7 +777,7 @@ void UiController::select_pm_info(InfoSensor sensor) {
         // Keep PM tab buttons above PM1/PM10 content layers so they remain clickable.
         if (objects.btn_pm10_info) lv_obj_move_foreground(objects.btn_pm10_info);
         if (objects.btn_pm1_info) lv_obj_move_foreground(objects.btn_pm1_info);
-        set_pm1_10_info_mode(pm1_10_graph_mode_);
+        set_pm1_10_info_mode(info_chart_shown());
     }
 
     if (objects.label_sensor_info_title) {
@@ -804,7 +800,7 @@ void UiController::select_optional_gas_info() {
     info_sensor = INFO_OPTIONAL_GAS;
     hide_all_sensor_info_containers();
     set_visible(objects.optional_gas_info, true);
-    set_optional_gas_info_mode(optional_gas_graph_mode_);
+    set_optional_gas_info_mode(info_chart_shown());
 
     using OptionalGasType = DfrOptionalGasSensor::OptionalGasType;
     const OptionalGasType type = static_cast<OptionalGasType>(currentData.optional_gas_type);
@@ -826,7 +822,7 @@ void UiController::select_pressure_info(InfoSensor sensor) {
 
     set_checked_state(objects.btn_3h_pressure_info, sensor == INFO_PRESSURE_3H);
     set_checked_state(objects.btn_24h_pressure_info, sensor == INFO_PRESSURE_24H);
-    set_pressure_info_mode(pressure_graph_mode_);
+    set_pressure_info_mode(info_chart_shown());
 
     safe_label_set_text(objects.label_sensor_info_title, UiText::LabelPressureTitle());
 

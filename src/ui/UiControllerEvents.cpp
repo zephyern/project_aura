@@ -23,6 +23,7 @@
 #include "modules/StorageManager.h"
 #include "modules/TimeManager.h"
 #include "ui/BacklightManager.h"
+#include "ui/InfoChartView.h"
 #include "ui/NightModeManager.h"
 #include "ui/ThemeManager.h"
 #include "ui/UiLocalization.h"
@@ -1034,91 +1035,50 @@ void UiController::on_info_graph_event(lv_event_t *e) {
     if (code != LV_EVENT_VALUE_CHANGED) {
         return;
     }
-    LOGD("UI",
-         "info/graph pressed, code=%d info_sensor=%d temp_mode=%d rh_mode=%d voc_mode=%d nox_mode=%d opt_gas_mode=%d hcho_mode=%d co2_mode=%d pm05_mode=%d pm25_4_mode=%d pm_mode=%d co_mode=%d pressure_mode=%d",
-         static_cast<int>(code),
-         static_cast<int>(info_sensor),
-         temp_graph_mode_ ? 1 : 0,
-         rh_graph_mode_ ? 1 : 0,
-         voc_graph_mode_ ? 1 : 0,
-         nox_graph_mode_ ? 1 : 0,
-         optional_gas_graph_mode_ ? 1 : 0,
-         hcho_graph_mode_ ? 1 : 0,
-         co2_graph_mode_ ? 1 : 0,
-         pm05_graph_mode_ ? 1 : 0,
-         pm25_4_graph_mode_ ? 1 : 0,
-         pm1_10_graph_mode_ ? 1 : 0,
-         co_graph_mode_ ? 1 : 0,
-         pressure_graph_mode_ ? 1 : 0);
-
-    const bool was_graph_mode =
-        (info_sensor == INFO_TEMP) ? temp_graph_mode_ :
-        (info_sensor == INFO_RH) ? rh_graph_mode_ :
-        (info_sensor == INFO_VOC) ? voc_graph_mode_ :
-        (info_sensor == INFO_NOX) ? nox_graph_mode_ :
-        (info_sensor == INFO_OPTIONAL_GAS) ? optional_gas_graph_mode_ :
-        (info_sensor == INFO_HCHO) ? hcho_graph_mode_ :
-        (info_sensor == INFO_CO2) ? co2_graph_mode_ :
-        (info_sensor == INFO_PM05) ? pm05_graph_mode_ :
-        ((info_sensor == INFO_PM25 || info_sensor == INFO_PM4) ? pm25_4_graph_mode_ :
-         ((info_sensor == INFO_PM1 || info_sensor == INFO_PM10) ? pm1_10_graph_mode_ :
-          ((info_sensor == INFO_CO) ? co_graph_mode_ :
-           ((info_sensor == INFO_PRESSURE_3H || info_sensor == INFO_PRESSURE_24H) ? pressure_graph_mode_ : false))));
-
-    if (info_sensor == INFO_TEMP) {
-        set_temperature_info_mode(!temp_graph_mode_);
-    } else if (info_sensor == INFO_RH) {
-        set_rh_info_mode(!rh_graph_mode_);
-    } else if (info_sensor == INFO_VOC) {
-        set_voc_info_mode(!voc_graph_mode_);
-    } else if (info_sensor == INFO_NOX) {
-        set_nox_info_mode(!nox_graph_mode_);
-    } else if (info_sensor == INFO_OPTIONAL_GAS) {
-        set_optional_gas_info_mode(!optional_gas_graph_mode_);
-    } else if (info_sensor == INFO_HCHO) {
-        set_hcho_info_mode(!hcho_graph_mode_);
-    } else if (info_sensor == INFO_CO2) {
-        set_co2_info_mode(!co2_graph_mode_);
-    } else if (info_sensor == INFO_PM05) {
-        set_pm05_info_mode(!pm05_graph_mode_);
-    } else if (info_sensor == INFO_PM25 || info_sensor == INFO_PM4) {
-        set_pm25_4_info_mode(!pm25_4_graph_mode_);
-    } else if (info_sensor == INFO_PM1 || info_sensor == INFO_PM10) {
-        set_pm1_10_info_mode(!pm1_10_graph_mode_);
-    } else if (info_sensor == INFO_CO) {
-        set_co_info_mode(!co_graph_mode_);
-    } else if (info_sensor == INFO_PRESSURE_3H || info_sensor == INFO_PRESSURE_24H) {
-        set_pressure_info_mode(!pressure_graph_mode_);
-    } else {
-        if (rh_graph_mode_) {
-            set_rh_info_mode(false);
-        } else {
-            sync_info_graph_button_state();
-        }
+    const bool has_chart = info_sensor_has_chart();
+    const bool saved = storage.config().info_chart_view;
+    LOGD("UI", "info/graph pressed, code=%d info_sensor=%d has_chart=%d saved_chart=%d",
+         static_cast<int>(code), static_cast<int>(info_sensor), has_chart ? 1 : 0, saved ? 1 : 0);
+    if (!has_chart) {
+        // The button is hidden on a page with no chart; the pick stays.
+        sync_info_graph_button_state();
         return;
     }
 
-    const bool is_graph_mode =
-        (info_sensor == INFO_TEMP) ? temp_graph_mode_ :
-        (info_sensor == INFO_RH) ? rh_graph_mode_ :
-        (info_sensor == INFO_VOC) ? voc_graph_mode_ :
-        (info_sensor == INFO_NOX) ? nox_graph_mode_ :
-        (info_sensor == INFO_OPTIONAL_GAS) ? optional_gas_graph_mode_ :
-        (info_sensor == INFO_HCHO) ? hcho_graph_mode_ :
-        (info_sensor == INFO_CO2) ? co2_graph_mode_ :
-        (info_sensor == INFO_PM05) ? pm05_graph_mode_ :
-        ((info_sensor == INFO_PM25 || info_sensor == INFO_PM4) ? pm25_4_graph_mode_ :
-         ((info_sensor == INFO_PM1 || info_sensor == INFO_PM10) ? pm1_10_graph_mode_ :
-          ((info_sensor == INFO_CO) ? co_graph_mode_ :
-           ((info_sensor == INFO_PRESSURE_3H || info_sensor == INFO_PRESSURE_24H) ? pressure_graph_mode_ : false))));
+    // The pick applies to every sensor page and is kept across restarts.
+    storage.config().info_chart_view = InfoChartView::afterToggle(saved, has_chart);
+    persist_ui_config(storage, "chart/text pick");
+    const bool shown = info_chart_shown();
+    apply_info_chart_view();
 
-    if (is_graph_mode && !was_graph_mode) {
+    if (shown) {
         invalidate_active_graph_refresh_cache();
         update_sensor_info_ui();
         return;
     }
-
     data_dirty = true;
+}
+
+void UiController::apply_info_chart_view() {
+    const bool shown = info_chart_shown();
+    switch (info_sensor) {
+        case INFO_TEMP: set_temperature_info_mode(shown); break;
+        case INFO_RH: set_rh_info_mode(shown); break;
+        case INFO_VOC: set_voc_info_mode(shown); break;
+        case INFO_NOX: set_nox_info_mode(shown); break;
+        case INFO_OPTIONAL_GAS: set_optional_gas_info_mode(shown); break;
+        case INFO_HCHO: set_hcho_info_mode(shown); break;
+        case INFO_CO2: set_co2_info_mode(shown); break;
+        case INFO_PM05: set_pm05_info_mode(shown); break;
+        case INFO_PM25:
+        case INFO_PM4: set_pm25_4_info_mode(shown); break;
+        case INFO_PM1:
+        case INFO_PM10: set_pm1_10_info_mode(shown); break;
+        case INFO_CO: set_co_info_mode(shown); break;
+        case INFO_PRESSURE_3H:
+        case INFO_PRESSURE_24H: set_pressure_info_mode(shown); break;
+        default: sync_info_graph_button_state(); break;
+    }
 }
 
 void UiController::on_temp_range_1h_event(lv_event_t *e) {

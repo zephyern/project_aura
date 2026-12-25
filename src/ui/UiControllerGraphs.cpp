@@ -13,6 +13,7 @@
 #include "config/AppConfig.h"
 #include "modules/ChartsHistory.h"
 #include "ui/ChartPeriod.h"
+#include "ui/InfoChartView.h"
 #include "ui/UiLocalization.h"
 #include "ui/UiText.h"
 #include "ui/ui.h"
@@ -1132,37 +1133,8 @@ void UiController::sync_info_graph_button_state() {
         return;
     }
 
-    const bool voc_selected = (info_sensor == INFO_VOC);
-    const bool nox_selected = (info_sensor == INFO_NOX);
-    const bool optional_gas_selected = (info_sensor == INFO_OPTIONAL_GAS);
-    const bool hcho_selected = (info_sensor == INFO_HCHO);
-    const bool co2_selected = (info_sensor == INFO_CO2);
-    const bool co_selected = (info_sensor == INFO_CO);
-    const bool pm05_selected = (info_sensor == INFO_PM05);
-    const bool pm25_4_selected = (info_sensor == INFO_PM25) || (info_sensor == INFO_PM4);
-    const bool pm1_10_selected = (info_sensor == INFO_PM1) || (info_sensor == INFO_PM10);
-    const bool pressure_selected = (info_sensor == INFO_PRESSURE_3H) || (info_sensor == INFO_PRESSURE_24H);
-    const bool pressure_graph_available = !pressure_selected || pressure_altitude_is_set();
-    const bool graph_supported = (info_sensor == INFO_TEMP) || (info_sensor == INFO_RH) ||
-                                 voc_selected || nox_selected || hcho_selected || co2_selected ||
-                                 optional_gas_selected ||
-                                 pm05_selected ||
-                                 pm25_4_selected ||
-                                 pm1_10_selected ||
-                                 co_selected || (pressure_selected && pressure_graph_available);
-    const bool graph_checked =
-        ((info_sensor == INFO_TEMP) && temp_graph_mode_) ||
-        ((info_sensor == INFO_RH) && rh_graph_mode_) ||
-        (voc_selected && voc_graph_mode_) ||
-        (nox_selected && nox_graph_mode_) ||
-        (optional_gas_selected && optional_gas_graph_mode_) ||
-        (hcho_selected && hcho_graph_mode_) ||
-        (co2_selected && co2_graph_mode_) ||
-        (pm05_selected && pm05_graph_mode_) ||
-        (pm25_4_selected && pm25_4_graph_mode_) ||
-        (pm1_10_selected && pm1_10_graph_mode_) ||
-        (co_selected && co_graph_mode_) ||
-        (pressure_selected && pressure_graph_mode_);
+    const bool graph_supported = info_sensor_has_chart();
+    const bool graph_checked = info_chart_shown();
 
     if (graph_checked) {
         lv_obj_add_state(objects.btn_info_graph, LV_STATE_CHECKED);
@@ -1188,43 +1160,35 @@ bool UiController::should_show_threshold_dots() const {
     if (info_sensor == INFO_NONE) {
         return false;
     }
-    if (info_sensor == INFO_TEMP) {
-        return !temp_graph_mode_;
+    return !info_chart_shown();
+}
+
+bool UiController::info_sensor_has_chart() const {
+    switch (info_sensor) {
+        case INFO_TEMP:
+        case INFO_RH:
+        case INFO_VOC:
+        case INFO_NOX:
+        case INFO_OPTIONAL_GAS:
+        case INFO_HCHO:
+        case INFO_CO2:
+        case INFO_PM05:
+        case INFO_PM25:
+        case INFO_PM4:
+        case INFO_PM1:
+        case INFO_PM10:
+        case INFO_CO:
+            return true;
+        case INFO_PRESSURE_3H:
+        case INFO_PRESSURE_24H:
+            return pressure_altitude_is_set();
+        default:
+            return false;
     }
-    if (info_sensor == INFO_RH) {
-        return !rh_graph_mode_;
-    }
-    if (info_sensor == INFO_VOC) {
-        return !voc_graph_mode_;
-    }
-    if (info_sensor == INFO_NOX) {
-        return !nox_graph_mode_;
-    }
-    if (info_sensor == INFO_OPTIONAL_GAS) {
-        return !optional_gas_graph_mode_;
-    }
-    if (info_sensor == INFO_HCHO) {
-        return !hcho_graph_mode_;
-    }
-    if (info_sensor == INFO_CO2) {
-        return !co2_graph_mode_;
-    }
-    if (info_sensor == INFO_PM05) {
-        return !pm05_graph_mode_;
-    }
-    if (info_sensor == INFO_PM25 || info_sensor == INFO_PM4) {
-        return !pm25_4_graph_mode_;
-    }
-    if (info_sensor == INFO_PM1 || info_sensor == INFO_PM10) {
-        return !pm1_10_graph_mode_;
-    }
-    if (info_sensor == INFO_CO) {
-        return !co_graph_mode_;
-    }
-    if (info_sensor == INFO_PRESSURE_3H || info_sensor == INFO_PRESSURE_24H) {
-        return !pressure_graph_mode_;
-    }
-    return true;
+}
+
+bool UiController::info_chart_shown() const {
+    return InfoChartView::shows(storage.config().info_chart_view, info_sensor_has_chart());
 }
 
 void UiController::sync_threshold_dots_visibility() {
@@ -1232,8 +1196,8 @@ void UiController::sync_threshold_dots_visibility() {
 }
 
 void UiController::set_temperature_info_mode(bool graph_mode) {
-    const bool mode_changed = (temp_graph_mode_ != graph_mode);
-    temp_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1270,8 +1234,8 @@ void UiController::set_temperature_info_mode(bool graph_mode) {
 }
 
 void UiController::set_rh_info_mode(bool graph_mode) {
-    const bool mode_changed = (rh_graph_mode_ != graph_mode);
-    rh_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1298,8 +1262,8 @@ void UiController::set_rh_info_mode(bool graph_mode) {
 }
 
 void UiController::set_voc_info_mode(bool graph_mode) {
-    const bool mode_changed = (voc_graph_mode_ != graph_mode);
-    voc_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1332,8 +1296,8 @@ void UiController::set_voc_info_mode(bool graph_mode) {
 }
 
 void UiController::set_nox_info_mode(bool graph_mode) {
-    const bool mode_changed = (nox_graph_mode_ != graph_mode);
-    nox_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1366,8 +1330,8 @@ void UiController::set_nox_info_mode(bool graph_mode) {
 }
 
 void UiController::set_optional_gas_info_mode(bool graph_mode) {
-    const bool mode_changed = (optional_gas_graph_mode_ != graph_mode);
-    optional_gas_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1400,8 +1364,8 @@ void UiController::set_optional_gas_info_mode(bool graph_mode) {
 }
 
 void UiController::set_hcho_info_mode(bool graph_mode) {
-    const bool mode_changed = (hcho_graph_mode_ != graph_mode);
-    hcho_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1434,8 +1398,8 @@ void UiController::set_hcho_info_mode(bool graph_mode) {
 }
 
 void UiController::set_co2_info_mode(bool graph_mode) {
-    const bool mode_changed = (co2_graph_mode_ != graph_mode);
-    co2_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1468,8 +1432,8 @@ void UiController::set_co2_info_mode(bool graph_mode) {
 }
 
 void UiController::set_pm05_info_mode(bool graph_mode) {
-    const bool mode_changed = (pm05_graph_mode_ != graph_mode);
-    pm05_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1503,8 +1467,8 @@ void UiController::set_pm05_info_mode(bool graph_mode) {
 }
 
 void UiController::set_pm25_4_info_mode(bool graph_mode) {
-    const bool mode_changed = (pm25_4_graph_mode_ != graph_mode);
-    pm25_4_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1555,8 +1519,8 @@ void UiController::set_pm25_4_info_mode(bool graph_mode) {
 }
 
 void UiController::set_pm1_10_info_mode(bool graph_mode) {
-    const bool mode_changed = (pm1_10_graph_mode_ != graph_mode);
-    pm1_10_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1609,8 +1573,8 @@ void UiController::set_pm1_10_info_mode(bool graph_mode) {
 }
 
 void UiController::set_co_info_mode(bool graph_mode) {
-    const bool mode_changed = (co_graph_mode_ != graph_mode);
-    co_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
@@ -1643,8 +1607,8 @@ void UiController::set_co_info_mode(bool graph_mode) {
 }
 
 void UiController::set_pressure_info_mode(bool graph_mode) {
-    const bool mode_changed = (pressure_graph_mode_ != graph_mode);
-    pressure_graph_mode_ = graph_mode;
+    const bool mode_changed = (info_panel_chart_ != graph_mode);
+    info_panel_chart_ = graph_mode;
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }

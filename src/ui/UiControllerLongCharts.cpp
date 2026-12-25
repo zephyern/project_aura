@@ -81,7 +81,7 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
       {&objects_t::btn_temp_range_year, &objects_t::label_btn_temp_range_year},
       {&objects_t::btn_temp_range_all, &objects_t::label_btn_temp_range_all}},
      &UiController::temp_graph_range_,
-     &UiController::temp_graph_mode_, &UiController::set_temperature_info_mode,
+     &UiController::set_temperature_info_mode,
      [](InfoSensor s) { return s == INFO_TEMP; },
      [](UiController &ui) {
          ui.info_sensor = INFO_TEMP;
@@ -91,14 +91,14 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
       {&objects_t::btn_rh_range_year, &objects_t::label_btn_rh_range_year},
       {&objects_t::btn_rh_range_all, &objects_t::label_btn_rh_range_all}},
      &UiController::rh_graph_range_,
-     &UiController::rh_graph_mode_, &UiController::set_rh_info_mode,
+     &UiController::set_rh_info_mode,
      [](InfoSensor s) { return s == INFO_RH; },
      [](UiController &ui) { ui.select_humidity_info(INFO_RH); }},
     {{{&objects_t::btn_voc_range_month, &objects_t::label_btn_voc_range_month},
       {&objects_t::btn_voc_range_year, &objects_t::label_btn_voc_range_year},
       {&objects_t::btn_voc_range_all, &objects_t::label_btn_voc_range_all}},
      &UiController::voc_graph_range_,
-     &UiController::voc_graph_mode_, &UiController::set_voc_info_mode,
+     &UiController::set_voc_info_mode,
      [](InfoSensor s) { return s == INFO_VOC; },
      [](UiController &ui) {
          ui.info_sensor = INFO_VOC;
@@ -108,7 +108,7 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
       {&objects_t::btn_nox_range_year, &objects_t::label_btn_nox_range_year},
       {&objects_t::btn_nox_range_all, &objects_t::label_btn_nox_range_all}},
      &UiController::nox_graph_range_,
-     &UiController::nox_graph_mode_, &UiController::set_nox_info_mode,
+     &UiController::set_nox_info_mode,
      [](InfoSensor s) { return s == INFO_NOX; },
      [](UiController &ui) {
          ui.info_sensor = INFO_NOX;
@@ -117,15 +117,14 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
     {{{&objects_t::btn_optional_gas_range_month, &objects_t::label_btn_optional_gas_range_month},
       {&objects_t::btn_optional_gas_range_year, &objects_t::label_btn_optional_gas_range_year},
       {&objects_t::btn_optional_gas_range_all, &objects_t::label_btn_optional_gas_range_all}},
-     &UiController::optional_gas_graph_range_, &UiController::optional_gas_graph_mode_,
-     &UiController::set_optional_gas_info_mode,
+     &UiController::optional_gas_graph_range_, &UiController::set_optional_gas_info_mode,
      [](InfoSensor s) { return s == INFO_OPTIONAL_GAS; },
      [](UiController &ui) { ui.select_optional_gas_info(); }},
     {{{&objects_t::btn_hcho_range_month, &objects_t::label_btn_hcho_range_month},
       {&objects_t::btn_hcho_range_year, &objects_t::label_btn_hcho_range_year},
       {&objects_t::btn_hcho_range_all, &objects_t::label_btn_hcho_range_all}},
      &UiController::hcho_graph_range_,
-     &UiController::hcho_graph_mode_, &UiController::set_hcho_info_mode,
+     &UiController::set_hcho_info_mode,
      [](InfoSensor s) { return s == INFO_HCHO; },
      [](UiController &ui) {
          ui.info_sensor = INFO_HCHO;
@@ -135,7 +134,7 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
       {&objects_t::btn_co2_range_year, &objects_t::label_btn_co2_range_year},
       {&objects_t::btn_co2_range_all, &objects_t::label_btn_co2_range_all}},
      &UiController::co2_graph_range_,
-     &UiController::co2_graph_mode_, &UiController::set_co2_info_mode,
+     &UiController::set_co2_info_mode,
      [](InfoSensor s) { return s == INFO_CO2; },
      [](UiController &ui) {
          ui.info_sensor = INFO_CO2;
@@ -145,33 +144,32 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
       {&objects_t::btn_pm05_range_year, &objects_t::label_btn_pm05_range_year},
       {&objects_t::btn_pm05_range_all, &objects_t::label_btn_pm05_range_all}},
      &UiController::pm05_graph_range_,
-     &UiController::pm05_graph_mode_, &UiController::set_pm05_info_mode,
+     &UiController::set_pm05_info_mode,
      [](InfoSensor s) { return s == INFO_PM05; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM05); }},
     {{{&objects_t::btn_pm25_4_range_month, &objects_t::label_btn_pm25_4_range_month},
       {&objects_t::btn_pm25_4_range_year, &objects_t::label_btn_pm25_4_range_year},
       {&objects_t::btn_pm25_4_range_all, &objects_t::label_btn_pm25_4_range_all}},
-     &UiController::pm25_4_graph_range_, &UiController::pm25_4_graph_mode_, &UiController::set_pm25_4_info_mode,
+     &UiController::pm25_4_graph_range_, &UiController::set_pm25_4_info_mode,
      [](InfoSensor s) { return s == INFO_PM25 || s == INFO_PM4; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM25); }},
     {{{&objects_t::btn_pm1_10_range_month, &objects_t::label_btn_pm1_10_range_month},
       {&objects_t::btn_pm1_10_range_year, &objects_t::label_btn_pm1_10_range_year},
       {&objects_t::btn_pm1_10_range_all, &objects_t::label_btn_pm1_10_range_all}},
-     &UiController::pm1_10_graph_range_, &UiController::pm1_10_graph_mode_, &UiController::set_pm1_10_info_mode,
+     &UiController::pm1_10_graph_range_, &UiController::set_pm1_10_info_mode,
      [](InfoSensor s) { return s == INFO_PM1 || s == INFO_PM10; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM10); }},
     {{{&objects_t::btn_co_range_month, &objects_t::label_btn_co_range_month},
       {&objects_t::btn_co_range_year, &objects_t::label_btn_co_range_year},
       {&objects_t::btn_co_range_all, &objects_t::label_btn_co_range_all}},
      &UiController::co_graph_range_,
-     &UiController::co_graph_mode_, &UiController::set_co_info_mode,
+     &UiController::set_co_info_mode,
      [](InfoSensor s) { return s == INFO_CO; },
      [](UiController &ui) { ui.select_pm_info(INFO_CO); }},
     {{{&objects_t::btn_pressure_range_month, &objects_t::label_btn_pressure_range_month},
       {&objects_t::btn_pressure_range_year, &objects_t::label_btn_pressure_range_year},
       {&objects_t::btn_pressure_range_all, &objects_t::label_btn_pressure_range_all}},
-     &UiController::pressure_graph_range_, &UiController::pressure_graph_mode_,
-     &UiController::set_pressure_info_mode,
+     &UiController::pressure_graph_range_, &UiController::set_pressure_info_mode,
      [](InfoSensor s) { return s == INFO_PRESSURE_3H || s == INFO_PRESSURE_24H; },
      [](UiController &ui) { ui.select_pressure_info(INFO_PRESSURE_3H); }},
 };
@@ -204,7 +202,7 @@ const UiController::RangeGroup *UiController::active_range_group() const {
 
 bool UiController::active_long_range(LongRange &range) const {
     const RangeGroup *group = active_range_group();
-    return group && this->*group->graph_mode && long_range_of(this->*group->range, range);
+    return group && info_chart_shown() && long_range_of(this->*group->range, range);
 }
 
 void UiController::on_long_range_event(lv_event_t *e) {
