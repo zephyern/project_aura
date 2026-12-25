@@ -770,6 +770,10 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
               <span class="toggle-label">Faded min/max band on the 1h/3h/24h charts</span>
               <div class="toggle-sw" id="chartsBandSw"><div class="toggle-knob"></div></div>
             </div>
+            <div class="toggle-row" id="chartsMonthToggle">
+              <span class="toggle-label">Month range (needs the long-term history log)</span>
+              <div class="toggle-sw" id="chartsMonthSw"><div class="toggle-knob"></div></div>
+            </div>
             <button class="save-btn idle" type="button" id="chartsSettingsSaveBtn" disabled>No changes</button>
             <div class="sd-note" id="chartsSettingsNote" role="status" aria-live="polite"></div>
           </div>
@@ -2301,6 +2305,7 @@ function initHistorySettingsUI() {
 // requires every field, so the save always sends the whole table.
 const CHART_SETTINGS = [
   { key: 'band_enabled', row: 'chartsBandToggle', sw: 'chartsBandSw' },
+  { key: 'month_enabled', row: 'chartsMonthToggle', sw: 'chartsMonthSw' },
 ];
 const chartsForm = makeSettingsForm('chartsSettingsSaveBtn', 'Save Charts');
 chartsForm.values = {};
