@@ -59,6 +59,30 @@ public:
     bool currentDay(uint32_t &day_key, uint32_t &sample_count) const;
     bool lastWriteOk() const;
 
+    // One entry per removed group or cut file.
+    struct OpResult {
+        String path;
+        bool existed = false;
+        bool removed = false;
+        bool ok = false;
+    };
+    struct OpResults {
+        std::vector<OpResult> items;
+        bool ok() const;
+        void add(const char *path, bool existed, bool removed, bool ok);
+    };
+    // Busy: another operation or the main loop holds the history. NoTime:
+    // today's local midnight could not be computed (clock not set).
+    enum class OpStatus : uint8_t { Done, Busy, Off, NoTime };
+    // Deletes every long-term history file and the upstream daily files, then
+    // starts recording again from nothing.
+    OpStatus clearAll(OpResults &results);
+    // Deletes everything from today's local midnight on (15-minute rows and
+    // the summaries that contain them) and rebuilds the summaries from the
+    // 15-minute rows that remain. Earlier days are untouched. Only files that
+    // existed (or failed) are listed.
+    OpStatus clearToday(time_t now, OpResults &results);
+
 private:
     class Lock {
     public:
@@ -72,6 +96,8 @@ private:
     };
     static void intervalThunk(const ChartsHistory::CompletedInterval &interval, void *context);
     void setWritersEnabled(bool enabled);
+    OpStatus beginOp();
+    void endOp();
 
     DailyHistoryStorage &storage_;
     QuarterHourLogger logger_;
