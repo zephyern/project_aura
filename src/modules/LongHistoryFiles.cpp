@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "core/LocalDate.h"
 #include "core/Logger.h"
 
 namespace LongHistoryFiles {
@@ -277,6 +278,65 @@ ReadResult readSpanFile(const DailyHistoryStorage &storage, const char *path, Sp
     return readFile<QuarterHourRow::SpanRow>(
         storage, path, stats, &QuarterHourRow::decodeSpanHeader, &QuarterHourRow::decodeSpanRow,
         [&](const QuarterHourRow::SpanRow &row, size_t offset) { return fn(row, offset, context); });
+}
+
+namespace {
+struct RangeFilter {
+    uint32_t from = 0;
+    uint32_t to = 0;
+    RowFn fn = nullptr;
+    void *context = nullptr;
+    bool stopped = false;
+};
+
+bool filterRange(const QuarterHourRow::Row &row, size_t offset, void *context) {
+    RangeFilter &f = *static_cast<RangeFilter *>(context);
+    if (row.start_epoch < f.from || row.start_epoch >= f.to) return true;
+    if (!f.fn(row, offset, f.context)) {
+        f.stopped = true;
+        return false;
+    }
+    return true;
+}
+
+constexpr uint32_t kDaySeconds = 86400;
+} // namespace
+
+ScanResult scanQuarterRows(const DailyHistoryStorage &storage, uint32_t from, uint32_t to, RowFn fn,
+                           void *context, ScanStats &stats) {
+    stats = ScanStats{};
+    if (!fn || to <= from) return ScanResult::Done;
+    RangeFilter filter{from, to, fn, context, false};
+    for (uint32_t day = from - from % kDaySeconds; day < to; day += kDaySeconds) {
+        uint32_t key = 0;
+        char path[kPathCapacity];
+        if (!LocalDate::utcDayKey(day, key) || !quarterFilePath(key, path)) continue;
+        ReadStats rs;
+        switch (readQuarterFile(storage, path, &filterRange, &filter, rs)) {
+            case ReadResult::Read:
+                ++stats.files_read;
+                stats.rows_skipped += rs.skipped;
+                break;
+            case ReadResult::Absent:
+            case ReadResult::Empty:
+                break;
+            case ReadResult::BadHeader:
+                ++stats.files_unsupported; // logged by the reader
+                break;
+            case ReadResult::Failed:
+                return ScanResult::Failed;
+        }
+        if (filter.stopped) return ScanResult::Stopped;
+        if (day > UINT32_MAX - kDaySeconds) break;
+    }
+    return ScanResult::Done;
+}
+
+bool hourlyFilePath(uint32_t utc_year, uint32_t utc_month, char (&out)[kPathCapacity]) {
+    if (utc_year < kFirstYear || utc_year > kLastYear || utc_month < 1 || utc_month > 12) return false;
+    snprintf(out, sizeof(out), "%s/%04u-%02u.csv", kHourlyRoot, static_cast<unsigned>(utc_year),
+             static_cast<unsigned>(utc_month));
+    return true;
 }
 
 } // namespace LongHistoryFiles
