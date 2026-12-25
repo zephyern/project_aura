@@ -9,10 +9,13 @@
 
 #include <time.h>
 
+#include <utility>
+
 #include "core/Logger.h"
 #include "modules/ChartsHistory.h"
 #include "modules/HourlySummary.h"
 #include "modules/LongHistory.h"
+#include "ui/LongChartLoad.h"
 #include "ui/UiText.h"
 #include "ui/ui.h"
 
@@ -139,12 +142,8 @@ void UiController::on_long_range_event(lv_event_t *e, TempGraphRange range) {
 }
 
 void UiController::open_month_navigator() {
-    int32_t now_month = 0;
-    chart_month_nav_valid_ = ChartPeriod::localMonthIndexAt(time(nullptr), now_month);
+    chart_month_nav_valid_ = LongChartLoad::monthNavigator(longHistory, time(nullptr), chart_month_nav_);
     if (!chart_month_nav_valid_) return;
-    uint32_t first_day = 0;
-    const int32_t oldest = longHistory.firstDayKey(first_day) ? ChartPeriod::monthIndexOfDayKey(first_day) : now_month;
-    chart_month_nav_ = ChartPeriod::make(oldest, now_month, now_month);
     invalidate_active_graph_refresh_cache();
 }
 
@@ -155,7 +154,7 @@ void UiController::step_chart_period(ChartPeriod::Step step) {
 }
 
 bool UiController::month_bounds(uint32_t &start, uint32_t &end) const {
-    return chart_month_nav_valid_ && ChartPeriod::localMonthBounds(chart_month_nav_.current, start, end);
+    return chart_month_nav_valid_ && LongChartLoad::monthSpan(chart_month_nav_.current, start, end);
 }
 
 uint16_t UiController::month_line_points() const {
@@ -186,47 +185,29 @@ UiController::PeriodChartStatus UiController::load_month_chart(int metric_id) {
         return PeriodChartStatus::Ready;
     }
 
-    constexpr uint32_t kLineSlot = LongChartSeries::kMonthLineSlotSeconds;
-    constexpr uint32_t kBandSlot = LongChartSeries::kMonthBandSlotSeconds;
-    const LongChartSeries::Grid line_grid{start, kLineSlot, LongChartSeries::slotsCovering(start, end, kLineSlot)};
-    const LongChartSeries::Grid band_grid{start, kBandSlot, LongChartSeries::slotsCovering(start, end, kBandSlot)};
-    LongChartSeries::Builder line;
-    LongChartSeries::Builder band;
-    if (!line.reset(line_grid, gas, source) || !band.reset(band_grid, gas, source)) {
-        LOGE(kTag, "empty grid for month %ld", static_cast<long>(chart_month_nav_.current));
-        return PeriodChartStatus::Unreadable;
-    }
-    // The line from the hourly records, the band from the daily records.
-    LongChartSeries::Feed line_feed{&line, nullptr, metric_id, 0};
-    LongChartSeries::Feed band_feed{nullptr, &band, metric_id, 0};
-    LongHistory::ChartRead read = longHistory.hourlyChart(start, end, &LongChartSeries::feedRecord, &line_feed);
-    if (read == LongHistory::ChartRead::Read) {
-        read = longHistory.dailyChart(start, end, &LongChartSeries::feedRecord, &band_feed);
-    }
-    switch (read) {
-        case LongHistory::ChartRead::Read:
+    // The same read as the web dashboard's Month chart (LongChartLoad).
+    LongChartLoad::Chart chart;
+    switch (LongChartLoad::loadMonth(longHistory, LongHistory::ChartCaller::MainLoop, chart_month_nav_.current,
+                                     LongChartLoad::Metric{metric_id, gas, source}, chart)) {
+        case LongChartLoad::Status::Ready:
             break;
-        case LongHistory::ChartRead::Off:
+        case LongChartLoad::Status::HistoryOff:
             cache.loaded = false;
             return PeriodChartStatus::HistoryOff;
-        case LongHistory::ChartRead::NoCard:
+        case LongChartLoad::Status::NoCard:
             cache.loaded = false;
             return PeriodChartStatus::NoCard;
-        case LongHistory::ChartRead::Busy:
+        case LongChartLoad::Status::Busy:
             return PeriodChartStatus::Busy;
-        case LongHistory::ChartRead::Failed:
+        case LongChartLoad::Status::Unreadable:
             cache.loaded = false;
             return PeriodChartStatus::Unreadable;
     }
-    if (line_feed.refused + band_feed.refused > 0) {
-        LOGE(kTag, "month chart left out %u invalid records",
-             static_cast<unsigned>(line_feed.refused + band_feed.refused));
-    }
-    line.samples(cache.line);
-    band.samples(cache.band);
-    band.spans(cache.band_spans);
-    cache.line_grid = line_grid;
-    cache.band_grid = band_grid;
+    cache.line = std::move(chart.line);
+    cache.band = std::move(chart.band);
+    cache.band_spans = std::move(chart.band_spans);
+    cache.line_grid = chart.line_grid;
+    cache.band_grid = chart.band_grid;
     cache.metric = metric_id;
     cache.source = source;
     cache.period = chart_month_nav_.current;

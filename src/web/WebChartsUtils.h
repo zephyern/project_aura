@@ -25,5 +25,8 @@ void chartGroupMetrics(const String &group_arg,
                        const char *&group_name,
                        const ChartMetricSpec *&metrics,
                        size_t &metric_count);
+// The metric of a chart key ("co2", "temperature", ...) in any group; false
+// for an unknown key.
+bool chartMetricForKey(const String &key, const ChartMetricSpec *&spec);
 
 } // namespace WebChartsUtils

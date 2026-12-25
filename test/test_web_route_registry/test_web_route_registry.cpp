@@ -44,6 +44,7 @@ DEFINE_HANDLER(thresholds_handle_state)
 DEFINE_HANDLER(thresholds_handle_update)
 DEFINE_HANDLER(thresholds_handle_reset)
 DEFINE_HANDLER(charts_handle_data)
+DEFINE_HANDLER(charts_long_handle_data)
 DEFINE_HANDLER(daily_history_status_handle)
 DEFINE_HANDLER(daily_history_reconnect_handle)
 DEFINE_HANDLER(daily_history_csv_handle)
@@ -269,6 +270,14 @@ void test_web_route_registry_registers_charts_settings_endpoints() {
     TEST_ASSERT_TRUE(post->handler == charts_settings_post_handle);
 }
 
+void test_web_route_registry_registers_long_charts_endpoint() {
+    CapturingBackend backend = capture_routes();
+
+    const CapturedRoute *get = backend.find(RouteMethod::Get, "/api/charts/long");
+    TEST_ASSERT_NOT_NULL(get);
+    TEST_ASSERT_TRUE(get->handler == charts_long_handle_data);
+}
+
 void test_web_route_registry_has_no_duplicate_uri_method_pairs() {
     CapturingBackend backend = capture_routes();
 
@@ -294,6 +303,7 @@ int main(int, char **) {
     RUN_TEST(test_web_route_registry_registers_ota_upload_endpoints);
     RUN_TEST(test_web_route_registry_registers_history_endpoints);
     RUN_TEST(test_web_route_registry_registers_charts_settings_endpoints);
+    RUN_TEST(test_web_route_registry_registers_long_charts_endpoint);
     RUN_TEST(test_web_route_registry_has_no_duplicate_uri_method_pairs);
     RUN_TEST(test_esp_http_server_route_capacity_covers_registered_routes);
     return UNITY_END();

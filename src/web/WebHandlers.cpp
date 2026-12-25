@@ -10,6 +10,7 @@
 #include "web/WebChartsApiHandlers.h"
 #include "web/WebChartsSettingsHandlers.h"
 #include "web/WebDailyHistoryHandlers.h"
+#include "web/WebLongChartsHandlers.h"
 #include "web/WebDacApiHandlers.h"
 #include "web/WebHandlersSupport.h"
 #include "web/WebMqttHandlers.h"
@@ -277,6 +278,12 @@ void thresholds_handle_reset() {
 
 void charts_handle_data() {
     with_ota_busy(WebChartsApiHandlers::handleData);
+}
+
+void charts_long_handle_data() {
+    with_ota_busy([](WebHandlerContext &context, bool ota_busy) {
+        WebLongChartsHandlers::handleData(context, ota_busy, WebHandlersSupport::otaBusyJson());
+    });
 }
 
 void daily_history_status_handle() {

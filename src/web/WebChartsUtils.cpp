@@ -102,4 +102,25 @@ void chartGroupMetrics(const String &group_arg,
     metric_count = sizeof(kChartCoreMetrics) / sizeof(kChartCoreMetrics[0]);
 }
 
+bool chartMetricForKey(const String &key, const ChartMetricSpec *&spec) {
+    struct Group {
+        const ChartMetricSpec *metrics;
+        size_t count;
+    };
+    const Group groups[] = {
+        {kChartCoreMetrics, sizeof(kChartCoreMetrics) / sizeof(kChartCoreMetrics[0])},
+        {kChartGasMetrics, sizeof(kChartGasMetrics) / sizeof(kChartGasMetrics[0])},
+        {kChartPmMetrics, sizeof(kChartPmMetrics) / sizeof(kChartPmMetrics[0])},
+    };
+    for (const Group &group : groups) {
+        for (size_t i = 0; i < group.count; ++i) {
+            if (key == group.metrics[i].key) {
+                spec = &group.metrics[i];
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 } // namespace WebChartsUtils

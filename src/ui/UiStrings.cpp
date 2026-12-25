@@ -128,4 +128,8 @@ const char *text(TextId id) {
     return value ? value : "";
 }
 
+const char *englishText(TextId id) {
+    return kStringsEn[static_cast<size_t>(id)];
+}
+
 } // namespace UiStrings

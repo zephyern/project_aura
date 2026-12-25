@@ -87,6 +87,7 @@ function refreshContext(values, error) {
     lastStateError: '', AbortController: class { abort() {} },
     deviceChartValues: null, deviceChartError: '',
     esc: String,
+    syncChartPeriodBar: () => {},
     document: { getElementById: id => (id === 'chartGrid' ? grid : null) },
     loadChartSettings: async () => {
       calls.push(['settings']);
