@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "config/ChartsSettings.h"
 #include "core/ChartsRuntimeState.h"
 #include "drivers/DfrOptionalGasSensor.h"
 #include "modules/ChartsHistory.h"
@@ -62,9 +63,11 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         send_error(*server, 400, parsed.error);
         return;
     }
-    // The web chart follows the device's Month switch.
-    if (!context.storage->config().charts.month_enabled) {
-        send_failure(*server, WebLongChartsApiUtils::monthOff(), nullptr);
+    // Each web chart follows its device switch.
+    const LongChartLoad::Range range = parsed.request.range;
+    const ChartsSettings::Values &charts = context.storage->config().charts;
+    if (!(range == LongChartLoad::Range::Year ? charts.year_enabled : charts.month_enabled)) {
+        send_failure(*server, WebLongChartsApiUtils::rangeOff(range), nullptr);
         return;
     }
     // Set only when the history log is on (WebContext.h).
@@ -74,14 +77,14 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
     }
     const LongHistory &history = *context.long_history;
     ChartPeriod::Navigator nav;
-    if (!LongChartLoad::navigator(LongChartLoad::Range::Month, history, time(nullptr), nav)) {
+    if (!LongChartLoad::navigator(range, history, time(nullptr), nav)) {
         send_failure(*server, WebLongChartsApiUtils::clockNotSet(), nullptr);
         return;
     }
     const WebLongChartsApiUtils::Periods periods{nav.oldest, nav.latest};
     const int32_t period = parsed.request.latest ? nav.latest : parsed.request.period;
     if (period < nav.oldest || period > nav.latest) {
-        send_failure(*server, WebLongChartsApiUtils::noSuchPeriod(), &periods);
+        send_failure(*server, WebLongChartsApiUtils::noSuchPeriod(range), &periods);
         return;
     }
 
@@ -90,7 +93,7 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
     const uint8_t source = gas ? context.charts_runtime->optionalGasType() : 0;
     LongChartLoad::Chart chart;
     const LongChartLoad::Status status =
-        LongChartLoad::load(LongChartLoad::Range::Month, history, LongHistory::ChartCaller::Web, period,
+        LongChartLoad::load(range, history, LongHistory::ChartCaller::Web, period,
                             LongChartLoad::Metric{spec.metric, gas, source}, chart);
     if (status != LongChartLoad::Status::Ready) {
         send_failure(*server, WebLongChartsApiUtils::loadFailure(status), &periods);
@@ -102,8 +105,8 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
                            : spec.unit;
     const float scale = gas && unit && strcmp(unit, "ppb") == 0 ? 1000.0f : 1.0f;
     ArduinoJson::JsonDocument doc;
-    WebLongChartsApiUtils::fillMonthJson(doc.to<ArduinoJson::JsonObject>(), spec, unit, scale, period, periods,
-                                         chart);
+    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), range, spec, unit, scale, period,
+                                         periods, chart);
     send_json(*server, 200, doc);
 }
 

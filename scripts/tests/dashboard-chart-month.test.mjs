@@ -3,10 +3,11 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import vm from 'node:vm';
 
-// The Month chart on the Charts tab (docs/CHARTS_HISTORY.md): a Month button
-// only while the device's charts.month_enabled setting is on, one local month
-// from /api/charts/long with a step band per day, the ‹ › header, and the
-// device's messages in red when the month cannot be read.
+// The Month and Year charts on the Charts tab (docs/CHARTS_HISTORY.md): a
+// Month and a Year button, each only while the device's charts.month_enabled
+// or charts.year_enabled setting is on, one local month (with a step band per
+// day) or year (one point per day) from /api/charts/long, the ‹ › header, and
+// the device's messages in red when the period cannot be read.
 const root = new URL('../../', import.meta.url);
 const source = readFileSync(new URL('src/web/WebTemplatesDashboardAp.cpp', root), 'utf8');
 const script = source.match(/<script>\r?\n([\s\S]*?)<\/script>/)?.[1];
@@ -19,8 +20,11 @@ function fn(name) {
   assert.ok(found, 'missing function ' + name);
   return found;
 }
-const monthNames = script.match(/const MONTH_NAMES = \[[\s\S]*?\];/)?.[0];
-assert.ok(monthNames);
+const consts = ['MONTH_NAMES', 'MONTH_SHORT', 'LONG_RANGES'].map(name => {
+  const found = script.match(new RegExp('const ' + name + ' = \\[[\\s\\S]*?\\];'))?.[0];
+  assert.ok(found, 'missing ' + name);
+  return found;
+});
 
 // A small DOM: elements by id, children of the range segment, attributes and classes.
 function makeElement(id) {
@@ -37,7 +41,12 @@ function makeElement(id) {
     addEventListener(type, f) { (listeners[type] ||= []).push(f); },
     click() { for (const f of listeners.click || []) f(); },
     appendChild(child) { child.parentNode = this; this.children.push(child); },
-    insertBefore(child) { child.parentNode = this; this.children.push(child); if (child.id) byId.set(child.id, child); },
+    insertBefore(child, ref) {
+      child.parentNode = this;
+      const at = this.children.indexOf(ref);
+      if (at >= 0) this.children.splice(at, 0, child); else this.children.push(child);
+      if (child.id) byId.set(child.id, child);
+    },
     remove() { const p = this.parentNode; if (p) p.children = p.children.filter(c => c !== this); if (this.id) byId.delete(this.id); },
     querySelector(sel) {
       const m = sel.match(/^\[data-range="(.*)"\]$/);
@@ -47,13 +56,14 @@ function makeElement(id) {
 }
 let byId;
 
-const code = [monthNames,
+const code = [...consts,
   'var chartPeriod = null; var chartPeriods = null; var monthChartCache = null;',
-  ...['monthTitle', 'syncLongRangeButtons', 'syncChartPeriodBar', 'stepChartPeriod', 'readLongChart',
-    'chartGroupKeys', 'refreshMonthCharts', 'formatMonthTime', 'renderMonthCharts', 'buildChartStepBandPaths',
+  ...['isLongRange', 'monthTitle', 'periodTitle', 'syncLongRangeButtons', 'syncChartPeriodBar', 'stepChartPeriod', 'readLongChart',
+    'chartGroupKeys', 'refreshMonthCharts', 'formatMonthTime', 'formatYearDay', 'renderYearCharts',
+    'renderMonthCharts', 'buildChartStepBandPaths',
     'selectChartRange', 'bindChartRangeButton'].map(fn)].join('\n');
 
-function harness({ values = { month_enabled: true }, replies = new Map(), range = '24h' } = {}) {
+function harness({ values = { month_enabled: true, year_enabled: true }, replies = new Map(), range = '24h' } = {}) {
   byId = new Map();
   const panel = makeElement('tab-charts');
   const seg = makeElement('crangeSeg');
@@ -113,7 +123,13 @@ const month = (key, period, oldest = period - 2) => ({
   band: { start: 1000, slot_seconds: 86400, min: [380, null], max: [440, null],
           span_start: [1000, null], span_end: [1000 + 90000, null] },
 });
-const url = (key, period) => '/api/charts/long?range=month&metric=' + key + '&period=' + period;
+const url = (key, period, range = 'month') => '/api/charts/long?range=' + range + '&metric=' + key + '&period=' + period;
+const year = (key, period) => ({
+  success: true, status: 'ok', range: 'year', metric: key, period, year: period, oldest: period - 1, latest: period,
+  line: { start: 5000, slot_seconds: 86400, mean: [20, null, 22], min: [18, null, 21], max: [23, null, 24] },
+  band: { start: 5000, slot_seconds: 86400, min: [18, null, 21], max: [23, null, 24],
+          span_start: [5000, null, 5000 + 2 * 86400], span_end: [5000 + 86400, null, 5000 + 3 * 86400] },
+});
 
 test('the Month button exists only while the setting is on, and leaving falls back to 3h', () => {
   const h = harness({ values: { month_enabled: false } });
@@ -202,4 +218,37 @@ test('the step band joins touching days and breaks at a missing day', () => {
   assert.equal((html.match(/class="chart-band"/g) || []).length, 2);
   assert.match(html, /M 0.00 95.00 L 10.00 95.00 L 10.00 94.00 L 20.00 94.00/);
   assert.match(html, /fill-opacity="0.4"/);
+});
+
+test('Month and Year each follow their own setting and keep their order', () => {
+  const h = harness({ values: { year_enabled: true } });
+  h.context.syncLongRangeButtons();
+  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'year']);
+  h.context.deviceChartValues = { month_enabled: true, year_enabled: true };
+  h.context.syncLongRangeButtons();
+  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'month', 'year']);
+  h.seg.children[4].click();
+  assert.equal(h.context.chartRange, 'year');
+  h.context.deviceChartValues = { month_enabled: true, year_enabled: false };
+  h.context.syncLongRangeButtons();
+  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'month']);
+  assert.equal(h.context.chartRange, '3h');
+});
+
+test('a year is drawn one point per day with the band joined like the line', async () => {
+  const replies = new Map([[url('co2', 'latest', 'year'), year('co2', 2026)],
+                           [url('temperature', 'latest', 'year'), year('temperature', 2026)]]);
+  const h = harness({ replies, range: 'year' });
+  await h.context.refreshMonthCharts(1, undefined);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'FETCH').map(c => c[1]),
+    [url('co2', 'latest', 'year'), url('temperature', 'latest', 'year')]);
+  const cards = h.calls.find(c => c[0] === 'cards');
+  const rows = JSON.parse(JSON.stringify(cards[1]));
+  assert.equal(rows.length, 3);
+  assert.deepEqual([rows[0].co2, rows[0].co2__min, rows[0].co2__max], [20, 18, 23]);
+  assert.equal(rows[1].co2, null);
+  assert.deepEqual(JSON.parse(JSON.stringify(cards[2])), { band: true });
+  assert.equal(byId.get('chartPeriodTitle').textContent, '2026');
+  h.context.stepChartPeriod(-1);
+  assert.equal(h.context.chartPeriod, 2025);
 });

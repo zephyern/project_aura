@@ -3838,49 +3838,70 @@ async function refreshSensorHistory() {
   if (stateCache) renderHeroMetric(stateCache.sensors, historyCache);
 }
 
-// ── Month (charts.month_enabled; docs/CHARTS_HISTORY.md) ──
-// As on the device: a Month button after 24h only while the setting is on,
-// one local calendar month read from the long-term history on the SD card
-// (/api/charts/long, the device's own reader), a header with the month
-// between ‹ and ›, and the device's messages when it cannot be read.
+// ── Month and Year (charts.month_enabled, charts.year_enabled; docs/CHARTS_HISTORY.md) ──
+// As on the device: a Month and a Year button after 24h, each only while its
+// setting is on, one local calendar month or year read from the long-term
+// history on the SD card (/api/charts/long, the device's own reader), a
+// header with the period between ‹ and ›, and the device's messages when it
+// cannot be read.
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August',
   'September','October','November','December'];
-let chartPeriod = null;   // month index on show; null: the device's current month
+const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+// In button order.
+const LONG_RANGES = [
+  { range: 'month', setting: 'month_enabled', label: 'Month' },
+  { range: 'year', setting: 'year_enabled', label: 'Year' },
+];
+let chartPeriod = null;   // month index or year on show; null: the device's current one
 let chartPeriods = null;  // { oldest, latest } from the device's last answer
-// The month's answers, kept like the device keeps its chart: read again only
-// when the group or month changes or, for the current month, the hour.
+// The period's answers, kept like the device keeps its chart: read again only
+// when the range, group or period changes or, for the current one, the hour.
 let monthChartCache = null;
+
+function isLongRange(range) {
+  return LONG_RANGES.some(r => r.range === range);
+}
 
 function monthTitle(period) {
   return MONTH_NAMES[((period % 12) + 12) % 12] + ' ' + Math.floor(period / 12);
 }
 
+function periodTitle(range, period) {
+  return range === 'year' ? String(period) : monthTitle(period);
+}
+
 function syncLongRangeButtons() {
   const seg = document.getElementById('crangeSeg');
   if (!seg) return;
-  const on = !!(deviceChartValues && deviceChartValues.month_enabled === true);
-  let btn = seg.querySelector('[data-range="month"]');
-  if (on && !btn) {
-    btn = document.createElement('button');
-    btn.className = 'seg-btn';
-    btn.type = 'button';
-    btn.setAttribute('data-range', 'month');
-    btn.textContent = 'Month';
-    btn.classList.toggle('active', chartRange === 'month');
-    seg.appendChild(btn);
-    bindChartRangeButton(btn);
-  }
-  if (!on && btn) {
-    btn.remove();
-    // Turned off while on show: back to 3h, as on the device.
-    if (chartRange === 'month') selectChartRange('3h');
-  }
+  LONG_RANGES.forEach((spec, index) => {
+    const on = !!(deviceChartValues && deviceChartValues[spec.setting] === true);
+    let btn = seg.querySelector('[data-range="' + spec.range + '"]');
+    if (on && !btn) {
+      btn = document.createElement('button');
+      btn.className = 'seg-btn';
+      btn.type = 'button';
+      btn.setAttribute('data-range', spec.range);
+      btn.textContent = spec.label;
+      btn.classList.toggle('active', chartRange === spec.range);
+      // Before the next long range's button when it is there, else last.
+      const next = LONG_RANGES.slice(index + 1)
+        .map(r => seg.querySelector('[data-range="' + r.range + '"]'))
+        .find(b => b);
+      if (next) seg.insertBefore(btn, next); else seg.appendChild(btn);
+      bindChartRangeButton(btn);
+    }
+    if (!on && btn) {
+      btn.remove();
+      // Turned off while on show: back to 3h, as on the device.
+      if (chartRange === spec.range) selectChartRange('3h');
+    }
+  });
 }
 
 function syncChartPeriodBar() {
   const grid = document.getElementById('chartGrid');
   let bar = document.getElementById('chartPeriodBar');
-  if (chartRange !== 'month') {
+  if (!isLongRange(chartRange)) {
     if (bar) bar.remove();
     return;
   }
@@ -3888,15 +3909,16 @@ function syncChartPeriodBar() {
     bar = document.createElement('div');
     bar.id = 'chartPeriodBar';
     bar.className = 'chart-period-bar';
-    bar.innerHTML = '<button type="button" class="chart-period-btn" id="chartPeriodPrev" aria-label="Previous month">\u2039</button>' +
+    bar.innerHTML = '<button type="button" class="chart-period-btn" id="chartPeriodPrev" aria-label="Previous">\u2039</button>' +
       '<span class="chart-period-title" id="chartPeriodTitle"></span>' +
-      '<button type="button" class="chart-period-btn" id="chartPeriodNext" aria-label="Next month">\u203A</button>';
+      '<button type="button" class="chart-period-btn" id="chartPeriodNext" aria-label="Next">\u203A</button>';
     grid.parentNode.insertBefore(bar, grid);
     document.getElementById('chartPeriodPrev').addEventListener('click', () => stepChartPeriod(-1));
     document.getElementById('chartPeriodNext').addEventListener('click', () => stepChartPeriod(1));
   }
   const period = chartPeriod !== null ? chartPeriod : (chartPeriods ? chartPeriods.latest : null);
-  document.getElementById('chartPeriodTitle').textContent = period === null ? 'Month' : monthTitle(period);
+  const label = LONG_RANGES.find(r => r.range === chartRange).label;
+  document.getElementById('chartPeriodTitle').textContent = period === null ? label : periodTitle(chartRange, period);
   const canBack = period !== null && chartPeriods && period > chartPeriods.oldest;
   const canForward = period !== null && chartPeriods && period < chartPeriods.latest;
   document.getElementById('chartPeriodPrev').classList.toggle('is-hidden', !canBack);
@@ -3913,10 +3935,10 @@ function stepChartPeriod(delta) {
   refreshCharts().catch(() => {});
 }
 
-// One metric's month: { value } or { error, status } (with the month limits
-// when the device sent them). An abort is passed on.
-async function readLongChart(key, period, signal) {
-  const url = '/api/charts/long?range=month&metric=' + encodeURIComponent(key) +
+// One metric's month or year: { value } or { error, status } (with the
+// period limits when the device sent them). An abort is passed on.
+async function readLongChart(range, key, period, signal) {
+  const url = '/api/charts/long?range=' + range + '&metric=' + encodeURIComponent(key) +
     '&period=' + encodeURIComponent(period);
   let response;
   try {
@@ -3947,7 +3969,8 @@ async function refreshMonthCharts(token, signal) {
   const keys = chartGroupKeys();
   const period = chartPeriod !== null ? String(chartPeriod) : 'latest';
   const hour = Math.floor(Date.now() / 3600000);
-  const id = chartGroup + '|' + period;
+  const range = chartRange;
+  const id = range + '|' + chartGroup + '|' + period;
   const cache = monthChartCache;
   const pastMonth = cache && cache.period !== null && chartPeriods && cache.period < chartPeriods.latest;
   if (cache && cache.id === id && (pastMonth || cache.hour === hour)) {
@@ -3957,7 +3980,7 @@ async function refreshMonthCharts(token, signal) {
   }
   const answers = {};
   for (const key of keys) {
-    const read = await readLongChart(key, period, signal);
+    const read = await readLongChart(range, key, period, signal);
     if (token !== chartsRefreshToken) return;
     if (read.error) {
       syncChartPeriodBar();
@@ -3979,10 +4002,42 @@ function formatMonthTime(ts) {
   return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+function formatYearDay(ts) {
+  const d = new Date(ts * 1000);
+  return MONTH_SHORT[d.getMonth()] + ' ' + d.getDate();
+}
+
+// Year: one point per local day for the line, and the band from each day's
+// lowest to highest reading joined like the line, as on the device.
+function renderYearCharts(answers) {
+  const el = document.getElementById('chartGrid');
+  if (!el) return;
+  const keys = Object.keys(answers);
+  if (!keys.length) { el.innerHTML = '<div class="no-data">No chart data</div>'; return; }
+  const line0 = answers[keys[0]].line;
+  const rows = [];
+  for (let i = 0; i < line0.mean.length; ++i) {
+    const ts = line0.start + i * line0.slot_seconds + line0.slot_seconds / 2;
+    const row = { _ts: ts, _time: formatYearDay(ts) };
+    keys.forEach(key => {
+      const line = answers[key].line;
+      const value = v => convertChartValueByKey(key, isNum(v) ? v : null, settings.tempUnit);
+      row[key] = value(line.mean[i]);
+      row[key + '__min'] = value(line.min[i]);
+      row[key + '__max'] = value(line.max[i]);
+    });
+    rows.push(row);
+  }
+  const seriesByKey = {};
+  keys.forEach(key => { seriesByKey[key] = { key, latest: null }; });
+  renderChartCards(el, rows, seriesByKey, { band: true });
+}
+
 // The line at the middle of each three-hour slot; each day's band step from
 // its local midnight to the next, both placed by time, so the steps fall at
 // midnight and are cut at the first and last point, as on the device.
 function renderMonthCharts(answers) {
+  if (chartRange === 'year') { renderYearCharts(answers); return; }
   const el = document.getElementById('chartGrid');
   if (!el) return;
   const keys = Object.keys(answers);
@@ -4050,7 +4105,7 @@ async function refreshCharts() {
       }
     }
     syncChartPeriodBar();
-    if (chartRange === 'month') {
+    if (isLongRange(chartRange)) {
       await refreshMonthCharts(token, controller.signal);
       lastStateError = '';
       return;
@@ -4152,7 +4207,10 @@ document.querySelectorAll('#cgroupSeg .seg-btn').forEach(btn => {
 // Chart range segment
 function selectChartRange(range) {
   chartRange = range;
-  if (range === 'month') chartPeriod = null;
+  if (isLongRange(range)) {
+    chartPeriod = null;
+    chartPeriods = null;
+  }
   document.querySelectorAll('#crangeSeg .seg-btn').forEach(b =>
     b.classList.toggle('active', b.getAttribute('data-range') === range));
   refreshCharts().catch(() => {});

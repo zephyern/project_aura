@@ -32,8 +32,12 @@ void fillPeriods(ArduinoJson::JsonObject root, const Periods &periods) {
 
 ParseResult parseRequest(const String &range, const String &metric, const String &period) {
     ParseResult result;
-    if (range != "month") {
-        result.error = "Unknown range (month)";
+    if (range == "month") {
+        result.request.range = LongChartLoad::Range::Month;
+    } else if (range == "year") {
+        result.request.range = LongChartLoad::Range::Year;
+    } else {
+        result.error = "Unknown range (month or year)";
         return result;
     }
     if (!WebChartsUtils::chartMetricForKey(metric, result.request.metric)) {
@@ -46,13 +50,13 @@ ParseResult parseRequest(const String &range, const String &metric, const String
         bool digits = period.length() > 0 && period.length() <= 9;
         for (size_t i = 0; digits && i < period.length(); ++i) digits = period[i] >= '0' && period[i] <= '9';
         if (!digits) {
-            result.error = "Invalid period (a month index or latest)";
+            result.error = "Invalid period (a month index, a year or latest)";
             return result;
         }
         errno = 0;
         const long parsed = strtol(period.c_str(), nullptr, 10);
         if (errno == ERANGE) {
-            result.error = "Invalid period (a month index or latest)";
+            result.error = "Invalid period (a month index, a year or latest)";
             return result;
         }
         result.request.period = static_cast<int32_t>(parsed);
@@ -79,9 +83,19 @@ Failure loadFailure(LongChartLoad::Status status) {
 
 Failure clockNotSet() { return Failure{503, "clock_not_set", deviceText(UiStrings::TextId::MsgChartClockNotSet)}; }
 
-Failure monthOff() { return Failure{404, "month_off", "The Month chart is off (Device Charts settings)"}; }
+Failure rangeOff(LongChartLoad::Range range) {
+    if (range == LongChartLoad::Range::Year) {
+        return Failure{404, "year_off", "The Year chart is off (Device Charts settings)"};
+    }
+    return Failure{404, "month_off", "The Month chart is off (Device Charts settings)"};
+}
 
-Failure noSuchPeriod() { return Failure{400, "no_period", "No such month in the long-term history"}; }
+Failure noSuchPeriod(LongChartLoad::Range range) {
+    if (range == LongChartLoad::Range::Year) {
+        return Failure{400, "no_period", "No such year in the long-term history"};
+    }
+    return Failure{400, "no_period", "No such month in the long-term history"};
+}
 
 void fillFailureJson(ArduinoJson::JsonObject root, const Failure &failure, const Periods *periods) {
     root["success"] = false;
@@ -90,16 +104,21 @@ void fillFailureJson(ArduinoJson::JsonObject root, const Failure &failure, const
     if (periods) fillPeriods(root, *periods);
 }
 
-void fillMonthJson(ArduinoJson::JsonObject root, const WebChartsUtils::ChartMetricSpec &metric, const char *unit,
-                   float scale, int32_t period, const Periods &periods, const LongChartLoad::Chart &chart) {
+void fillChartJson(ArduinoJson::JsonObject root, LongChartLoad::Range range,
+                   const WebChartsUtils::ChartMetricSpec &metric, const char *unit, float scale, int32_t period,
+                   const Periods &periods, const LongChartLoad::Chart &chart) {
     root["success"] = true;
     root["status"] = "ok";
-    root["range"] = "month";
+    root["range"] = LongChartLoad::name(range);
     root["metric"] = metric.key;
     root["unit"] = unit;
     root["period"] = period;
-    root["year"] = ChartPeriod::monthYear(period);
-    root["month"] = ChartPeriod::monthOfYear(period);
+    if (range == LongChartLoad::Range::Month) {
+        root["year"] = ChartPeriod::monthYear(period);
+        root["month"] = ChartPeriod::monthOfYear(period);
+    } else {
+        root["year"] = period;
+    }
     fillPeriods(root, periods);
 
     ArduinoJson::JsonObject line = root["line"].to<ArduinoJson::JsonObject>();

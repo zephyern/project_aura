@@ -12,12 +12,13 @@
 #include "web/WebChartsUtils.h"
 
 // GET /api/charts/long (docs/CHARTS_HISTORY.md): the web dashboard's Month
-// chart, read from the long-term history by the device's own reader
-// (LongChartLoad), with the device's own messages when it cannot be read.
+// and Year charts, read from the long-term history by the device's own reader
+// (LongChartLoad), with the device's own messages when they cannot be read.
 namespace WebLongChartsApiUtils {
 
-// range=month&metric=<chart key>&period=<month index>|latest
+// range=month|year&metric=<chart key>&period=<month index or year>|latest
 struct Request {
+    LongChartLoad::Range range = LongChartLoad::Range::Month;
     const WebChartsUtils::ChartMetricSpec *metric = nullptr;
     bool latest = false;
     int32_t period = 0;
@@ -29,7 +30,7 @@ struct ParseResult {
 };
 ParseResult parseRequest(const String &range, const String &metric, const String &period);
 
-// The months that can be shown (LongChartLoad::navigator).
+// The periods that can be shown (LongChartLoad::navigator).
 struct Periods {
     int32_t oldest = 0;
     int32_t latest = 0;
@@ -38,22 +39,26 @@ struct Periods {
 // An answer without a chart.
 struct Failure {
     int http_status = 500;
-    const char *status = "";  // for the page: off, no_card, busy, unreadable, clock_not_set, month_off, no_period
+    // For the page: off, no_card, busy, unreadable, clock_not_set, month_off,
+    // year_off, no_period.
+    const char *status = "";
     const char *message = ""; // shown on the page as it is
 };
 // For a load that was not Ready.
 Failure loadFailure(LongChartLoad::Status status);
 Failure clockNotSet();
-Failure monthOff();
-Failure noSuchPeriod();
+// The range's own Device Charts switch is off.
+Failure rangeOff(LongChartLoad::Range range);
+Failure noSuchPeriod(LongChartLoad::Range range);
 // `periods` is left out when null (the clock is not set).
 void fillFailureJson(ArduinoJson::JsonObject root, const Failure &failure, const Periods *periods);
 
-// The chart: the line (mean, min, max per three-hour slot) and the band (min,
-// max and the covered time per local day), null where a slot has no record.
-// Values in the units of /api/charts (`scale` turns stored ppm into ppb for
-// a SEN0321 optional gas sensor).
-void fillMonthJson(ArduinoJson::JsonObject root, const WebChartsUtils::ChartMetricSpec &metric, const char *unit,
-                   float scale, int32_t period, const Periods &periods, const LongChartLoad::Chart &chart);
+// The chart: the line (mean, min, max per slot: three hours for Month, a
+// day for Year) and the band (min, max and the covered time per day), null
+// where a slot has no record. Values in the units of /api/charts (`scale`
+// turns stored ppm into ppb for a SEN0321 optional gas sensor).
+void fillChartJson(ArduinoJson::JsonObject root, LongChartLoad::Range range,
+                   const WebChartsUtils::ChartMetricSpec &metric, const char *unit, float scale, int32_t period,
+                   const Periods &periods, const LongChartLoad::Chart &chart);
 
 } // namespace WebLongChartsApiUtils
