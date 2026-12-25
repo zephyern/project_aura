@@ -261,25 +261,13 @@ dependencies:
       type: service
     version: 1.6.8
   espressif/esp32_display_panel:
-    dependencies:
-    - name: idf
-      version: '>=5.1'
-    - name: espressif/esp-lib-utils
-      public: true
-      version: ==0.3.0
-    - name: espressif/esp32_io_expander
-      public: true
-      version: 1.*
+    dependencies: []
     source:
       path: components/espressif__esp32_display_panel
       type: local
     version: 1.0.5
   espressif/esp32_io_expander:
-    dependencies:
-    - name: idf
-      version: '>=5.1'
-    - name: espressif/esp-lib-utils
-      version: ==0.3.0
+    dependencies: []
     source:
       path: components/espressif__esp32_io_expander
       type: local
@@ -432,6 +420,6 @@ direct_dependencies:
 - idf
 - joltwallet/littlefs
 - lvgl/lvgl
-manifest_hash: 173e35994cce009b884faeb6c13326d4ff35da4b0ba243ae2ff12add8d638a72
+manifest_hash: ad5b7a70a0c51746eceb326a38109a02b1dd177d149e21f3ac86ed18df6d5d27
 target: esp32s3
 version: 3.0.0

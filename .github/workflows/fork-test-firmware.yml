@@ -1,0 +1,227 @@
+# FORK-ONLY: this workflow belongs to the zephyern/project_aura fork and is not
+# meant for the upstream repository. Every job is guarded to this fork, so a copy
+# elsewhere does nothing.
+#
+# On every push it runs the native tests and builds both firmware profiles with
+# ESP-IDF 6.1. The build ID starts with the branch name and the firmware always
+# shows it, so the screen and dashboard show for example
+# 1.2.1-charts-value-axis-<commit>-7-dual-i2c (on main:
+# 1.2.1-main-<commit>-7-dual-i2c), never the official "1.2.1 - 7-dual-i2c".
+# Each profile's application image (the file the Aura web dashboard's Firmware
+# OTA upload accepts) and its SHA-256 sum are kept as an artifact of the run.
+# When the branch has an open pull request, one comment on it (found by a hidden
+# marker, edited on every push) links to this run's files. Nothing is published
+# as a release.
+name: Fork test firmware
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-test-firmware-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-tests:
+    name: Native tests
+    if: github.repository == 'zephyern/project_aura'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install PlatformIO 6.2.0 where scripts/run_tests.sh expects it
+        run: |
+          python3 -m venv "$HOME/.platformio/penv"
+          "$HOME/.platformio/penv/bin/pip" install --disable-pip-version-check platformio==6.2.0
+      - name: Run every native test environment
+        run: scripts/run_tests.sh
+
+  firmware:
+    name: Firmware ${{ matrix.profile }}
+    if: github.repository == 'zephyern/project_aura'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    container:
+      # Official Espressif image for the ESP-IDF v6.1 release tag, pinned by digest.
+      image: espressif/idf:v6.1@sha256:81893c71bb5e570088901f21def8684c25cd2a9020281bd01b843a7655edb18c
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: 4_3
+            target: aura-aq-v1
+            slug: 4_3
+          - profile: 7_dual_i2c
+            target: aura-aq-7-v1
+            slug: 7-dual-i2c
+    outputs:
+      # Each matrix leg sets only its own pair; the names are unique per profile.
+      version_4_3: ${{ steps.files.outputs.version_4_3 }}
+      version_7_dual_i2c: ${{ steps.files.outputs.version_7_dual_i2c }}
+      artifact_url_4_3: ${{ steps.link.outputs.artifact_url_4_3 }}
+      artifact_url_7_dual_i2c: ${{ steps.link.outputs.artifact_url_7_dual_i2c }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Trust the checkout for the build ID's git calls
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Build
+        shell: bash
+        env:
+          AURA_BUILD_BRANCH: ${{ github.ref_name }}
+        run: scripts/build_idf.sh --profile "${{ matrix.profile }}" --idf-path "$IDF_PATH" --jobs 4
+      - name: Check the build left the checkout clean
+        shell: bash
+        run: |
+          set -euo pipefail
+          git status --short
+          changed="$(git status --porcelain)"
+          if [ -n "$changed" ]; then
+            echo "::error::The build changed or added tracked-tree files, so the build ID ends in -dirty. Commit or ignore them: $(printf '%s' "$changed" | tr '\n' ' ')"
+            git diff
+            exit 1
+          fi
+      - name: Check the OTA hardware target and flavor
+        shell: bash
+        run: |
+          python3 tools/ota_image_identity.py "build-idf-${{ matrix.profile }}/aura_aq.bin" \
+            --expected-target "${{ matrix.target }}" --expected-flavor production
+      - name: Check the shown version and name the dashboard OTA file
+        id: files
+        shell: bash
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          build="build-idf-${{ matrix.profile }}"
+          branch="$BRANCH"
+          short_sha="$(git rev-parse --short=7 HEAD)"
+          app_version="$(sed -n 's/^set(AURA_APP_VERSION "\(.*\)")$/\1/p' "$build/generated/aura-build.cmake")"
+          build_id="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["build_id"])' \
+            "$build/generated/build-identity.json")"
+          case "$build_id" in
+            "$branch-$short_sha"|"$branch-$short_sha-7-dual-i2c") ;;
+            *) echo "::error::Build ID '$build_id' is not branch $branch at commit $short_sha"; exit 1 ;;
+          esac
+          # The firmware shows <version>-<build ID> for a branch build
+          # (src/core/AppVersion.cpp); the official form never has the branch.
+          shown="$app_version-$build_id"
+          case "$shown" in
+            *"-$branch-$short_sha"*) ;;
+            *) echo "::error::Shown version '$shown' lacks branch $branch and commit $short_sha"; exit 1 ;;
+          esac
+          if ! grep -a -F -q "$shown" "$build/aura_aq.bin"; then
+            echo "::error::'$shown' is not in $build/aura_aq.bin"
+            exit 1
+          fi
+          echo "The firmware shows: v$shown"
+          mkdir -p out
+          cp "$build/aura_aq.bin" "out/project_aura_${{ matrix.slug }}_${short_sha}_ota_firmware.bin"
+          (cd out && sha256sum ./*.bin > "project_aura_${{ matrix.slug }}_${short_sha}.sha256")
+          echo "version_${{ matrix.profile }}=$shown" >> "$GITHUB_OUTPUT"
+          echo "name=project_aura_${{ matrix.slug }}_${short_sha}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: artifact
+        with:
+          name: ${{ steps.files.outputs.name }}
+          path: out/
+          if-no-files-found: error
+      - name: Hand the artifact link to the PR comment
+        id: link
+        shell: bash
+        env:
+          URL: ${{ steps.artifact.outputs.artifact-url }}
+        run: |
+          set -euo pipefail
+          if [ -z "$URL" ]; then
+            echo "::error::upload-artifact returned no artifact URL"
+            exit 1
+          fi
+          echo "artifact_url_${{ matrix.profile }}=$URL" >> "$GITHUB_OUTPUT"
+
+  pr-comment:
+    name: Link the build on the pull request
+    if: github.repository == 'zephyern/project_aura' && !cancelled()
+    needs: [native-tests, firmware]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - name: Create or update the build comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TESTS: ${{ needs.native-tests.result }}
+          FIRMWARE: ${{ needs.firmware.result }}
+          VERSION_7: ${{ needs.firmware.outputs.version_7_dual_i2c }}
+          VERSION_43: ${{ needs.firmware.outputs.version_4_3 }}
+          URL_7: ${{ needs.firmware.outputs.artifact_url_7_dual_i2c }}
+          URL_43: ${{ needs.firmware.outputs.artifact_url_4_3 }}
+        run: |
+          set -euo pipefail
+          marker='<!-- fork-test-firmware -->'
+          built=false
+          if [ "$TESTS" = success ] && [ "$FIRMWARE" = success ]; then
+            built=true
+          fi
+          prs="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')"
+          count="$(printf '%s' "$prs" | grep -c . || true)"
+          if [ "$count" -eq 0 ]; then
+            echo "Branch $BRANCH has no open pull request, so there is nothing to comment on."
+            $built
+            exit 0
+          fi
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Branch $BRANCH has $count open pull requests: $prs"
+            exit 1
+          fi
+          pr="$prs"
+          short_sha="${SHA:0:7}"
+          if $built; then
+            for value in "$VERSION_7" "$VERSION_43" "$URL_7" "$URL_43"; do
+              if [ -z "$value" ]; then
+                echo "::error::A firmware job output is empty"
+                exit 1
+              fi
+            done
+            {
+              echo "$marker"
+              echo "### Test firmware for \`$BRANCH\` at \`$short_sha\`"
+              echo
+              echo "Not yet tried on a real device. Download the zip for your screen (you must be signed in to GitHub), unzip it, then upload the .bin in the Aura dashboard: System > Firmware OTA."
+              echo
+              echo "| Screen | Download | Shows as |"
+              echo "|---|---|---|"
+              echo "| 7-inch | [project_aura_7-dual-i2c_${short_sha}.zip]($URL_7) | v$VERSION_7 |"
+              echo "| 4.3-inch | [project_aura_4_3_${short_sha}.zip]($URL_43) | v$VERSION_43 |"
+              echo
+              echo "Built by [this run]($RUN_URL). Each zip also holds the file's SHA-256 sum. GitHub keeps these files for 90 days; every push makes new ones."
+            } > comment.md
+          else
+            {
+              echo "$marker"
+              echo "### No test firmware for \`$BRANCH\` at \`$short_sha\`"
+              echo
+              echo "[The run]($RUN_URL) failed (tests: $TESTS, firmware: $FIRMWARE), so there is nothing to install for this commit."
+            } > comment.md
+          fi
+          ids="$(gh api --paginate "repos/$GH_REPO/issues/$pr/comments" \
+            --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id")"
+          id_count="$(printf '%s' "$ids" | grep -c . || true)"
+          if [ "$id_count" -eq 0 ]; then
+            gh api --method POST "repos/$GH_REPO/issues/$pr/comments" -F body=@comment.md --jq .html_url
+          elif [ "$id_count" -eq 1 ]; then
+            gh api --method PATCH "repos/$GH_REPO/issues/comments/$ids" -F body=@comment.md --jq .html_url
+          else
+            echo "::error::Pull request #$pr has $id_count build comments: $ids"
+            exit 1
+          fi
+          $built

@@ -2,7 +2,14 @@ Import("env")
 
 import json
 import os
+import re
 import subprocess
+
+# Optional: the branch a fork test build comes from. When set, the build ID
+# starts with it and APP_BRANCH_BUILD is 1, so the screen shows the build ID
+# even on a plain version, e.g. 1.2.1-main-5383b77-7-dual-i2c instead of the
+# official "1.2.1 - 7-dual-i2c".
+BUILD_BRANCH_VARIABLE = "AURA_BUILD_BRANCH"
 
 
 def _run_git(args, *, required=False):
@@ -41,6 +48,14 @@ def resolve_build_id():
 
     suffix = _project_option("custom_build_id_suffix")
     build_id = f"{short_sha}-{suffix}" if suffix else short_sha
+    if BUILD_BRANCH_VARIABLE in os.environ:
+        branch = os.environ[BUILD_BRANCH_VARIABLE]
+        if not re.fullmatch(r"[A-Za-z0-9._-]+", branch):
+            raise RuntimeError(
+                f"{BUILD_BRANCH_VARIABLE} must be letters, digits, dots, dashes or "
+                f"underscores, got: {branch!r}"
+            )
+        build_id = f"{branch}-{build_id}"
     # Untracked source/header files can participate in a PlatformIO build just
     # like tracked files. Include them so a physical-test artifact never looks
     # commit-clean when its compiled inputs are not fully represented by HEAD.
@@ -132,11 +147,11 @@ env.AppendUnique(
     ]
 )
 
+build_id = resolve_build_id()
 generated_dir = os.path.join(env.subst("$BUILD_DIR"), "generated")
 os.makedirs(generated_dir, exist_ok=True)
 
 header_path = os.path.join(generated_dir, "AppBuildId.generated.h")
-build_id = resolve_build_id()
 source_commit = _run_git(["rev-parse", "HEAD"])
 firmware_flavor = "production"
 ota_image_target = hardware_target
@@ -148,6 +163,7 @@ header = (
     f"#define APP_HARDWARE_TARGET {_c_string(hardware_target)}\n"
     f"#define APP_FIRMWARE_FLAVOR {_c_string(firmware_flavor)}\n"
     f"#define APP_OTA_IMAGE_TARGET {_c_string(ota_image_target)}\n"
+    f"#define APP_BRANCH_BUILD {1 if BUILD_BRANCH_VARIABLE in os.environ else 0}\n"
 )
 
 _write_if_changed(header_path, header)
