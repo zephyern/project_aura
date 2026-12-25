@@ -354,3 +354,20 @@ load for both callers; refused
 when off; `NoCard` without a card).
 
 Not verified on hardware: the look of the All button and the year-month labels.
+
+### Lifetime on the web dashboard
+
+The Charts tab follows `lifetime_enabled` the same way: while it is on, an **All** button
+(the device's text) follows Year; with it off the page is what it was before. The route is
+the Month one with `range=lifetime` and `period=latest` (or `0`, its one period); the answer
+has the same fields without `year` and `month`, the line on the ladder level
+`LifetimeChart` chose for it and the band on the finer level, and `lifetime_off` (404, "The
+Lifetime chart is off (Device Charts settings)") and `no_period` ("The Lifetime chart has one
+period: 0 or latest") for its own failures. As on the device there is no ‹ › header; the band
+joins one point per band slot, and the line runs straight between its own slot middles over
+it, so it shows the device's line; dates read like "Mar 5, 2026". It is read again each hour,
+like the device's.
+
+Tests: `scripts/tests/dashboard-chart-month.test.mjs` (the All button, no header, the line
+between its middles over the band), `test/test_web_long_charts_api_utils` (the request, the
+JSON without year or month, the off message) and `test/test_long_history` (the Lifetime load).

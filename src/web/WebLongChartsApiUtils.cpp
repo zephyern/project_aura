@@ -36,8 +36,10 @@ ParseResult parseRequest(const String &range, const String &metric, const String
         result.request.range = LongChartLoad::Range::Month;
     } else if (range == "year") {
         result.request.range = LongChartLoad::Range::Year;
+    } else if (range == "lifetime") {
+        result.request.range = LongChartLoad::Range::Lifetime;
     } else {
-        result.error = "Unknown range (month or year)";
+        result.error = "Unknown range (month, year or lifetime)";
         return result;
     }
     if (!WebChartsUtils::chartMetricForKey(metric, result.request.metric)) {
@@ -84,15 +86,25 @@ Failure loadFailure(LongChartLoad::Status status) {
 Failure clockNotSet() { return Failure{503, "clock_not_set", deviceText(UiStrings::TextId::MsgChartClockNotSet)}; }
 
 Failure rangeOff(LongChartLoad::Range range) {
-    if (range == LongChartLoad::Range::Year) {
-        return Failure{404, "year_off", "The Year chart is off (Device Charts settings)"};
+    switch (range) {
+        case LongChartLoad::Range::Year:
+            return Failure{404, "year_off", "The Year chart is off (Device Charts settings)"};
+        case LongChartLoad::Range::Lifetime:
+            return Failure{404, "lifetime_off", "The Lifetime chart is off (Device Charts settings)"};
+        case LongChartLoad::Range::Month:
+            break;
     }
     return Failure{404, "month_off", "The Month chart is off (Device Charts settings)"};
 }
 
 Failure noSuchPeriod(LongChartLoad::Range range) {
-    if (range == LongChartLoad::Range::Year) {
-        return Failure{400, "no_period", "No such year in the long-term history"};
+    switch (range) {
+        case LongChartLoad::Range::Year:
+            return Failure{400, "no_period", "No such year in the long-term history"};
+        case LongChartLoad::Range::Lifetime:
+            return Failure{400, "no_period", "The Lifetime chart has one period: 0 or latest"};
+        case LongChartLoad::Range::Month:
+            break;
     }
     return Failure{400, "no_period", "No such month in the long-term history"};
 }
@@ -113,11 +125,16 @@ void fillChartJson(ArduinoJson::JsonObject root, LongChartLoad::Range range,
     root["metric"] = metric.key;
     root["unit"] = unit;
     root["period"] = period;
-    if (range == LongChartLoad::Range::Month) {
-        root["year"] = ChartPeriod::monthYear(period);
-        root["month"] = ChartPeriod::monthOfYear(period);
-    } else {
-        root["year"] = period;
+    switch (range) {
+        case LongChartLoad::Range::Month:
+            root["year"] = ChartPeriod::monthYear(period);
+            root["month"] = ChartPeriod::monthOfYear(period);
+            break;
+        case LongChartLoad::Range::Year:
+            root["year"] = period;
+            break;
+        case LongChartLoad::Range::Lifetime:
+            break; // one period, from the oldest record to now
     }
     fillPeriods(root, periods);
 
