@@ -391,6 +391,7 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .chart-tooltip-value { color: #f8fafc; font-size: 11px; font-weight: 700; white-space: nowrap; }
     .chart-minmax { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: #6b7280; }
     .no-data { color: #6b7280; font-size: 13px; padding: 24px 0; text-align: center; }
+    .no-data.chart-error { color: #ef4444; }
 
     /* ── Events ── */
     .events-shell { padding: 16px 18px; }
@@ -1103,8 +1104,18 @@ function buildChartSvg(data, keys, colors, height, options) {
       ? opts.normalRange
       : null;
 
+  // opts.band: each line also gets a faded band from row[key + '__min'] to
+  // row[key + '__max'] (the low and high of each five-minute interval), and the
+  // scale grows to fit it, as on the device (docs/CHARTS_HISTORY.md).
+  const band = opts.band === true;
+
   const allVals = [];
-  keys.forEach(k => data.forEach(row => { if (isNum(row[k])) allVals.push(row[k]); }));
+  keys.forEach(k => data.forEach(row => {
+    if (isNum(row[k])) allVals.push(row[k]);
+    if (band && isNum(row[k + '__min']) && isNum(row[k + '__max'])) {
+      allVals.push(row[k + '__min'], row[k + '__max']);
+    }
+  }));
   if (!allVals.length) return '<div class="no-data">No data</div>';
 
   let yMin = Math.min(...allVals);
@@ -1148,11 +1159,13 @@ function buildChartSvg(data, keys, colors, height, options) {
       `<rect x="0" y="${lowerY.toFixed(2)}" width="100" height="${Math.max(0, 100 - lowerY).toFixed(2)}" fill="#ef4444" opacity="0.10"/>`;
   }
 
+  let bands = '';
   let areas = '';
   let lines2 = '';
   let pointsHtml = '';
   keys.forEach((k, ki) => {
     const c = colors[ki];
+    if (band) bands += buildChartBandPaths(data, k, c, xFor, yFor);
     const digits = Number.isInteger(lineDigits[ki]) ? lineDigits[ki] : 1;
     const name = lineNames[ki] || k.toUpperCase();
     const unit = lineUnits[ki] || '';
@@ -1184,7 +1197,33 @@ function buildChartSvg(data, keys, colors, height, options) {
     }
   });
 
-  return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width:100%;height:${h}px;display:block;overflow:visible;">${defs}${referenceBands}${grid}${areas}${lines2}${pointsHtml}</svg>`;
+  return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width:100%;height:${h}px;display:block;overflow:visible;">${defs}${referenceBands}${grid}${bands}${areas}${lines2}${pointsHtml}</svg>`;
+}
+
+// One closed shape per run of intervals that have both a low and a high: along
+// the highs left to right, back along the lows. An interval without a range (a
+// legacy snapshot or a gap), or without a line value, ends the run, so the band
+// breaks wherever the line breaks, as on the device. Same 40 % opacity as
+// the device (kChartBandOpa).
+function buildChartBandPaths(data, key, color, xFor, yFor) {
+  let html = '';
+  let run = [];
+  const flush = () => {
+    if (run.length >= 2) {
+      const top = run.map((p, i) => (i ? 'L ' : 'M ') + p.x.toFixed(2) + ' ' + p.top.toFixed(2));
+      const bottom = run.slice().reverse().map(p => 'L ' + p.x.toFixed(2) + ' ' + p.bottom.toFixed(2));
+      html += `<path class="chart-band" d="${top.join(' ')} ${bottom.join(' ')} Z" fill="${color}" fill-opacity="0.4" stroke="none"/>`;
+    }
+    run = [];
+  };
+  data.forEach((row, i) => {
+    const low = row[key + '__min'];
+    const high = row[key + '__max'];
+    if (!isNum(row[key]) || !isNum(low) || !isNum(high)) { flush(); return; }
+    run.push({ x: xFor(i), top: yFor(high), bottom: yFor(low) });
+  });
+  flush();
+  return html;
 }
 
 function buildMiniChartSvg(data, key, color) {
@@ -1684,7 +1723,10 @@ function bindChartPointTooltips(root) {
   });
 }
 
-function renderCharts(payload) {
+// options.band: the device's band setting is on and the payload was asked for
+// with stats=1, so every series carries min and max arrays.
+function renderCharts(payload, options) {
+  const band = !!(options && options.band === true);
   const timestamps = Array.isArray(payload && payload.timestamps) ? payload.timestamps : [];
   const series = Array.isArray(payload && payload.series) ? payload.series : [];
   const el = document.getElementById('chartGrid');
@@ -1701,6 +1743,12 @@ function renderCharts(payload) {
       if (s && typeof s.key === 'string') {
         const rawValue = (Array.isArray(s.values) && isNum(s.values[i])) ? s.values[i] : null;
         row[s.key] = convertChartValueByKey(s.key, rawValue, settings.tempUnit);
+        if (band) {
+          const low = (Array.isArray(s.min) && isNum(s.min[i])) ? s.min[i] : null;
+          const high = (Array.isArray(s.max) && isNum(s.max[i])) ? s.max[i] : null;
+          row[s.key + '__min'] = convertChartValueByKey(s.key, low, settings.tempUnit);
+          row[s.key + '__max'] = convertChartValueByKey(s.key, high, settings.tempUnit);
+        }
       }
     });
     return row;
@@ -1761,6 +1809,7 @@ function renderCharts(payload) {
           lineDigits,
           normalRange: card.normalRange,
           showPoints: true,
+          band,
         })
       : '<div class="no-data">Awaiting data</div>';
 
@@ -2255,6 +2304,10 @@ const CHART_SETTINGS = [
 ];
 const chartsForm = makeSettingsForm('chartsSettingsSaveBtn', 'Save Charts');
 chartsForm.values = {};
+// What the device has saved, from the last load or save: the Charts tab draws
+// only the features these turn on. Null until a load succeeds.
+let deviceChartValues = null;
+let deviceChartError = '';
 function setChartSwitch(setting, on) {
   chartsForm.values[setting.key] = on === true;
   updateToggleDom(setting.sw, chartsForm.values[setting.key]);
@@ -2265,12 +2318,15 @@ function chartSettingsPayload() {
   return payload;
 }
 function renderChartSettings(settings) {
+  deviceChartValues = settings;
+  deviceChartError = '';
   for (const setting of CHART_SETTINGS) setChartSwitch(setting, settings[setting.key] === true);
 }
 async function loadChartSettings() {
   const read = await readSettingsJson('/api/charts/settings');
   if (read.error) {
-    setSettingsNote('chartsSettingsNote', 'Chart settings did not load: ' + read.error, 'err');
+    deviceChartError = 'Chart settings did not load: ' + read.error;
+    setSettingsNote('chartsSettingsNote', deviceChartError, 'err');
     return;
   }
   renderChartSettings(read.value);
@@ -3723,6 +3779,12 @@ async function refreshSensorHistory() {
   if (stateCache) renderHeroMetric(stateCache.sensors, historyCache);
 }
 
+function renderChartsError(message) {
+  const el = document.getElementById('chartGrid');
+  if (!el) return;
+  el.innerHTML = `<div class="no-data chart-error">${esc(message)}</div>`;
+}
+
 async function refreshCharts() {
   if (otaUploadInFlight || otaAwaitingDeviceOutcome || otaRestartPending) return;
   if (chartsRefreshController) {
@@ -3734,14 +3796,24 @@ async function refreshCharts() {
   chartsRefreshController = controller;
 
   try {
+    if (!deviceChartValues) {
+      await loadChartSettings();
+      if (token !== chartsRefreshToken) return;
+      if (!deviceChartValues) {
+        renderChartsError(deviceChartError);
+        return;
+      }
+    }
+    const band = deviceChartValues.band_enabled === true;
     const payload = await getJson(
-      '/api/charts?group=' + encodeURIComponent(chartGroup) + '&window=' + encodeURIComponent(chartRange),
+      '/api/charts?group=' + encodeURIComponent(chartGroup) + '&window=' + encodeURIComponent(chartRange) +
+        (band ? '&stats=1' : ''),
       { signal: controller.signal }
     );
     if (token !== chartsRefreshToken) {
       return;
     }
-    renderCharts(payload);
+    renderCharts(payload, { band });
     lastStateError = '';
   } catch (error) {
     if (error && error.name === 'AbortError') {
