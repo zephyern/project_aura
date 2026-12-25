@@ -30,3 +30,4 @@ here was photographed on a real panel.
 | `value-axis-24h-tags-clear-before-after.png`, `value-axis-month-tags-clear-before-after.png`, `value-axis-two-line-tags-clear-before-after.png` | MAX/MIN/NOW tags kept off the line with solid backgrounds, before and after |
 | `hold-hint-clear-of-tags-before-after.png` | "Hold chart to compare" hint and the MAX tag kept apart, before and after |
 | `lifetime-labels-before-after.png` | Lifetime chart labels, one per period with no skips, before and after |
+| `value-axis-24h-tight-scale-before-after.png`, `value-axis-month-tight-scale-before-after.png`, `value-axis-two-line-tight-scale-before-after.png`, `hold-hint-tight-scale-before-after.png` | Value scale fitted to the data again, tags moved to where they fit (past the grid if need be), before and after |
