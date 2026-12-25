@@ -514,6 +514,8 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .sg-sub { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
     .sg-rows > .sd-note { margin-top: 0; }
     .sg-rows > .sd-note:empty { display: none; }
+    .field-msg { font-size: 11px; color: #fca5a5; line-height: 1.4; }
+    .field-msg:empty { display: none; }
 
     /* ── OTA progress ── */
     .progress-track { height: 8px; background: var(--surface-recessed); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); margin-top: 10px; }
@@ -819,23 +821,44 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
         </div>
         <div class="sg">
           <div class="sg-title">Outdoor Weather</div>
-          <div class="sd-actions" id="weatherSettings">
-            <label><input type="checkbox" id="weatherEnabled"> Outdoor temperature from OpenWeatherMap</label>
-            <label>OpenWeatherMap API key <input type="password" id="weatherApiKey" autocomplete="off" maxlength="64"></label>
-            <label>Find the place by
-              <select id="weatherLookupKind">
+          <div class="sg-rows" id="weatherSettings">
+            <div class="toggle-row" id="weatherEnabledToggle">
+              <span class="toggle-label">Outdoor temperature from OpenWeatherMap</span>
+              <div class="toggle-sw" id="weatherEnabledSw"><div class="toggle-knob"></div></div>
+            </div>
+            <div class="sd-note" id="weatherState" role="status" aria-live="polite"></div>
+            <div class="text-field-row">
+              <label class="text-field-lbl" for="weatherApiKey">OpenWeatherMap API key</label>
+              <input class="text-input" type="password" id="weatherApiKey" autocomplete="off" maxlength="64" />
+              <div class="field-hint">Leave empty to keep the saved key.</div>
+            </div>
+            <div class="text-field-row">
+              <label class="text-field-lbl" for="weatherLookupKind">Find the place by</label>
+              <select class="text-input" id="weatherLookupKind">
                 <option value="city">City name</option>
                 <option value="zip">ZIP / postal code</option>
               </select>
-            </label>
-            <label>City or code <input type="text" id="weatherQuery" maxlength="96"></label>
-            <label>Country (2-letter code) <input type="text" id="weatherCountry" maxlength="2"></label>
+            </div>
+            <div class="text-field-row">
+              <label class="text-field-lbl" for="weatherQuery">City or code</label>
+              <input class="text-input" type="text" id="weatherQuery" maxlength="96" aria-describedby="weatherQueryMsg" />
+              <div class="field-msg" id="weatherQueryMsg" role="alert"></div>
+            </div>
+            <div class="text-field-row">
+              <label class="text-field-lbl" for="weatherCountry">Country (2-letter code)</label>
+              <input class="text-input" type="text" id="weatherCountry" maxlength="2" aria-describedby="weatherCountryMsg" />
+              <div class="field-msg" id="weatherCountryMsg" role="alert"></div>
+            </div>
             <button class="btn" type="button" id="weatherFindBtn">Find place</button>
-            <label>Match <select id="weatherMatch"></select></label>
-            <button class="btn" type="button" id="weatherSaveBtn">Save weather settings</button>
+            <div class="text-field-row">
+              <label class="text-field-lbl" for="weatherMatch">Match</label>
+              <select class="text-input" id="weatherMatch" disabled>
+                <option value="">Find a place first</option>
+              </select>
+            </div>
+            <button class="save-btn idle" type="button" id="weatherSaveBtn" disabled>No changes</button>
+            <div class="sd-note" id="weatherNote" role="status" aria-live="polite"></div>
           </div>
-          <div class="sd-note" id="weatherState" role="status" aria-live="polite"></div>
-          <div class="sd-note" id="weatherNote" role="status" aria-live="polite"></div>
         </div>
       </div>
       <div class="system-col">
@@ -2486,6 +2509,8 @@ function initChartSettingsUI() {
 // Outdoor weather (/api/weather/settings, /api/weather/geocode; docs/WEATHER.md).
 // The device never sends the key back, only whether one is saved. An empty key
 // box keeps the saved key; the place is only sent once a match is picked.
+const weatherForm = makeSettingsForm('weatherSaveBtn', 'Save Weather');
+weatherForm.enabled = false;
 let weatherMatches = [];
 function weatherSettingsPayload(enabled, apiKey, match) {
   const payload = { enabled };
@@ -2501,68 +2526,122 @@ function weatherStateText(settings) {
   parts.push(status + '.');
   return parts.join(' ');
 }
+function setWeatherEnabledSwitch(on) {
+  weatherForm.enabled = on === true;
+  updateToggleDom('weatherEnabledSw', weatherForm.enabled);
+}
 function renderWeatherSettings(settings) {
-  const box = document.getElementById('weatherEnabled');
-  if (box) box.checked = settings.enabled === true;
-  const state = document.getElementById('weatherState');
-  if (state) state.textContent = weatherStateText(settings);
+  setWeatherEnabledSwitch(settings.enabled === true);
+  setSettingsNote('weatherState', weatherStateText(settings), '');
 }
 function renderWeatherMatches(matches) {
   weatherMatches = Array.isArray(matches) ? matches : [];
   const select = document.getElementById('weatherMatch');
-  if (!select) return;
   select.innerHTML = '';
+  if (!weatherMatches.length) {
+    const option = document.createElement('option');
+    option.value = '';
+    option.textContent = 'Find a place first';
+    select.appendChild(option);
+  }
   weatherMatches.forEach((match, index) => {
     const option = document.createElement('option');
     option.value = String(index);
     option.textContent = match.label + ' (' + match.lat.toFixed(4) + ', ' + match.lon.toFixed(4) + ')';
     select.appendChild(option);
   });
+  select.value = weatherMatches.length ? '0' : '';
+  select.disabled = !weatherMatches.length;
 }
 function pickedWeatherMatch() {
   const select = document.getElementById('weatherMatch');
   if (!select || select.value === '') return null;
   return weatherMatches[Number(select.value)] || null;
 }
+// Checked on Find only, before any request: the device needs a place name or
+// code and a 2-letter country (WeatherApi::validateQuery / validateCountry).
+function weatherLookupProblems(query, country) {
+  const problems = { query: '', country: '' };
+  if (!query) problems.query = 'Enter a city name or a ZIP / postal code.';
+  if (!country) problems.country = 'Enter the 2-letter country code, for example US.';
+  else if (!/^[A-Za-z]{2}$/.test(country)) problems.country = 'The country code must be 2 letters, for example US.';
+  return problems;
+}
 async function loadWeatherSettings() {
-  const response = await fetch('/api/weather/settings', { cache: 'no-store' });
-  const settings = await response.json();
-  if (!response.ok || settings.success !== true) throw new Error(settings.error || 'Weather settings unavailable.');
-  renderWeatherSettings(settings);
+  const read = await readSettingsJson('/api/weather/settings');
+  if (read.error) {
+    setSettingsNote('weatherNote', 'Weather settings did not load: ' + read.error, 'err');
+    return;
+  }
+  renderWeatherSettings(read.value);
 }
 async function findWeatherPlace() {
-  const note = document.getElementById('weatherNote');
-  try {
-    const result = await postJson('/api/weather/geocode', {
-      kind: document.getElementById('weatherLookupKind').value,
-      query: document.getElementById('weatherQuery').value.trim(),
-      country: document.getElementById('weatherCountry').value.trim().toUpperCase(),
-    });
-    if (!result || result.success !== true) throw new Error(result && result.error || 'Lookup failed.');
-    renderWeatherMatches(result.matches);
-    if (note) note.textContent = weatherMatches.length
-      ? 'Pick the right match, then save.'
-      : 'No place found. Check the spelling and the country code.';
-  } catch (error) {
+  const query = document.getElementById('weatherQuery').value.trim();
+  const country = document.getElementById('weatherCountry').value.trim().toUpperCase();
+  const problems = weatherLookupProblems(query, country);
+  document.getElementById('weatherQueryMsg').textContent = problems.query;
+  document.getElementById('weatherCountryMsg').textContent = problems.country;
+  if (problems.query || problems.country) return;
+  setSettingsNote('weatherNote', 'Looking up the place...', '');
+  const found = await writeSettingsJson('/api/weather/geocode', {
+    kind: document.getElementById('weatherLookupKind').value,
+    query,
+    country,
+  });
+  if (found.error) {
     renderWeatherMatches([]);
-    if (note) note.textContent = error && error.message || 'Lookup failed.';
+    setSettingsNote('weatherNote', 'Place lookup failed: ' + found.error, 'err');
+    return;
   }
+  renderWeatherMatches(found.value.matches);
+  if (!weatherMatches.length) {
+    setSettingsNote('weatherNote', 'No place found. Check the spelling and the country code.', 'warn');
+    return;
+  }
+  setSettingsNote('weatherNote', 'Pick the right match, then save.', '');
+  markSettingsFormDirty(weatherForm);
 }
 async function saveWeatherSettings() {
-  const note = document.getElementById('weatherNote');
-  try {
-    const keyBox = document.getElementById('weatherApiKey');
-    const result = await postJson('/api/weather/settings',
-      weatherSettingsPayload(document.getElementById('weatherEnabled').checked, keyBox.value.trim(),
-                             pickedWeatherMatch()));
-    if (!result || result.success !== true) throw new Error(result && result.error || 'Save failed.');
-    keyBox.value = '';
-    renderWeatherMatches([]);
-    renderWeatherSettings(result);
-    if (note) note.textContent = 'Weather settings saved.';
-  } catch (error) {
-    if (note) note.textContent = error && error.message || 'Save failed.';
+  if (weatherForm.status !== 'dirty' && weatherForm.status !== 'error') return;
+  const edits = weatherForm.edits;
+  const keyBox = document.getElementById('weatherApiKey');
+  setSettingsFormStatus(weatherForm, 'saving');
+  const saved = await writeSettingsJson('/api/weather/settings',
+    weatherSettingsPayload(weatherForm.enabled, keyBox.value.trim(), pickedWeatherMatch()));
+  if (saved.error) {
+    setSettingsFormStatus(weatherForm, 'error');
+    setSettingsNote('weatherNote', saved.error, 'err');
+    return;
   }
+  setSettingsNote('weatherNote', '', '');
+  if (weatherForm.edits !== edits) {
+    setSettingsFormStatus(weatherForm, 'dirty');
+    return;
+  }
+  keyBox.value = '';
+  renderWeatherMatches([]);
+  renderWeatherSettings(saved.value);
+  settingsFormSaved(weatherForm);
+}
+function initWeatherSettingsUI() {
+  setSettingsFormStatus(weatherForm, 'idle');
+  document.getElementById('weatherEnabledToggle').addEventListener('click', () => {
+    setWeatherEnabledSwitch(!weatherForm.enabled);
+    markSettingsFormDirty(weatherForm);
+  });
+  document.getElementById('weatherApiKey').addEventListener('input', () => {
+    markSettingsFormDirty(weatherForm);
+  });
+  document.getElementById('weatherMatch').addEventListener('change', () => {
+    markSettingsFormDirty(weatherForm);
+  });
+  document.getElementById('weatherFindBtn').addEventListener('click', () => {
+    findWeatherPlace();
+  });
+  document.getElementById('weatherSaveBtn').addEventListener('click', () => {
+    saveWeatherSettings();
+  });
+  loadWeatherSettings();
 }
 
 async function runSdServiceAction(url, confirmText, progressText, successText) {
@@ -4723,16 +4802,7 @@ document.getElementById('sdClearFutureBtn').addEventListener('click', () => {
 });
 initHistorySettingsUI();
 initChartSettingsUI();
-document.getElementById('weatherFindBtn').addEventListener('click', () => {
-  findWeatherPlace().catch(() => {});
-});
-document.getElementById('weatherSaveBtn').addEventListener('click', () => {
-  saveWeatherSettings().catch(() => {});
-});
-loadWeatherSettings().catch(error => {
-  const note = document.getElementById('weatherNote');
-  if (note) note.textContent = error && error.message || 'Weather settings unavailable.';
-});
+initWeatherSettingsUI();
 document.getElementById('sdClearHistoryBtn').addEventListener('click', () => {
   runSdServiceAction('/api/history/clear',
                      sdClearHistoryConfirmText(sdHistoryStatusCache),
