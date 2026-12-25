@@ -764,11 +764,14 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
         </div>
         <div class="sg">
           <div class="sg-title">Device Charts</div>
-          <div class="sd-actions" id="chartsSettings">
-            <label><input type="checkbox" id="chartsBandEnabled"> Faded min/max band on the 1h/3h/24h charts</label>
-            <button class="btn" type="button" id="chartsSettingsSaveBtn">Save chart settings</button>
+          <div class="sg-rows" id="chartsSettings">
+            <div class="toggle-row" id="chartsBandToggle">
+              <span class="toggle-label">Faded min/max band on the 1h/3h/24h charts</span>
+              <div class="toggle-sw" id="chartsBandSw"><div class="toggle-knob"></div></div>
+            </div>
+            <button class="save-btn idle" type="button" id="chartsSettingsSaveBtn" disabled>No changes</button>
+            <div class="sd-note" id="chartsSettingsNote" role="status" aria-live="polite"></div>
           </div>
-          <div class="sd-note" id="chartsSettingsNote" role="status" aria-live="polite"></div>
         </div>
       </div>
       <div class="system-col">
@@ -2245,39 +2248,63 @@ function initHistorySettingsUI() {
   loadHistorySettings();
 }
 
-// Device chart settings (/api/charts/settings): one checkbox per field. The API
+// Device chart settings (/api/charts/settings): one switch per field. The API
 // requires every field, so the save always sends the whole table.
 const CHART_SETTINGS = [
-  { key: 'band_enabled', id: 'chartsBandEnabled' },
+  { key: 'band_enabled', row: 'chartsBandToggle', sw: 'chartsBandSw' },
 ];
-function chartSettingsPayload(isChecked) {
+const chartsForm = makeSettingsForm('chartsSettingsSaveBtn', 'Save Charts');
+chartsForm.values = {};
+function setChartSwitch(setting, on) {
+  chartsForm.values[setting.key] = on === true;
+  updateToggleDom(setting.sw, chartsForm.values[setting.key]);
+}
+function chartSettingsPayload() {
   const payload = {};
-  for (const setting of CHART_SETTINGS) payload[setting.key] = isChecked(setting.id);
+  for (const setting of CHART_SETTINGS) payload[setting.key] = chartsForm.values[setting.key] === true;
   return payload;
 }
 function renderChartSettings(settings) {
-  for (const setting of CHART_SETTINGS) {
-    const box = document.getElementById(setting.id);
-    if (box) box.checked = settings[setting.key] === true;
-  }
+  for (const setting of CHART_SETTINGS) setChartSwitch(setting, settings[setting.key] === true);
 }
 async function loadChartSettings() {
-  const response = await fetch('/api/charts/settings', { cache: 'no-store' });
-  const settings = await response.json();
-  if (!response.ok || settings.success !== true) throw new Error(settings.error || 'Chart settings unavailable.');
-  renderChartSettings(settings);
+  const read = await readSettingsJson('/api/charts/settings');
+  if (read.error) {
+    setSettingsNote('chartsSettingsNote', 'Chart settings did not load: ' + read.error, 'err');
+    return;
+  }
+  renderChartSettings(read.value);
 }
 async function saveChartSettings() {
-  const note = document.getElementById('chartsSettingsNote');
-  try {
-    const result = await postJson('/api/charts/settings',
-                                  chartSettingsPayload(id => document.getElementById(id).checked));
-    if (!result || result.success !== true) throw new Error(result && result.error || 'Save failed.');
-    renderChartSettings(result);
-    if (note) note.textContent = 'Chart settings saved.';
-  } catch (error) {
-    if (note) note.textContent = error && error.message || 'Save failed.';
+  if (chartsForm.status !== 'dirty' && chartsForm.status !== 'error') return;
+  const edits = chartsForm.edits;
+  setSettingsFormStatus(chartsForm, 'saving');
+  const saved = await writeSettingsJson('/api/charts/settings', chartSettingsPayload());
+  if (saved.error) {
+    setSettingsFormStatus(chartsForm, 'error');
+    setSettingsNote('chartsSettingsNote', saved.error, 'err');
+    return;
   }
+  setSettingsNote('chartsSettingsNote', '', '');
+  if (chartsForm.edits !== edits) {
+    setSettingsFormStatus(chartsForm, 'dirty');
+    return;
+  }
+  renderChartSettings(saved.value);
+  settingsFormSaved(chartsForm);
+}
+function initChartSettingsUI() {
+  setSettingsFormStatus(chartsForm, 'idle');
+  for (const setting of CHART_SETTINGS) {
+    document.getElementById(setting.row).addEventListener('click', () => {
+      setChartSwitch(setting, !chartsForm.values[setting.key]);
+      markSettingsFormDirty(chartsForm);
+    });
+  }
+  document.getElementById('chartsSettingsSaveBtn').addEventListener('click', () => {
+    saveChartSettings();
+  });
+  loadChartSettings();
 }
 
 async function runSdServiceAction(url, confirmText, progressText, successText) {
@@ -3828,13 +3855,7 @@ document.getElementById('sdClearFutureBtn').addEventListener('click', () => {
                      'Future-dated history deleted.').catch(() => {});
 });
 initHistorySettingsUI();
-document.getElementById('chartsSettingsSaveBtn').addEventListener('click', () => {
-  saveChartSettings().catch(() => {});
-});
-loadChartSettings().catch(error => {
-  const note = document.getElementById('chartsSettingsNote');
-  if (note) note.textContent = error && error.message || 'Chart settings unavailable.';
-});
+initChartSettingsUI();
 document.getElementById('sdClearHistoryBtn').addEventListener('click', () => {
   runSdServiceAction('/api/history/clear',
                      sdClearHistoryConfirmText(sdHistoryStatusCache),
