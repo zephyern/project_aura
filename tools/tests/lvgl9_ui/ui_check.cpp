@@ -2,9 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <lvgl.h>
 #include "ui/screens.h"
+#include "ui/ChartBand.h"
+#include "ui/ChartPlot.h"
 #include "ui/ThemeColorStorage.h"
 #include "ui/UiCo2CardPresentation.h"
+#include "ui/UiOutdoorTemp.h"
+#include "ui/fonts.h"
+#include "src/widgets/chart/lv_chart_private.h"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -22,6 +28,438 @@ static void flush(lv_display_t *display, const lv_area_t *, uint8_t *pixels) {
 static void log_message(lv_log_level_t level, const char *message) {
     std::fputs(message, stderr);
     if (level >= LV_LOG_LEVEL_ERROR) std::abort();
+}
+
+// ---- The weather-on temperature card (docs/WEATHER.md) ----------------------
+
+// The UI texts, read from the same tables as the firmware (ui/UiStrings.cpp
+// itself needs Arduino): one array per language, indexed by key.
+enum Key {
+#define UI_STR_ID(name) K_##name,
+#include "ui/strings/UiStrings.keys.inc"
+#undef UI_STR_ID
+    K_COUNT
+};
+static const char *const kEn[] = {
+#include "ui/strings/UiStrings.en.inc"
+};
+static const char *const kDe[] = {
+#include "ui/strings/UiStrings.de.inc"
+};
+static const char *const kEs[] = {
+#include "ui/strings/UiStrings.es.inc"
+};
+static const char *const kFr[] = {
+#include "ui/strings/UiStrings.fr.inc"
+};
+static const char *const kIt[] = {
+#include "ui/strings/UiStrings.it.inc"
+};
+static const char *const kPtBr[] = {
+#include "ui/strings/UiStrings.ptbr.inc"
+};
+static const char *const kNl[] = {
+#include "ui/strings/UiStrings.nl.inc"
+};
+static const char *const kZh[] = {
+#include "ui/strings/UiStrings.zh.inc"
+};
+static const char *const kJa[] = {
+#include "ui/strings/UiStrings.ja.inc"
+};
+static const char *const kPl[] = {
+#include "ui/strings/UiStrings.pl.inc"
+};
+static const char *const kFi[] = {
+#include "ui/strings/UiStrings.fi.inc"
+};
+struct Language {
+    const char *name;
+    const char *const *texts;
+    size_t count;
+    const lv_font_t *font14;  // as UiLocalization::bodyFont14
+};
+#define LANGUAGE(name, table, font) {name, table, sizeof(table) / sizeof(*table), font}
+static const Language kLanguages[] = {
+    LANGUAGE("en", kEn, &ui_font_jet_reg_14), LANGUAGE("de", kDe, &ui_font_jet_reg_14),
+    LANGUAGE("es", kEs, &ui_font_jet_reg_14), LANGUAGE("fr", kFr, &ui_font_jet_reg_14),
+    LANGUAGE("it", kIt, &ui_font_jet_reg_14), LANGUAGE("ptbr", kPtBr, &ui_font_jet_reg_14),
+    LANGUAGE("nl", kNl, &ui_font_jet_reg_14), LANGUAGE("zh", kZh, &ui_font_noto_sans_sc_reg_14),
+    LANGUAGE("ja", kJa, &ui_font_noto_sans_jp_reg_14), LANGUAGE("pl", kPl, &ui_font_jet_reg_14),
+    LANGUAGE("fi", kFi, &ui_font_jet_reg_14),
+};
+
+static void fail(const char *what, const char *text) {
+    std::fprintf(stderr, "%s: \"%s\"\n", what, text);
+    std::abort();
+}
+
+static int text_lines(lv_obj_t *label) {
+    lv_obj_update_layout(label);
+    const lv_font_t *font = lv_obj_get_style_text_font(label, LV_PART_MAIN);
+    const int line = lv_font_get_line_height(font);
+    return (lv_obj_get_content_height(label) + line - 1) / line;
+}
+
+// Every visible child lies inside the card once laid out.
+static void check_inside_card(lv_obj_t *card) {
+    lv_obj_update_layout(card);
+    lv_area_t c;
+    lv_obj_get_coords(card, &c);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(card); ++i) {
+        lv_obj_t *child = lv_obj_get_child(card, static_cast<int32_t>(i));
+        if (lv_obj_has_flag(child, LV_OBJ_FLAG_HIDDEN)) continue;
+        lv_area_t a;
+        lv_obj_get_coords(child, &a);
+        if (a.x1 < c.x1 || a.y1 < c.y1 || a.x2 > c.x2 || a.y2 > c.y2) {
+            std::fprintf(stderr, "child %u (%d,%d)-(%d,%d) is outside the card (%d,%d)-(%d,%d)\n",
+                         static_cast<unsigned>(i), static_cast<int>(a.x1), static_cast<int>(a.y1),
+                         static_cast<int>(a.x2), static_cast<int>(a.y2), static_cast<int>(c.x1),
+                         static_cast<int>(c.y1), static_cast<int>(c.x2), static_cast<int>(c.y2));
+            std::abort();
+        }
+    }
+}
+
+static bool below(lv_obj_t *upper, lv_obj_t *lower) {
+    lv_area_t u, l;
+    lv_obj_get_coords(upper, &u);
+    lv_obj_get_coords(lower, &l);
+    return u.y2 < l.y1;
+}
+
+static bool left_of(lv_obj_t *left, lv_obj_t *right) {
+    lv_area_t a, b;
+    lv_obj_get_coords(left, &a);
+    lv_obj_get_coords(right, &b);
+    return a.x2 < b.x1;
+}
+
+static void show(lv_obj_t *obj, bool shown) {
+    if (shown) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+}
+
+// The card as UiController::sync_temp_card_visibility leaves it for one
+// weather result, with the LED dots on.
+static void show_split(const UiOutdoorTemp::State &state) {
+    for (lv_obj_t *obj : {objects.label_temp_title_1, objects.label_temp_value_1, objects.label_temp_unit_1,
+                          objects.dot_temp_1})
+        show(obj, !state.visible);
+    for (lv_obj_t *obj : {objects.label_temp_in_title, objects.label_temp_in_value, objects.label_temp_in_unit,
+                          objects.dot_temp_in, objects.line_temp_split, objects.label_temp_out_title,
+                          objects.dot_temp_out})
+        show(obj, state.visible);
+    show(objects.label_temp_out_value, state.visible && state.show_value);
+    show(objects.label_temp_out_unit, state.visible && state.show_value);
+    show(objects.label_temp_out_message, state.visible && !state.show_value);
+}
+
+static void set_split_font(const lv_font_t *font14) {
+    for (lv_obj_t *obj : {objects.label_temp_in_title, objects.label_temp_out_title, objects.label_temp_out_message})
+        lv_obj_set_style_text_font(obj, font14, LV_PART_MAIN);
+}
+
+// Every language: both captions on one line, left of their dot; every reason
+// on at most two lines inside the outdoor half; widest values on one line.
+static void check_split_card_texts() {
+    const UiOutdoorTemp::State failed = UiOutdoorTemp::resolve(WeatherApi::Status::ServiceError);
+    const Key messages[] = {K_MsgWeatherSetUp, K_MsgWeatherNoInternet, K_MsgWeatherBadKey, K_MsgWeatherServiceError};
+    for (const Language &language : kLanguages) {
+        if (language.count != K_COUNT) fail("text table size differs from the keys", language.name);
+        set_split_font(language.font14);
+        show_split(failed);
+        lv_label_set_text(objects.label_temp_in_title, language.texts[K_LabelTempIndoor]);
+        lv_label_set_text(objects.label_temp_out_title, language.texts[K_LabelTempOutdoor]);
+        for (lv_obj_t *title : {objects.label_temp_in_title, objects.label_temp_out_title}) {
+            if (text_lines(title) != 1) fail("caption wraps", lv_label_get_text(title));
+        }
+        if (!left_of(objects.label_temp_in_title, objects.dot_temp_in))
+            fail("indoor caption runs into its dot", language.texts[K_LabelTempIndoor]);
+        if (!left_of(objects.label_temp_out_title, objects.dot_temp_out))
+            fail("outdoor caption runs into its dot", language.texts[K_LabelTempOutdoor]);
+        for (Key key : messages) {
+            const char *text = language.texts[key];
+            lv_label_set_text(objects.label_temp_out_message, text);
+            if (text_lines(objects.label_temp_out_message) > 2) fail("weather reason needs three lines", text);
+            if (!below(objects.label_temp_out_title, objects.label_temp_out_message))
+                fail("weather reason overlaps the caption", text);
+            if (!below(objects.line_temp_split, objects.label_temp_out_title)) fail("caption above the divider", text);
+            check_inside_card(objects.card_temp_pro);
+        }
+    }
+    set_split_font(&ui_font_jet_reg_14);
+    show_split(UiOutdoorTemp::resolve(WeatherApi::Status::Ok));
+    // The widest values: five characters in °C and in °F.
+    for (const char *value : {"-12.5", "100.4", "-40.0"}) {
+        for (lv_obj_t *label : {objects.label_temp_in_value, objects.label_temp_out_value}) {
+            lv_label_set_text(label, value);
+            if (text_lines(label) != 1) fail("value wraps", value);
+        }
+        if (!left_of(objects.label_temp_out_value, objects.label_temp_out_unit)) fail("value runs into its unit", value);
+        check_inside_card(objects.card_temp_pro);
+    }
+    lv_label_set_text(objects.label_temp_in_unit, "\xC2\xB0" "F");
+    lv_label_set_text(objects.label_temp_out_unit, "\xC2\xB0" "F");
+    check_inside_card(objects.card_temp_pro);
+    lv_label_set_text(objects.label_temp_in_unit, "\xC2\xB0" "C");
+    lv_label_set_text(objects.label_temp_out_unit, "\xC2\xB0" "C");
+    if (!below(objects.label_temp_in_value, objects.line_temp_split)) fail("indoor value crosses the divider", "");
+}
+
+// UiController::set_dot_color: the inactive grey has no glow.
+static void set_dot_color(lv_obj_t *obj, lv_color_t color) {
+    lv_obj_set_style_bg_color(obj, color, LV_PART_MAIN);
+    lv_obj_set_style_border_color(obj, color, LV_PART_MAIN);
+    lv_obj_set_style_shadow_color(obj, color, LV_PART_MAIN);
+    lv_obj_set_style_shadow_opa(obj, lv_color_eq(color, lv_color_hex(0x3a3a3a)) ? LV_OPA_TRANSP : LV_OPA_COVER,
+                                LV_PART_MAIN);
+}
+
+static void set_split(const char *indoor, const char *outdoor, WeatherApi::Status status, const char *reason) {
+    const UiOutdoorTemp::State state = UiOutdoorTemp::resolve(status);
+    show_split(state);
+    lv_label_set_text(objects.label_temp_in_title, kEn[K_LabelTempIndoor]);
+    lv_label_set_text(objects.label_temp_out_title, kEn[K_LabelTempOutdoor]);
+    lv_label_set_text(objects.label_temp_in_value, indoor);
+    lv_label_set_text(objects.label_temp_out_value, outdoor);
+    lv_label_set_text(objects.label_temp_out_message, reason);
+    // Indoor dot as a comfortable reading (color_green); the outdoor dot as
+    // UiController::outdoor_dot_color, for a reading measured ten minutes ago.
+    set_dot_color(objects.dot_temp_in, lv_color_hex(0x00c853));
+    const time_t now = 1'800'000'000;
+    uint32_t outdoor_dot = 0x3a3a3a;  // color_inactive
+    switch (UiOutdoorTemp::dot(status, now - 10 * 60, now, true)) {
+        case UiOutdoorTemp::Dot::Fresh: outdoor_dot = 0x00c853; break;   // color_green
+        case UiOutdoorTemp::Dot::Stale: outdoor_dot = 0xffeb3b; break;   // color_yellow
+        case UiOutdoorTemp::Dot::Failed: outdoor_dot = 0xff1100; break;  // color_red
+        case UiOutdoorTemp::Dot::Neutral: break;
+    }
+    set_dot_color(objects.dot_temp_out, lv_color_hex(outdoor_dot));
+    check_inside_card(objects.card_temp_pro);
+}
+
+// ---- The temperature chart with the outdoor line -----------------------------
+// A stand-in for UiController's chart drawing (which needs the whole firmware):
+// the same theme formula, the same ChartPlot/ChartBand helpers, synthetic data.
+
+struct BandLine {
+    std::vector<ChartBand::Point> points;
+    lv_color_t colour{};
+    int64_t pos_first = 0;
+    int64_t pos_last = 0;
+};
+static BandLine g_bands[2];
+static lv_obj_t *g_band_chart = nullptr;
+
+struct BandFill {
+    lv_layer_t *layer;
+    lv_draw_fill_dsc_t fill;
+};
+static void fill_band(const ChartBand::Rect &rect, void *context) {
+    BandFill &draw = *static_cast<BandFill *>(context);
+    const lv_area_t area = {rect.x1, rect.y1, rect.x2, rect.y2};
+    lv_draw_fill(draw.layer, &draw.fill, &area);
+}
+static void draw_bands(lv_event_t *e) {
+    lv_obj_t *chart = g_band_chart;
+    const lv_chart_t *data = reinterpret_cast<const lv_chart_t *>(chart);
+    const int32_t border = lv_obj_get_style_border_width(chart, LV_PART_MAIN);
+    lv_area_t coords;
+    lv_obj_get_coords(chart, &coords);
+    ChartBand::Frame frame;
+    frame.x0 = coords.x1 + lv_obj_get_style_pad_left(chart, LV_PART_MAIN) + border;
+    frame.y0 = coords.y1 + lv_obj_get_style_pad_top(chart, LV_PART_MAIN) + border;
+    frame.width = lv_obj_get_content_width(chart);
+    frame.height = lv_obj_get_content_height(chart);
+    frame.value_min = data->ymin[LV_CHART_AXIS_PRIMARY_Y];
+    frame.value_max = data->ymax[LV_CHART_AXIS_PRIMARY_Y];
+    for (size_t i = 2; i-- > 0;) {
+        if (g_bands[i].points.empty()) continue;
+        frame.pos_first = g_bands[i].pos_first;
+        frame.pos_last = g_bands[i].pos_last;
+        BandFill draw{lv_event_get_layer(e), {}};
+        lv_draw_fill_dsc_init(&draw.fill);
+        draw.fill.color = g_bands[i].colour;
+        draw.fill.opa = LV_OPA_40;  // kChartBandOpa
+        const ChartBand::Result result =
+            ChartBand::forEachRect(g_bands[i].points.data(), g_bands[i].points.size(), frame, &fill_band, &draw);
+        if (result != ChartBand::Result::Drawn) fail("band not drawn", i == 0 ? "indoor" : "outdoor");
+    }
+}
+
+static constexpr uint32_t kOutdoorTempLineColour = 0x00E5FF;  // UiController::kOutdoorTempLineColour
+
+// A day-shaped temperature: `mean` +- `swing`, coldest before dawn, drifting
+// with the weather over the week.
+static ChartPlot::Sample day_sample(double hours, float mean, float swing, float spread) {
+    ChartPlot::Sample s;
+    s.valid = s.has_range = true;
+    s.mean = mean + swing * static_cast<float>(std::sin((hours - 9.0) / 24.0 * 2.0 * M_PI)) +
+             swing * static_cast<float>(std::sin(hours / 168.0 * 2.0 * M_PI));
+    s.low = s.mean - spread;
+    s.high = s.mean + spread;
+    return s;
+}
+
+static lv_obj_t *add_badge(lv_obj_t *chart, lv_align_t align, int x, int y, const char *text, lv_color_t bg,
+                           lv_color_t border, lv_color_t colour) {
+    lv_obj_t *label = lv_label_create(chart);
+    lv_obj_set_style_text_font(label, &ui_font_jet_reg_14, LV_PART_MAIN);
+    lv_obj_set_style_pad_hor(label, 8, LV_PART_MAIN);
+    lv_obj_set_style_pad_ver(label, 3, LV_PART_MAIN);
+    lv_obj_set_style_radius(label, 8, LV_PART_MAIN);
+    lv_obj_set_style_border_width(label, 1, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(label, LV_OPA_70, LV_PART_MAIN);
+    lv_obj_set_style_bg_color(label, bg, LV_PART_MAIN);
+    lv_obj_set_style_border_color(label, border, LV_PART_MAIN);
+    lv_obj_set_style_text_color(label, colour, LV_PART_MAIN);
+    lv_label_set_recolor(label, true);
+    lv_label_set_text(label, text);
+    lv_obj_align(label, align, x, y);
+    return label;
+}
+
+// A band slot of `step` hours from `start`: a five-minute slot is one
+// reading; a longer slot (Month: one local day) spans the lowest to the
+// highest of its hourly readings, as a daily summary does.
+static ChartPlot::Sample band_sample(double start, double step, float mean, float swing, float spread) {
+    if (step <= 1.0) return day_sample(start + 0.5 * step, mean, swing, spread);
+    ChartPlot::Sample s = day_sample(start + 0.5, mean, swing, spread);
+    double sum = 0.0;
+    size_t count = 0;
+    for (double h = start + 0.5; h < start + step; h += 1.0, ++count) {
+        const ChartPlot::Sample hour = day_sample(h, mean, swing, spread);
+        sum += hour.mean;
+        if (hour.low < s.low) s.low = hour.low;
+        if (hour.high > s.high) s.high = hour.high;
+    }
+    s.mean = static_cast<float>(sum / static_cast<double>(count));
+    return s;
+}
+
+// `line_count` line points every `line_step` hours; `band_count` band points
+// every `band_step` hours (the 24h view: both five-minute; Month: 3 h and one day).
+static void draw_temp_chart(size_t line_count, double line_step, size_t band_count, double band_step,
+                            lv_obj_t *range_button) {
+    for (lv_obj_t *child = lv_obj_get_child(lv_obj_get_parent(objects.temperature_info), 0); child;
+         child = lv_obj_get_sibling(child, 1)) {
+        if (child == objects.temperature_info || child == objects.container_settings_header_1 ||
+            child == objects.sensors_info_bg)
+            continue;
+        lv_obj_add_flag(child, LV_OBJ_FLAG_HIDDEN);
+    }
+    show(objects.temperature_info, true);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(objects.temperature_info); ++i)
+        show(lv_obj_get_child(objects.temperature_info, static_cast<int32_t>(i)), false);
+    show(objects.temperature_info_graph, true);
+    // The range row as with Month/Year/Lifetime on; the chosen range checked.
+    for (lv_obj_t *button : {objects.btn_temp_range_1h, objects.btn_temp_range_3h, objects.btn_temp_range_24h,
+                             objects.btn_temp_range_month, objects.btn_temp_range_year, objects.btn_temp_range_all}) {
+        show(button, true);
+        if (button == range_button) lv_obj_add_state(button, LV_STATE_CHECKED);
+        else lv_obj_remove_state(button, LV_STATE_CHECKED);
+    }
+    lv_obj_t *chart = objects.chart_temp_info;
+    lv_obj_clean(chart);
+    while (lv_chart_series_t *s = lv_chart_get_series_next(chart, nullptr)) lv_chart_remove_series(chart, s);
+
+    // UiController::apply_standard_info_chart_theme.
+    const lv_color_t card_bg = lv_obj_get_style_bg_color(objects.card_co2_pro, LV_PART_MAIN);
+    const lv_color_t border = lv_obj_get_style_border_color(objects.card_co2_pro, LV_PART_MAIN);
+    const lv_color_t text = lv_obj_get_style_text_color(objects.label_temp_value_1, LV_PART_MAIN);
+    const lv_color_t main_colour = lv_color_mix(border, text, LV_OPA_40);
+    lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+    lv_obj_set_style_bg_color(chart, card_bg, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(chart, LV_OPA_30, LV_PART_MAIN);
+    lv_obj_set_style_border_color(chart, border, LV_PART_MAIN);
+    lv_obj_set_style_border_width(chart, 1, LV_PART_MAIN);
+    lv_obj_set_style_radius(chart, 12, LV_PART_MAIN);
+    lv_obj_set_style_line_color(chart, lv_color_mix(border, card_bg, LV_OPA_50), LV_PART_MAIN);
+    lv_obj_set_style_line_opa(chart, LV_OPA_50, LV_PART_MAIN);
+    lv_obj_set_style_line_width(chart, 1, LV_PART_MAIN);
+    lv_obj_set_style_line_width(chart, 3, LV_PART_ITEMS);
+    lv_obj_set_style_line_opa(chart, LV_OPA_COVER, LV_PART_ITEMS);
+    lv_obj_set_style_size(chart, 0, 0, LV_PART_INDICATOR);
+    lv_chart_set_point_count(chart, static_cast<uint32_t>(line_count));
+
+    ChartPlot::Options options;
+    options.point_scale = 10.0f;
+    ChartPlot::Span span;
+    ChartPlot::Stats indoor_stats;
+    ChartPlot::Stats outdoor_stats;
+    const struct {
+        float mean, swing, spread;
+        lv_color_t colour;
+    } lines[2] = {{21.5f, 0.8f, 0.6f, main_colour}, {2.0f, 6.0f, 1.5f, lv_color_hex(kOutdoorTempLineColour)}};
+    for (size_t l = 0; l < 2; ++l) {
+        std::vector<ChartPlot::Sample> line(line_count), band(band_count);
+        for (size_t i = 0; i < line_count; ++i)
+            line[i] = day_sample((i + 0.5) * line_step, lines[l].mean, lines[l].swing, lines[l].spread);
+        for (size_t i = 0; i < band_count; ++i)
+            band[i] = band_sample(i * band_step, band_step, lines[l].mean, lines[l].swing, lines[l].spread);
+        std::vector<int32_t> values(line_count);
+        ChartPlot::Stats stats = ChartPlot::plotLine(line.data(), line_count, options, values.data());
+        const int64_t step_s = static_cast<int64_t>(band_step * 3600.0);
+        const int64_t first = static_cast<int64_t>(0.5 * line_step * 3600.0);
+        g_bands[l].points.resize(band_count);
+        ChartPlot::plotBand(band.data(), band_count, static_cast<int64_t>(0.5 * band_step * 3600.0), step_s, options,
+                            g_bands[l].points.data(), stats);
+        g_bands[l].colour = lines[l].colour;
+        g_bands[l].pos_first = first;
+        g_bands[l].pos_last = first + static_cast<int64_t>((line_count - 1) * line_step * 3600.0);
+        lv_chart_series_t *series = lv_chart_add_series(chart, lines[l].colour, LV_CHART_AXIS_PRIMARY_Y);
+        for (size_t i = 0; i < line_count; ++i)
+            lv_chart_set_value_by_id(chart, series, static_cast<uint32_t>(i), values[i]);
+        ChartPlot::widenSpan(span, stats.has_values, stats.scale_min, stats.scale_max);
+        if (l == 0) indoor_stats = stats;
+        else outdoor_stats = stats;
+    }
+    const float step = 5.0f;
+    const float y_min = std::floor((span.min - step * 0.9f) / step) * step;
+    const float y_max = std::ceil((span.max + step * 0.9f) / step) * step;
+    lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, static_cast<int32_t>(y_min * 10),
+                       static_cast<int32_t>(y_max * 10));
+    lv_chart_set_div_line_count(chart, static_cast<uint8_t>(std::lround((y_max - y_min) / step)), 15);
+
+    lv_obj_t *container = lv_obj_get_parent(chart);
+    lv_obj_t *overlay = lv_obj_create(container);
+    lv_obj_remove_style_all(overlay);
+    lv_obj_update_layout(chart);
+    lv_obj_set_pos(overlay, lv_obj_get_x(chart), lv_obj_get_y(chart));
+    lv_obj_set_size(overlay, lv_obj_get_width(chart), lv_obj_get_height(chart));
+    lv_obj_move_to_index(overlay, lv_obj_get_index(chart));
+    g_band_chart = chart;
+    lv_obj_add_event_cb(overlay, &draw_bands, LV_EVENT_DRAW_MAIN, nullptr);
+
+    // UiController::set_temp_stat_chips: each chip shows both lines, each
+    // value in its line's colour, on the chart's dark background.
+    std::vector<ChartPlot::Stats> all = {indoor_stats, outdoor_stats};
+    const lv_color_t colours[2] = {main_colour, lv_color_hex(kOutdoorTempLineColour)};
+    const struct {
+        const char *label;
+        lv_align_t align;
+        int x, y;
+        float (*pick)(const ChartPlot::Stats &);
+    } chips[] = {
+        {"MIN", LV_ALIGN_BOTTOM_LEFT, 8, -6, [](const ChartPlot::Stats &st) { return st.min_value; }},
+        {"NOW", LV_ALIGN_TOP_LEFT, 8, 6, [](const ChartPlot::Stats &st) { return st.latest_value; }},
+        {"MAX", LV_ALIGN_TOP_RIGHT, -8, 6, [](const ChartPlot::Stats &st) { return st.max_value; }},
+    };
+    char buf[128];
+    for (const auto &c : chips) {
+        std::snprintf(buf, sizeof(buf), "%s #%06lx %.1f\xC2\xB0" "C#  #%06lx %.1f\xC2\xB0" "C#", c.label,
+                      static_cast<unsigned long>(lv_color_to_u32(colours[0]) & 0xFFFFFFU), c.pick(all[0]),
+                      static_cast<unsigned long>(lv_color_to_u32(colours[1]) & 0xFFFFFFU), c.pick(all[1]));
+        add_badge(chart, c.align, c.x, c.y, buf, card_bg, border, text);
+    }
+    // UiController::update_temp_chart_legend: one chip per line in its colour.
+    lv_obj_t *outdoor_chip = add_badge(chart, LV_ALIGN_BOTTOM_RIGHT, -8, -6, kEn[K_LabelTempOutdoor], card_bg,
+                                       colours[1], colours[1]);
+    lv_obj_t *indoor_chip = add_badge(chart, LV_ALIGN_BOTTOM_RIGHT, -8, -6, kEn[K_LabelTempIndoor], card_bg,
+                                      colours[0], colours[0]);
+    lv_obj_update_layout(chart);
+    lv_obj_align_to(indoor_chip, outdoor_chip, LV_ALIGN_OUT_LEFT_MID, -6, 0);
 }
 
 int main(int argc, char **argv) {
@@ -46,12 +484,20 @@ int main(int argc, char **argv) {
     create_screens();
     assert(objects.label_co2_warmup);
     assert(lv_obj_has_flag(objects.label_co2_warmup, LV_OBJ_FLAG_HIDDEN));
+    // Weather off: the generated card is the owner's, the split all hidden.
+    for (lv_obj_t *obj : {objects.label_temp_in_title, objects.label_temp_in_value, objects.label_temp_in_unit,
+                          objects.dot_temp_in, objects.line_temp_split, objects.label_temp_out_title,
+                          objects.label_temp_out_value, objects.label_temp_out_unit, objects.dot_temp_out,
+                          objects.label_temp_out_message})
+        assert(lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN));
     lv_obj_t *screens[] = {objects.page_boot_logo, objects.page_boot_diag,
         objects.page_main_pro, objects.page_settings, objects.page_wifi,
         objects.page_theme, objects.page_clock, objects.page_co2_calib,
         objects.page_auto_night_mode, objects.page_backlight, objects.page_mqtt,
         objects.page_sensors_info, objects.page_dac_settings,
-        objects.page_fw_update, objects.page_diag, objects.page_main_pro};
+        objects.page_fw_update, objects.page_diag, objects.page_main_pro,
+        objects.page_main_pro, objects.page_main_pro, objects.page_main_pro,
+        objects.page_sensors_info, objects.page_sensors_info};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
         if (index == 15) {
@@ -61,6 +507,19 @@ int main(int argc, char **argv) {
             lv_obj_add_flag(objects.label_co2_value_1, LV_OBJ_FLAG_HIDDEN);
             lv_obj_add_flag(objects.label_co2_unit_1, LV_OBJ_FLAG_HIDDEN);
         }
+        if (index == 16) {
+            // Weather on (docs/WEATHER.md): the CO2 card back to normal, the
+            // temperature card split; every language's texts fit.
+            lv_obj_add_flag(objects.label_co2_warmup, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(objects.label_co2_value_1, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_remove_flag(objects.label_co2_unit_1, LV_OBJ_FLAG_HIDDEN);
+            check_split_card_texts();
+            set_split("21.6", "7.3", WeatherApi::Status::Ok, "");
+        }
+        if (index == 17) set_split("21.6", "-12.5", WeatherApi::Status::Ok, "");
+        if (index == 18) set_split("21.6", "", WeatherApi::Status::ServiceError, kEn[K_MsgWeatherServiceError]);
+        if (index == 19) draw_temp_chart(288, 5.0 / 60.0, 288, 5.0 / 60.0, objects.btn_temp_range_24h);  // 24h: five-minute points
+        if (index == 20) draw_temp_chart(240, 3.0, 30, 24.0, objects.btn_temp_range_month);               // Month: 30 days
         lv_screen_load(screens[index]);
         lv_refr_now(display);
         assert(presented && flushed > 0);
@@ -77,5 +536,6 @@ int main(int argc, char **argv) {
     }
     lv_display_delete(display);
     lv_deinit();
-    std::puts("All 15 generated screens and CO2 warmup rendered; all 65536 saved RGB565 colors round-trip.");
+    std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
+              "two-line temperature chart rendered; all 65536 saved RGB565 colors round-trip.");
 }
