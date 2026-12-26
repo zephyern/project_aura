@@ -417,6 +417,15 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .chart-tooltip-name { font-size: 11px; font-weight: 600; }
     .chart-tooltip-value { color: #f8fafc; font-size: 11px; font-weight: 700; white-space: nowrap; }
     .chart-minmax { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: #6b7280; }
+    /* Value scale (charts.axis_enabled): labels on the left, tags on their points. */
+    .chart-axis-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px; margin: 20px 0; }
+    .chart-axis { position: relative; min-width: 40px; height: 140px; font-size: 10px; color: #9ca3af; }
+    .chart-axis span { position: absolute; right: 0; transform: translateY(-50%); white-space: nowrap; }
+    .chart-tag { position: absolute; left: 0; top: 0; z-index: 4; visibility: hidden; white-space: nowrap;
+      font-size: 11px; font-weight: 700; line-height: 14px; padding: 1px 4px; border-radius: 4px;
+      background: var(--surface); border: 1px solid currentColor; pointer-events: none; }
+    .chart-tag-dot { position: absolute; z-index: 4; width: 8px; height: 8px; border-radius: 50%;
+      transform: translate(-50%, -50%); pointer-events: none; }
     .no-data { color: #6b7280; font-size: 13px; padding: 24px 0; text-align: center; }
     .no-data.chart-error { color: #ef4444; }
 
@@ -1221,12 +1230,23 @@ function buildChartSvg(data, keys, colors, height, options) {
     yMin = Math.min(yMin, normalRange[0] - 0.5);
     yMax = Math.max(yMax, normalRange[1] + 0.5);
   }
-  const spread = yMax - yMin;
-  const pad = spread > 1e-6 ? spread * 0.12 : Math.max(Math.abs(yMax) * 0.08, 1);
-  yMin -= pad;
-  yMax += pad;
-  if (allVals.every(v => v >= 0) && yMin < 0) yMin = 0;
-  if (Math.abs(yMax - yMin) < 1e-6) { yMin -= 1; yMax += 1; }
+  // opts.valueAxis (charts.axis_enabled): the scale is the axis fitted to the
+  // readings, reported back through opts.valueAxis.fitted for the labels.
+  const valueAxis = opts.valueAxis && typeof opts.valueAxis === 'object' ? opts.valueAxis : null;
+  if (valueAxis) {
+    const fitted = valueAxisFit(yMin, yMax, valueAxis.limits);
+    if (!fitted) return '<div class="no-data chart-error">The value scale cannot be fitted to these readings</div>';
+    valueAxis.fitted = fitted;
+    yMin = fitted.min;
+    yMax = fitted.min + fitted.step * VALUE_AXIS_FLAT_STEPS;
+  } else {
+    const spread = yMax - yMin;
+    const pad = spread > 1e-6 ? spread * 0.12 : Math.max(Math.abs(yMax) * 0.08, 1);
+    yMin -= pad;
+    yMax += pad;
+    if (allVals.every(v => v >= 0) && yMin < 0) yMin = 0;
+    if (Math.abs(yMax - yMin) < 1e-6) { yMin -= 1; yMax += 1; }
+  }
 
   const xFor = i => data.length <= 1 ? 0 : (i / (data.length - 1)) * 100;
   const yFor = v => ((yMax - v) / (yMax - yMin)) * 100;
@@ -1274,6 +1294,9 @@ function buildChartSvg(data, keys, colors, height, options) {
       t: row._time || '--:--',
     }));
 
+    if (valueAxis) {
+      valueAxis.lines.push(pts.map(p => (isNum(p.v) && isNum(p.y) ? [+p.x.toFixed(2), +p.y.toFixed(2)] : null)));
+    }
     const segs = splitSegments(pts);
     segs.forEach(seg => {
       const linePath = buildSmoothPath(seg);
@@ -1779,6 +1802,194 @@ function chartCardWithOutdoor(card) {
   };
 }
 
+// ── Value scale (charts.axis_enabled; docs/CHARTS_HISTORY.md "Value axis") ──
+// As on the device: with the setting on, each chart's scale is fitted to its
+// readings alone (ChartValueAxis::fit: four divisions of 1, 2 or 5 times a
+// power of ten, or exactly four stored steps for a flat line), labelled up the
+// left side with the unit, and its MAX, MIN and NOW tags sit next to the points
+// they describe, each with a dot on its point, never over a line
+// (ChartTags::place). With it off the charts are the original ones.
+const VALUE_AXIS_FLAT_STEPS = 4;
+function chartValueAxisOn() {
+  return !!(deviceChartValues && deviceChartValues.axis_enabled === true);
+}
+// The device's ChartValueAxis::Limits per chart (src/ui/UiControllerGraphs*.cpp):
+// pointScale is how many stored steps make one display unit.
+function valueAxisLimits(key, unit) {
+  switch (key) {
+    case 'temperature': case 'outdoor_temp': return { pointScale: 10, floorZero: false, ceiling: null };
+    case 'humidity': return { pointScale: 10, floorZero: true, ceiling: 100 };
+    case 'pressure': return { pointScale: unit === 'inHg' ? 100 : 10, floorZero: false, ceiling: null };
+    case 'co': case 'pm1': case 'pm25': case 'pm4': case 'pm10':
+      return { pointScale: 10, floorZero: true, ceiling: null };
+    case 'hcho': case 'pm05': return { pointScale: 1, floorZero: true, ceiling: null };
+    // UiOptionalGasProfile graph_scale / DfrOptionalGasSensor::displayScale.
+    case 'optional_gas':
+      return { pointScale: unit === 'ppb' ? 1 : (unit === '%Vol' ? 10 : 100), floorZero: true, ceiling: null };
+    default: return { pointScale: 1, floorZero: false, ceiling: null }; // co2, voc, nox
+  }
+}
+// ChartValueAxis::fit in JavaScript: { min, step, decimals } or null.
+function valueAxisFit(low, high, limits) {
+  if (!isNum(low) || !isNum(high) || low > high || !(limits.pointScale > 0)) return null;
+  let axis;
+  const lowCoord = Math.round(low * limits.pointScale);
+  const highCoord = Math.round(high * limits.pointScale);
+  if (highCoord - lowCoord <= VALUE_AXIS_FLAT_STEPS) {
+    let minCoord = lowCoord - Math.trunc((VALUE_AXIS_FLAT_STEPS - (highCoord - lowCoord)) / 2);
+    if (limits.floorZero && minCoord < 0) minCoord = 0;
+    if (isNum(limits.ceiling)) {
+      const ceilingCoord = Math.round(limits.ceiling * limits.pointScale);
+      if (minCoord + VALUE_AXIS_FLAT_STEPS > ceilingCoord) minCoord = ceilingCoord - VALUE_AXIS_FLAT_STEPS;
+    }
+    if (minCoord > lowCoord || minCoord + VALUE_AXIS_FLAT_STEPS < highCoord) return null;
+    const step = 1 / limits.pointScale;
+    const exponent = Math.floor(Math.log10(step));
+    axis = { min: minCoord * step, step, decimals: exponent < 0 ? -exponent : 0 };
+  } else {
+    axis = multiAxisFit(low, high);
+    if (!axis) return null;
+  }
+  if (isNum(limits.ceiling) && axis.min + axis.step * VALUE_AXIS_FLAT_STEPS > limits.ceiling) {
+    const shifted = limits.ceiling - axis.step * VALUE_AXIS_FLAT_STEPS;
+    if (shifted <= low && (!limits.floorZero || shifted >= 0)) axis = { ...axis, min: shifted };
+  }
+  return axis;
+}
+// The labels from the top grid line down: "<value><unit>" with the axis' decimals.
+function valueAxisLabels(axis, unit) {
+  const out = [];
+  for (let i = VALUE_AXIS_FLAT_STEPS; i >= 0; --i) {
+    let v = axis.min + axis.step * i;
+    if (Math.abs(v) < axis.step / 1e6) v = 0; // no "-0"
+    out.push(v.toFixed(axis.decimals) + unit);
+  }
+  return out;
+}
+
+// ChartTags in JavaScript. Pixel coordinates: (0, 0) is the plot's top-left.
+const CHART_TAG_DOT = 8, CHART_TAG_GAP = 8, CHART_TAG_LINE_CLEAR = 3, CHART_TAG_SPACING = 4, CHART_TAG_SCAN = 2;
+function chartTagCandidates(tag) {
+  const a = tag.anchor, w = tag.w, h = tag.h;
+  const up = a.y - CHART_TAG_GAP - h, down = a.y + CHART_TAG_GAP;
+  const centred = a.x - Math.trunc(w / 2);
+  const toLeft = a.x + CHART_TAG_DOT / 2 - w, toRight = a.x - CHART_TAG_DOT / 2;
+  const besideLeft = a.x - CHART_TAG_GAP - w, besideRight = a.x + CHART_TAG_GAP;
+  const middle = a.y - Math.trunc(h / 2);
+  const r = (x, y) => ({ x, y, w, h });
+  const above = r(centred, up), aboveL = r(toLeft, up), aboveR = r(toRight, up);
+  const below = r(centred, down), belowL = r(toLeft, down), belowR = r(toRight, down);
+  const left = r(besideLeft, middle), right = r(besideRight, middle);
+  const upLeft = r(besideLeft, up), downLeft = r(besideLeft, down);
+  if (tag.kind === 'max') return [above, aboveL, aboveR, upLeft, below, belowL, belowR, left, right];
+  if (tag.kind === 'min') return [below, belowL, belowR, downLeft, above, aboveL, aboveR, left, right];
+  return [upLeft, downLeft, aboveL, belowL, left, above, below];
+}
+function chartTagOverlaps(a, b, spacing) {
+  return a.x < b.x + b.w + spacing && b.x < a.x + a.w + spacing && a.y < b.y + b.h + spacing && b.y < a.y + a.h + spacing;
+}
+function chartTagSegmentMeetsBox(p, q, x0, y0, x1, y1) {
+  const inside = pt => pt.x >= x0 && pt.x <= x1 && pt.y >= y0 && pt.y <= y1;
+  if (inside(p) || inside(q)) return true;
+  if ((p.x < x0 && q.x < x0) || (p.x > x1 && q.x > x1) || (p.y < y0 && q.y < y0) || (p.y > y1 && q.y > y1)) return false;
+  const orient = (a, b, c) => Math.sign((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x));
+  const onSeg = (a, b, c) => c.x >= Math.min(a.x, b.x) && c.x <= Math.max(a.x, b.x) && c.y >= Math.min(a.y, b.y) && c.y <= Math.max(a.y, b.y);
+  const meet = (p1, p2, q1, q2) => {
+    const o1 = orient(p1, p2, q1), o2 = orient(p1, p2, q2), o3 = orient(q1, q2, p1), o4 = orient(q1, q2, p2);
+    if (o1 !== o2 && o3 !== o4) return true;
+    return (o1 === 0 && onSeg(p1, p2, q1)) || (o2 === 0 && onSeg(p1, p2, q2)) ||
+      (o3 === 0 && onSeg(q1, q2, p1)) || (o4 === 0 && onSeg(q1, q2, p2));
+  };
+  const tl = { x: x0, y: y0 }, tr = { x: x1, y: y0 }, bl = { x: x0, y: y1 }, br = { x: x1, y: y1 };
+  return meet(p, q, tl, tr) || meet(p, q, tr, br) || meet(p, q, br, bl) || meet(p, q, bl, tl);
+}
+// A line is its points left to right, null for a gap.
+function chartTagCrossesLine(rect, line) {
+  const x0 = rect.x - CHART_TAG_LINE_CLEAR, y0 = rect.y - CHART_TAG_LINE_CLEAR;
+  const x1 = rect.x + rect.w - 1 + CHART_TAG_LINE_CLEAR, y1 = rect.y + rect.h - 1 + CHART_TAG_LINE_CLEAR;
+  for (let i = 0; i < line.length; ++i) {
+    const p = line[i];
+    if (!p) continue;
+    const next = line[i + 1];
+    if (next ? chartTagSegmentMeetsBox(p, next, x0, y0, x1, y1) : (p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1)) return true;
+  }
+  return false;
+}
+// Top-left corners for the tags inside area, in order, or null when one has
+// no free spot (the tags are then hidden, as on the device).
+function placeChartTags(tags, area, lines) {
+  const clampInto = r => ({ ...r,
+    x: Math.max(area.x, Math.min(r.x, area.x + area.w - r.w)),
+    y: Math.max(area.y, Math.min(r.y, area.y + area.h - r.h)) });
+  const dots = tags.map(t => ({ x: t.anchor.x - CHART_TAG_DOT / 2, y: t.anchor.y - CHART_TAG_DOT / 2, w: CHART_TAG_DOT, h: CHART_TAG_DOT }));
+  const placed = [];
+  const isFree = r => placed.every(p => !chartTagOverlaps(r, p, CHART_TAG_SPACING)) &&
+    dots.every(d => !chartTagOverlaps(r, d, 0)) && lines.every(line => !chartTagCrossesLine(r, line));
+  for (const tag of tags) {
+    if (!(tag.w > 0 && tag.h > 0 && tag.w <= area.w && tag.h <= area.h)) return null;
+    const spots = chartTagCandidates(tag).map(clampInto);
+    let found = spots.find(isFree) || null;
+    if (!found) {
+      const want = spots[0];
+      let best = -1;
+      for (let y = area.y; y <= area.y + area.h - want.h; y += CHART_TAG_SCAN) {
+        for (let x = area.x; x <= area.x + area.w - want.w; x += CHART_TAG_SCAN) {
+          const r = { x, y, w: want.w, h: want.h };
+          const d = (x - want.x) * (x - want.x) + (y - want.y) * (y - want.y);
+          if ((best < 0 || d < best) && isFree(r)) { best = d; found = r; }
+        }
+      }
+      if (!found) return null;
+    }
+    placed.push(found);
+  }
+  return placed.map(r => ({ x: r.x, y: r.y }));
+}
+// Highest, lowest and last drawn value of a line (the first of equal highs or
+// lows wins); null when the line has no value.
+function chartLineExtremes(values) {
+  let e = null;
+  values.forEach((v, i) => {
+    if (!isNum(v)) return;
+    if (!e) { e = { max: i, min: i, last: i }; return; }
+    if (v > values[e.max]) e.max = i;
+    if (v < values[e.min]) e.min = i;
+    e.last = i;
+  });
+  return e;
+}
+// After the cards are drawn: place each chart's tags by their measured size.
+// The plot's padding above and below (20 px, our pick) is room for them.
+const CHART_TAG_PAD = 20;
+function placeChartCardTags(root) {
+  root.querySelectorAll('.chart-axis-plot .chart-svg-wrap').forEach(wrap => {
+    const raw = wrap.getAttribute('data-tag-lines');
+    if (!raw) return;
+    const spec = JSON.parse(raw);
+    const w = wrap.clientWidth, h = wrap.clientHeight;
+    const px = p => (p ? { x: Math.round(p[0] * w / 100), y: Math.round(p[1] * h / 100) } : null);
+    const lines = spec.map(line => line.points.map(px));
+    const tagEls = Array.from(wrap.querySelectorAll('.chart-tag'));
+    const dotEls = Array.from(wrap.querySelectorAll('.chart-tag-dot'));
+    const tags = tagEls.map(el => {
+      const line = lines[Number(el.getAttribute('data-line'))];
+      return { kind: el.getAttribute('data-kind'), anchor: line[Number(el.getAttribute('data-index'))],
+        w: el.offsetWidth, h: el.offsetHeight };
+    });
+    const spots = placeChartTags(tags, { x: 0, y: -CHART_TAG_PAD, w, h: h + 2 * CHART_TAG_PAD }, lines);
+    if (!spots) {
+      console.warn('Chart tags hidden: no free spot next to their points');
+      dotEls.forEach(el => { el.style.display = 'none'; });
+      return;
+    }
+    tagEls.forEach((el, i) => {
+      el.style.left = spots[i].x + 'px';
+      el.style.top = spots[i].y + 'px';
+      el.style.visibility = 'visible';
+    });
+  });
+}
+
 function bindChartPointTooltips(root) {
   if (!root) return;
   root.querySelectorAll('.chart-svg-wrap').forEach(wrap => {
@@ -1965,6 +2176,9 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
       : `<span>min ${fmtMM(mmMin, cardUnit, minMaxDigits)}</span>
         <span>max ${fmtMM(mmMax, cardUnit, minMaxDigits)}</span>`;
 
+    const valueAxis = chartValueAxisOn() && rows.length >= 2
+      ? { limits: valueAxisLimits(lineKeys[0], lineUnits[0]), fitted: null, lines: [] }
+      : null;
     const svgHtml = rows.length >= 2
       ? buildChartSvg(rows, lineKeys, lineColors, 140, Object.assign({
           lineNames,
@@ -1972,8 +2186,33 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
           lineDigits,
           normalRange: card.normalRange,
           showPoints: true,
-        }, svgOptions))
+        }, svgOptions, valueAxis ? { valueAxis } : {}))
       : '<div class="no-data">Awaiting data</div>';
+    let plotHtml = `<div class="chart-svg-wrap">${svgHtml}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div>`;
+    let footerHtml = `<div class="chart-minmax">
+        ${minMaxHtml}
+      </div>`;
+    if (valueAxis && valueAxis.fitted) {
+      // Labels in the indoor line's unit, which a second line shares.
+      const labels = valueAxisLabels(valueAxis.fitted, lineUnits[0]).map((text, i) =>
+        `<span style="top:${(i * 100 / VALUE_AXIS_FLAT_STEPS).toFixed(2)}%">${esc(text)}</span>`).join('');
+      let tags = '';
+      const tagLines = [];
+      lineKeys.forEach((k, idx) => {
+        const values = rows.map(row => row[k]);
+        const e = chartLineExtremes(values);
+        tagLines.push({ points: valueAxis.lines[idx] });
+        if (!e) return;
+        [['max', 'MAX', e.max], ['min', 'MIN', e.min], ['now', 'NOW', e.last]].forEach(([kind, label, i]) => {
+          const p = valueAxis.lines[idx][i];
+          tags += `<span class="chart-tag-dot" style="left:${p[0]}%;top:${p[1]}%;background:${lineColors[idx]}"></span>` +
+            `<span class="chart-tag" data-kind="${kind}" data-line="${idx}" data-index="${i}" style="color:${lineColors[idx]}">${label} ${esc(fmtValForKey(k, values[i], lineDigits[idx]))}</span>`;
+        });
+      });
+      plotHtml = `<div class="chart-axis-plot"><div class="chart-axis">${labels}</div>` +
+        `<div class="chart-svg-wrap" data-tag-lines="${esc(JSON.stringify(tagLines))}">${svgHtml}${tags}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div></div>`;
+      footerHtml = '';
+    }
 
     const compareBtn = multiChartEnabled()
       ? `<button class="chart-compare-btn" type="button" data-keys="${esc(lineKeys.filter(k => k !== 'outdoor_temp').join(','))}">Compare</button>`
@@ -1987,13 +2226,12 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
           ).join('')}
         </div>
       </div>
-      <div class="chart-svg-wrap">${svgHtml}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div>
-      <div class="chart-minmax">
-        ${minMaxHtml}
-      </div>
+      ${plotHtml}
+      ${footerHtml}
     </div>`;
   }).join('');
   bindChartPointTooltips(el);
+  if (chartValueAxisOn()) placeChartCardTags(el);
   if (multiChartEnabled()) {
     el.querySelectorAll('.chart-compare-btn').forEach(btn => btn.addEventListener('click', () =>
       openMultiChart(btn.getAttribute('data-keys').split(','))));

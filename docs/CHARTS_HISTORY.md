@@ -538,6 +538,38 @@ Everything below describes the switch **on**.
 - **Spacing constants** (ours): 8 px between a point and its tag, 3 px between a tag and a
   line, 4 px between tags. NOW to the up-left first and the solid colour are ours.
 
+### Value scale on the web dashboard
+
+The web dashboard's Charts tab follows the same `axis_enabled` setting. With it off the tab is
+exactly as before: the padded scale, no labels, and the min/max row under each chart.
+
+With it on, every chart card (1h, 3h, 24h, Month, Year and Lifetime, and the two-line
+temperature chart with weather on):
+
+- **Scale.** Fitted to the readings alone with the device's rule (`valueAxisFit` is
+  `ChartValueAxis::fit` in JavaScript, with each chart's limits from the device: stored steps
+  per unit, the 0 floor for concentrations, humidity's 100 % ceiling), so a chart shows the
+  same round range on both. Readings that cannot be fitted show that in red instead of a
+  chart.
+- **Labels.** Five values up the left side, one per grid line, each with the unit, in the
+  indoor line's unit on the two-line chart.
+- **Tags.** MAX, MIN and NOW sit next to the points they describe, each with a dot on its
+  point in the line's colour, placed by the device's rule (`placeChartTags` is
+  `ChartTags::place` in JavaScript: the same candidate spots, 8 px gap, 3 px clear of every
+  line, 4 px between tags), after the card is drawn so each tag's real size is used. The
+  20 px above and below the plot is room for them (our pick). With no free spot at all the
+  tags and dots are hidden and the reason is logged. On the two-line chart each line has its
+  own three tags in its colour.
+- **The min/max row** under the chart is left out, since MIN and MAX are on the chart (our
+  pick); the latest values stay in the card's header.
+- Lines are checked as straight segments between the drawn points; the web draws them
+  smoothed, which can bend a little past a segment between two points.
+
+Page tests: `scripts/tests/dashboard-chart-axis.test.mjs` (9 cases: the switch, the fit
+against the device's test values, the limits and labels, tag spots against the device's
+values, no overlaps over 40 crowded scenes, a line pushing a tag away, extremes with gaps,
+the card with the switch off and on, the fitted scale in the drawing).
+
 Host tests: `test/test_chart_value_axis` (23 cases: round steps for a temperature day, a CO2
 range, spans widened to the minimum, the 0 floor and the 100 % ceiling, bad input, label
 text, the margin, gaps skipped, tags next to their points, tags sliding inside at the edges,

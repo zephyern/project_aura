@@ -89,7 +89,7 @@ function renderCard(on) {
     mapSeriesKeyToSensorKey: key => (key === 'temperature' ? 'temp' : key),
     buildChartSvg: (rows, keys, colors, h, options) => { svgCalls.push({ keys, colors, options }); return '<svg></svg>'; },
     bindChartPointTooltips: () => {},
-    multiChartEnabled: () => true,
+    multiChartEnabled: () => true, deviceChartValues: { axis_enabled: false },
     temperatureUnitLabel: () => '\u00B0C',
     pressureLabelText: () => 'Pressure', pressureUnitLabel: () => 'hPa', pressureDigits: () => 1,
     payload: {
