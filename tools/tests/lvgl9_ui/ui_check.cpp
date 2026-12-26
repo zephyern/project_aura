@@ -873,8 +873,12 @@ int main(int argc, char **argv) {
         }
         std::fclose(out);
     }
-    lv_display_delete(display);
-    lv_deinit();
+    // No lv_display_delete()/lv_deinit() here: deleting the About page's QR
+    // codes in LVGL 9.6.0 logs an error and so stops the check. The QR code
+    // destructor frees the canvas buffer but leaves the canvas pointing at it,
+    // then the canvas destructor drops that pointer from the image cache
+    // (widgets/qrcode/lv_qrcode.c, widgets/canvas/lv_canvas.c). Nothing is
+    // checked after the last screen, and the process ends here.
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
               "two-line temperature chart, Settings with MORE and the MORE page in every language, and the full-screen chart arrow and layout "
               "(temperature 24h and Month, CO2) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
