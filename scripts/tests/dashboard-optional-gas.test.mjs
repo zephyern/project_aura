@@ -60,6 +60,7 @@ function renderChart({type='O3', unit='ppb', digits=0, key='optional_gas', value
     convertChartValueByKey: (_key, value) => value,
     mapSeriesKeyToSensorKey: key => key,
     buildChartSvg: () => '<svg></svg>', bindChartPointTooltips: () => {},
+    multiChartEnabled: () => false,
     pressureLabelText: () => 'Pressure', pressureUnitLabel: () => 'inHg', pressureDigits: () => 2,
     chartPayload: { timestamps:values.map((_,i)=>i+1), series:[{key, values}] },
   });

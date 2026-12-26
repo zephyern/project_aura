@@ -88,6 +88,7 @@ function refreshContext(values, error) {
     deviceChartValues: null, deviceChartError: '',
     esc: String,
     syncChartPeriodBar: () => {},
+    syncMultiChart: () => {}, multiChartOpen: () => false,
     isLongRange: range => range === 'month' || range === 'year' || range === 'lifetime',
     document: { getElementById: id => (id === 'chartGrid' ? grid : null) },
     loadChartSettings: async () => {

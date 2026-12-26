@@ -321,6 +321,29 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .chart-period-title { min-width: 10em; text-align: center; font-size: 14px; font-weight: 700; color: var(--text); }
     .chart-period-btn { border: 1px solid var(--border-medium); background: var(--surface); color: var(--text); border-radius: 8px; padding: 4px 14px; font-size: 16px; font-weight: 700; cursor: pointer; }
     .chart-period-btn.is-hidden { visibility: hidden; }
+    .chart-compare-btn { border: 1px solid var(--border-medium); background: transparent; color: #9ca3af; border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 700; cursor: pointer; margin-left: 8px; }
+    .multi-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .multi-head .chart-name { flex: 1; }
+    .multi-head .seg-ctrl { flex: 0 0 auto; }
+    .multi-btn { border: 1px solid var(--border-medium); background: var(--surface); color: var(--text); border-radius: 6px; padding: 5px 11px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .multi-btn.active { background: var(--surface-raised); }
+    .multi-plot { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; }
+    .multi-axis { position: relative; min-width: 34px; height: 220px; font-size: 10px; color: #9ca3af; }
+    .multi-axis span { position: absolute; transform: translateY(-50%); white-space: nowrap; }
+    .multi-axis.left span { right: 0; }
+    .multi-axis.right span { left: 0; }
+    .multi-units { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; color: #9ca3af; margin-bottom: 4px; }
+    .multi-plot .chart-svg-wrap { height: 220px; }
+    .multi-times { display: flex; justify-content: space-between; font-size: 10px; color: #6b7280; margin-top: 4px; }
+    .multi-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .multi-chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-medium); background: var(--surface); color: var(--text); border-radius: 999px; padding: 3px 10px; font-size: 12px; cursor: pointer; }
+    .multi-chip.off { opacity: .4; }
+    .multi-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+    .multi-lines { margin-top: 10px; display: grid; gap: 8px; }
+    .multi-unit-title { font-size: 11px; font-weight: 700; color: #9ca3af; }
+    .multi-line-row { display: flex; justify-content: space-between; width: 100%; border: 1px solid var(--border-medium); background: transparent; color: var(--text); border-radius: 6px; padding: 6px 10px; font-size: 12px; cursor: pointer; margin-top: 4px; }
+    .multi-line-row.on { background: var(--surface-raised); }
+    .multi-msg { color: #f87171; font-size: 12px; margin-top: 8px; }
     #cgroupSeg .seg-btn.active,
     #crangeSeg .seg-btn.active {
       background: var(--surface-raised);
@@ -1877,9 +1900,12 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
         }, svgOptions))
       : '<div class="no-data">Awaiting data</div>';
 
+    const compareBtn = multiChartEnabled()
+      ? `<button class="chart-compare-btn" type="button" data-keys="${esc(lineKeys.join(','))}">Compare</button>`
+      : '';
     return `<div class="card-g7 chart-box">
       <div class="chart-head">
-        <span class="chart-name">${esc(cardTitle)}</span>
+        <span class="chart-name">${esc(cardTitle)}${compareBtn}</span>
         <div class="chart-latest-row">
           ${latestItems.map(item =>
             `<span class="chart-latest-item" style="color:${item.color}">${isNum(item.value) ? fmtValForKey(item.key, item.value, item.digits) : '-'}</span>`
@@ -1894,6 +1920,10 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
     </div>`;
   }).join('');
   bindChartPointTooltips(el);
+  if (multiChartEnabled()) {
+    el.querySelectorAll('.chart-compare-btn').forEach(btn => btn.addEventListener('click', () =>
+      openMultiChart(btn.getAttribute('data-keys').split(','))));
+  }
 }
 
 // ─────────────────────────────────────────────
@@ -2390,6 +2420,7 @@ function renderChartSettings(settings) {
   deviceChartError = '';
   for (const setting of CHART_SETTINGS) setChartSwitch(setting, settings[setting.key] === true);
   syncLongRangeButtons();
+  syncMultiChart();
 }
 async function loadChartSettings() {
   const read = await readSettingsJson('/api/charts/settings');
@@ -4148,6 +4179,282 @@ function renderChartsError(message) {
   el.innerHTML = `<div class="no-data chart-error">${esc(message)}</div>`;
 }
 
+// ── Multi-sensor chart (charts.multi_enabled; docs/CHARTS_HISTORY.md) ──
+// As on the device: while the setting is on, each chart gets a Compare button
+// (the device: hold the chart) that adds its lines to the ones already chosen
+// and opens one chart of several sensors over 1h, 3h or 24h, one unit per Y
+// axis (two at most), with LINES to pick them by unit and legend chips that
+// hide a line without dropping it. Kept in memory until the page reloads.
+const MULTI_RANGES = ['1h', '3h', '24h'];
+const MULTI_DIVISIONS = 4;
+const MULTI_THIRD_UNIT = 'Only two units fit, one per side. Remove the lines of one unit first.';
+const multiChart = {
+  open: false,
+  range: '3h',          // the device's first range
+  lines: [],            // chosen keys, in the order chosen
+  hidden: {},           // key -> true while hidden
+  axes: [null, null],   // unit on the left and right axis
+  linesOpen: false,
+  thirdUnit: false,
+  gasUnit: null,        // the optional gas unit the selection was made with
+};
+
+function multiChartEnabled() {
+  return !!(deviceChartValues && deviceChartValues.multi_enabled === true);
+}
+
+// Every sensor the page charts, with the name, unit and colour of its chart.
+function multiChartSensors() {
+  const out = [];
+  Object.keys(CHART_LAYOUTS).forEach(group => CHART_LAYOUTS[group]
+    .filter(shouldShowChartCard)
+    .map(chartCardForState)
+    .forEach(card => card.lines.forEach(line => {
+      let unit = line.unit || card.unit || '';
+      let name = line.name || line.key.toUpperCase();
+      let digits = Number.isInteger(line.digits) ? line.digits : 1;
+      if (line.key === 'temperature') unit = temperatureUnitLabel(settings.tempUnit);
+      if (line.key === 'pressure') {
+        unit = pressureUnitLabel(settings.tempUnit);
+        name = pressureLabelText();
+        digits = pressureDigits(settings.tempUnit);
+      }
+      out.push({ key: line.key, group, name, unit, digits, color: line.color || '#3dd6c6' });
+    })));
+  return out;
+}
+
+function multiSensor(key) {
+  return multiChartSensors().find(s => s.key === key) || null;
+}
+
+// Add or remove one line. A third unit is refused and changes nothing.
+function toggleMultiLine(key) {
+  const sensor = multiSensor(key);
+  if (!sensor) return 'missing';
+  const at = multiChart.lines.indexOf(key);
+  if (at >= 0) {
+    multiChart.lines.splice(at, 1);
+    delete multiChart.hidden[key];
+    multiChart.axes = multiChart.axes.map(unit =>
+      unit !== null && multiChart.lines.some(k => { const s = multiSensor(k); return s && s.unit === unit; }) ? unit : null);
+    return 'removed';
+  }
+  if (!multiChart.axes.includes(sensor.unit)) {
+    const free = multiChart.axes.indexOf(null);
+    if (free < 0) return 'third_unit';
+    multiChart.axes[free] = sensor.unit;
+  }
+  multiChart.lines.push(key);
+  return 'added';
+}
+
+function multiGasUnit() {
+  const gas = multiSensor('optional_gas');
+  return gas ? gas.unit : null;
+}
+
+function openMultiChart(keys) {
+  // A different optional gas sensor can change its unit group: start again.
+  if (multiChart.gasUnit !== multiGasUnit()) {
+    multiChart.lines = [];
+    multiChart.hidden = {};
+    multiChart.axes = [null, null];
+  }
+  multiChart.gasUnit = multiGasUnit();
+  multiChart.thirdUnit = false;
+  multiChart.linesOpen = false;
+  keys.forEach(key => {
+    if (multiChart.lines.includes(key)) {
+      delete multiChart.hidden[key];
+    } else if (toggleMultiLine(key) === 'third_unit') {
+      // The chart opens on the two units already there and says why.
+      multiChart.thirdUnit = true;
+      multiChart.linesOpen = true;
+    }
+  });
+  multiChart.open = true;
+  refreshCharts().catch(() => {});
+}
+
+function multiChartOpen() {
+  return multiChart.open;
+}
+
+// The page's own range or group buttons leave the multi-sensor chart.
+function leaveMultiChart() {
+  multiChart.open = false;
+}
+
+function closeMultiChart() {
+  if (!multiChart.open) return;
+  multiChart.open = false;
+  multiChart.linesOpen = false;
+  multiChart.thirdUnit = false;
+  refreshCharts().catch(() => {});
+}
+
+// Turned off while open: back to the sensor charts, as on the device.
+function syncMultiChart() {
+  if (multiChart.open && !multiChartEnabled()) closeMultiChart();
+}
+
+function multiNiceStep(value) {
+  if (!isFinite(value) || value <= 0) return 1;
+  const exponent = Math.floor(Math.log10(value));
+  const base = Math.pow(10, exponent);
+  const normalized = value / base;
+  const nice = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+  return nice * base;
+}
+
+// The smallest round axis holding [low, high] (MultiChartAxis::fit).
+function multiAxisFit(low, high) {
+  if (!isFinite(low) || !isFinite(high) || low > high) return null;
+  let span = high - low;
+  if (span <= 0) {
+    span = Math.abs(high) * 0.1;
+    if (span <= 0) span = 1;
+    low -= span / 2;
+    high += span / 2;
+  }
+  let step = multiNiceStep(span / MULTI_DIVISIONS);
+  let min = Math.floor(low / step) * step;
+  for (let round = 0; round < 8 && min + step * MULTI_DIVISIONS < high; ++round) {
+    step = multiNiceStep(step * 1.5);
+    min = Math.floor(low / step) * step;
+  }
+  if (min + step * MULTI_DIVISIONS < high) return null;
+  const exponent = Math.floor(Math.log10(step));
+  return { min, step, decimals: exponent < 0 ? -exponent : 0 };
+}
+
+// The chosen lines' rows from /api/charts, one read per group they come from.
+async function readMultiRows(signal) {
+  const sensors = multiChart.lines.map(multiSensor).filter(Boolean);
+  const groups = [...new Set(sensors.map(s => s.group))];
+  const byTs = new Map();
+  for (const group of groups) {
+    const payload = await getJson('/api/charts?group=' + encodeURIComponent(group) + '&window=' +
+      encodeURIComponent(multiChart.range), { signal });
+    const timestamps = Array.isArray(payload && payload.timestamps) ? payload.timestamps : [];
+    const series = Array.isArray(payload && payload.series) ? payload.series : [];
+    series.forEach(s => {
+      if (!s || !sensors.some(x => x.key === s.key)) return;
+      timestamps.forEach((ts, i) => {
+        if (!byTs.has(ts)) byTs.set(ts, { _ts: ts, _time: formatChartTime(ts) });
+        const raw = Array.isArray(s.values) && isNum(s.values[i]) ? s.values[i] : null;
+        byTs.get(ts)[s.key] = convertChartValueByKey(s.key, raw, settings.tempUnit);
+      });
+    });
+  }
+  return [...byTs.values()].sort((a, b) => a._ts - b._ts);
+}
+
+function multiLinePath(rows, key, yFor) {
+  const xFor = i => rows.length <= 1 ? 0 : (i / (rows.length - 1)) * 100;
+  const pts = rows.map((row, i) => ({ x: xFor(i), y: isNum(row[key]) ? yFor(row[key]) : null, v: row[key] }));
+  return splitSegments(pts).map(seg => buildSmoothPath(seg)).filter(Boolean);
+}
+
+function renderMultiChart(rows) {
+  const el = document.getElementById('chartGrid');
+  if (!el) return;
+  const sensors = multiChart.lines.map(multiSensor).filter(Boolean);
+  const visible = sensors.filter(s => !multiChart.hidden[s.key]);
+  const axes = multiChart.axes.map(unit => {
+    if (unit === null) return null;
+    const vals = [];
+    visible.filter(s => s.unit === unit).forEach(s => rows.forEach(r => { if (isNum(r[s.key])) vals.push(r[s.key]); }));
+    return vals.length ? multiAxisFit(Math.min(...vals), Math.max(...vals)) : null;
+  });
+  let svg = '<div class="no-data">Pick lines to compare</div>';
+  if (visible.length && rows.length >= 2) {
+    let paths = '';
+    visible.forEach(s => {
+      const axis = axes[multiChart.axes.indexOf(s.unit)];
+      if (!axis) return;
+      const top = axis.min + axis.step * MULTI_DIVISIONS;
+      const yFor = v => ((top - v) / (top - axis.min)) * 100;
+      multiLinePath(rows, s.key, yFor).forEach(d => {
+        paths += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+      });
+    });
+    let grid = '';
+    for (let i = 0; i <= MULTI_DIVISIONS; ++i) {
+      const y = (i * 100 / MULTI_DIVISIONS).toFixed(2);
+      grid += `<line x1="0" y1="${y}" x2="100" y2="${y}" stroke="#35464a" stroke-width="0.7" stroke-dasharray="2.5 2.5" vector-effect="non-scaling-stroke"/>`;
+    }
+    svg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none">${grid}${paths}</svg>`;
+  } else if (visible.length) {
+    svg = '<div class="no-data">Awaiting data</div>';
+  }
+  const axisLabels = (side, axis) => {
+    if (!axis) return `<div class="multi-axis ${side}"></div>`;
+    let html = '';
+    for (let i = 0; i <= MULTI_DIVISIONS; ++i) {
+      const v = axis.min + axis.step * (MULTI_DIVISIONS - i);
+      html += `<span style="top:${(i * 100 / MULTI_DIVISIONS).toFixed(2)}%">${esc(v.toFixed(axis.decimals))}</span>`;
+    }
+    return `<div class="multi-axis ${side}">${html}</div>`;
+  };
+  const rangeBtns = MULTI_RANGES.map(r =>
+    `<button class="seg-btn${r === multiChart.range ? ' active' : ''}" type="button" data-multi-range="${r}">${r}</button>`).join('');
+  const chips = sensors.map(s =>
+    `<button class="multi-chip${multiChart.hidden[s.key] ? ' off' : ''}" type="button" data-multi-chip="${esc(s.key)}"><span class="multi-dot" style="background:${s.color}"></span>${esc(s.name)}</button>`).join('');
+  let linesHtml = '';
+  if (multiChart.linesOpen) {
+    const all = multiChartSensors();
+    const units = [];
+    all.forEach(s => { if (!units.includes(s.unit)) units.push(s.unit); });
+    linesHtml = '<div class="multi-lines">' + units.map(unit =>
+      `<div><div class="multi-unit-title">${esc(unit)}</div>` + all.filter(s => s.unit === unit).map(s =>
+        `<button class="multi-line-row${multiChart.lines.includes(s.key) ? ' on' : ''}" type="button" data-multi-line="${esc(s.key)}"><span>${esc(s.name)}</span><span>${esc(unit)}</span></button>`).join('') +
+      '</div>').join('') + '</div>' +
+      (multiChart.thirdUnit ? `<div class="multi-msg" role="status">${esc(MULTI_THIRD_UNIT)}</div>` : '');
+  }
+  const first = rows.length ? rows[0]._time : '';
+  const last = rows.length ? rows[rows.length - 1]._time : '';
+  el.innerHTML = `<div class="card-g7 chart-box multi-box">
+    <div class="multi-head">
+      <span class="chart-name">Compare</span>
+      <div class="seg-ctrl">${rangeBtns}</div>
+      <button class="multi-btn${multiChart.linesOpen ? ' active' : ''}" type="button" id="multiLinesBtn">Lines</button>
+      <button class="multi-btn" type="button" id="multiBackBtn">Back</button>
+    </div>
+    <div class="multi-units"><span>${esc(multiChart.axes[0] || '')}</span><span>${esc(multiChart.axes[1] || '')}</span></div>
+    <div class="multi-plot">${axisLabels('left', axes[0])}<div class="chart-svg-wrap">${svg}</div>${axisLabels('right', axes[1])}</div>
+    <div class="multi-times"><span>${esc(first)}</span><span>${esc(last)}</span></div>
+    <div class="multi-legend">${chips}</div>
+    ${linesHtml}
+  </div>`;
+  el.querySelectorAll('[data-multi-range]').forEach(btn => btn.addEventListener('click', () => {
+    multiChart.range = btn.getAttribute('data-multi-range');
+    refreshCharts().catch(() => {});
+  }));
+  el.querySelectorAll('[data-multi-chip]').forEach(btn => btn.addEventListener('click', () => {
+    const key = btn.getAttribute('data-multi-chip');
+    if (multiChart.hidden[key]) delete multiChart.hidden[key]; else multiChart.hidden[key] = true;
+    renderMultiChart(rows);
+  }));
+  el.querySelectorAll('[data-multi-line]').forEach(btn => btn.addEventListener('click', () => {
+    multiChart.thirdUnit = toggleMultiLine(btn.getAttribute('data-multi-line')) === 'third_unit';
+    refreshCharts().catch(() => {});
+  }));
+  document.getElementById('multiLinesBtn').addEventListener('click', () => {
+    multiChart.linesOpen = !multiChart.linesOpen;
+    multiChart.thirdUnit = false;
+    renderMultiChart(rows);
+  });
+  document.getElementById('multiBackBtn').addEventListener('click', closeMultiChart);
+}
+
+async function refreshMultiChart(token, signal) {
+  const rows = await readMultiRows(signal);
+  if (token !== chartsRefreshToken) return;
+  renderMultiChart(rows);
+}
+
 async function refreshCharts() {
   if (otaUploadInFlight || otaAwaitingDeviceOutcome || otaRestartPending) return;
   if (chartsRefreshController) {
@@ -4166,6 +4473,14 @@ async function refreshCharts() {
         renderChartsError(deviceChartError);
         return;
       }
+    }
+    syncMultiChart();
+    if (multiChartOpen()) {
+      const bar = document.getElementById('chartPeriodBar');
+      if (bar) bar.remove();
+      await refreshMultiChart(token, controller.signal);
+      lastStateError = '';
+      return;
     }
     syncChartPeriodBar();
     if (isLongRange(chartRange)) {
@@ -4263,6 +4578,7 @@ document.querySelectorAll('#cgroupSeg .seg-btn').forEach(btn => {
   btn.addEventListener('click', () => {
     chartGroup = btn.getAttribute('data-group') || 'core';
     document.querySelectorAll('#cgroupSeg .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    leaveMultiChart();
     refreshCharts().catch(() => {});
   });
 });
@@ -4270,6 +4586,7 @@ document.querySelectorAll('#cgroupSeg .seg-btn').forEach(btn => {
 // Chart range segment
 function selectChartRange(range) {
   chartRange = range;
+  leaveMultiChart();
   if (isLongRange(range)) {
     chartPeriod = null;
     chartPeriods = null;
