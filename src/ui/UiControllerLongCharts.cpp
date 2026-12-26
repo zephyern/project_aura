@@ -264,8 +264,7 @@ UiController::PeriodChartStatus UiController::load_period_chart(LongRange range,
     }
     const uint32_t start = layout.start;
     const uint32_t end = layout.end;
-    // Gas and outdoor records carry a source; only the current one belongs here.
-    const bool has_source = metric_id == ChartsHistory::METRIC_OPTIONAL_GAS || metric_id == ChartsHistory::METRIC_OUTDOOR_TEMP;
+    const bool has_source = ChartsHistory::metricHasSource(static_cast<ChartsHistory::Metric>(metric_id));
     const uint8_t source = chartsHistory.chartSource(static_cast<ChartsHistory::Metric>(metric_id));
     // The period in progress is read again each hour; a past one never changes.
     const time_t now = time(nullptr);

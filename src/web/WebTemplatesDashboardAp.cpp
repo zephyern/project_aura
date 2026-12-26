@@ -1106,7 +1106,7 @@ function pressureDigits(tempUnit) {
 }
 function convertChartValueByKey(key, value, tempUnit) {
   if (!isNum(value)) return value;
-  if (key === 'temp' || key === 'temperature') return tempToDisplay(value, tempUnit);
+  if (key === 'temp' || key === 'temperature' || key === 'outdoor_temp') return tempToDisplay(value, tempUnit);
   if (key === 'pressure') return pressureToDisplay(value, tempUnit);
   return value;
 }
@@ -1760,6 +1760,21 @@ function chartCardForState(card) {
   };
 }
 
+// Weather on (docs/WEATHER.md): the temperature chart gets the outdoor line,
+// as on the device: indoor in its usual colour, outdoor in cyan
+// (kOutdoorTempLineColour), each with its own band, sharing the range; min,
+// max and the latest value show both, indoor first.
+const OUTDOOR_TEMP_LINE = { key:'outdoor_temp', name:'Outdoor', color:'#00e5ff', digits:1, unit:'\u00B0C' };
+function chartCardWithOutdoor(card) {
+  if (!chartOutdoorOn() || !card || !Array.isArray(card.lines) ||
+      !card.lines.some(line => line && line.key === 'temperature')) return card;
+  return {
+    ...card,
+    lines: card.lines.map(line => (line.key === 'temperature' ? { ...line, name: 'Indoor' } : line))
+      .concat([OUTDOOR_TEMP_LINE]),
+  };
+}
+
 function bindChartPointTooltips(root) {
   if (!root) return;
   root.querySelectorAll('.chart-svg-wrap').forEach(wrap => {
@@ -1887,7 +1902,8 @@ function renderCharts(payload, options) {
 function renderChartCards(el, rows, seriesByKey, svgOptions) {
   const layout = (CHART_LAYOUTS[chartGroup] || CHART_LAYOUTS.core)
     .filter(shouldShowChartCard)
-    .map(chartCardForState);
+    .map(chartCardForState)
+    .map(chartCardWithOutdoor);
   el.innerHTML = layout.map(card => {
     const pressureCard = card.lines.some(line => line.key === 'pressure');
     const cardTitle = pressureCard ? pressureLabelText() : card.title;
@@ -1898,7 +1914,7 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
       return line.name || line.key.toUpperCase();
     });
     const lineUnits = card.lines.map(line => {
-      if (line.key === 'temperature') return temperatureUnitLabel(settings.tempUnit);
+      if (line.key === 'temperature' || line.key === 'outdoor_temp') return temperatureUnitLabel(settings.tempUnit);
       if (line.key === 'pressure') return pressureUnitLabel(settings.tempUnit);
       return line.unit || card.unit || '';
     });
@@ -1906,7 +1922,7 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
       if (line.key === 'pressure') return pressureDigits(settings.tempUnit);
       return Number.isInteger(line.digits) ? line.digits : 1;
     });
-    const cardUnit = card.lines.length === 1
+    const cardUnit = card.lines.length === 1 || lineKeys.includes('outdoor_temp')
       ? lineUnits[0]
       : (card.unit || '');
     const minMaxDigits = card.lines.length === 1 && lineKeys[0] === 'optional_gas' && cardUnit === 'ppb'
@@ -1932,6 +1948,18 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
     });
     const mmMin = vals.length ? Math.min(...vals) : null;
     const mmMax = vals.length ? Math.max(...vals) : null;
+    // With the outdoor line each line keeps its own min and max, indoor first.
+    const perLineMinMax = lineKeys.includes('outdoor_temp');
+    const lineMinMax = pick => lineKeys.map((k, idx) => {
+      const own = rows.map(row => row[k]).filter(isNum);
+      const v = own.length ? pick(...own) : null;
+      return `<b style="color:${lineColors[idx]}">${isNum(v) ? fmtValForKey(k, v, lineDigits[idx]) : '-'}</b>`;
+    }).join(' / ');
+    const minMaxHtml = perLineMinMax
+      ? `<span>min ${lineMinMax(Math.min)} ${esc(cardUnit)}</span>
+        <span>max ${lineMinMax(Math.max)} ${esc(cardUnit)}</span>`
+      : `<span>min ${fmtMM(mmMin, cardUnit, minMaxDigits)}</span>
+        <span>max ${fmtMM(mmMax, cardUnit, minMaxDigits)}</span>`;
 
     const svgHtml = rows.length >= 2
       ? buildChartSvg(rows, lineKeys, lineColors, 140, Object.assign({
@@ -1944,7 +1972,7 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
       : '<div class="no-data">Awaiting data</div>';
 
     const compareBtn = multiChartEnabled()
-      ? `<button class="chart-compare-btn" type="button" data-keys="${esc(lineKeys.join(','))}">Compare</button>`
+      ? `<button class="chart-compare-btn" type="button" data-keys="${esc(lineKeys.filter(k => k !== 'outdoor_temp').join(','))}">Compare</button>`
       : '';
     return `<div class="card-g7 chart-box">
       <div class="chart-head">
@@ -1957,8 +1985,7 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
       </div>
       <div class="chart-svg-wrap">${svgHtml}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div>
       <div class="chart-minmax">
-        <span>min ${fmtMM(mmMin, cardUnit, minMaxDigits)}</span>
-        <span>max ${fmtMM(mmMax, cardUnit, minMaxDigits)}</span>
+        ${minMaxHtml}
       </div>
     </div>`;
   }).join('');
@@ -2449,6 +2476,13 @@ chartsForm.values = {};
 // only the features these turn on. Null until a load succeeds.
 let deviceChartValues = null;
 let deviceChartError = '';
+// Weather on or off as the device last said (/api/weather/settings): the
+// outdoor line follows the device's rule, on while its status is not off.
+let deviceWeatherOn = null;
+let deviceWeatherError = '';
+function chartOutdoorOn() {
+  return deviceWeatherOn === true;
+}
 function setChartSwitch(setting, on) {
   chartsForm.values[setting.key] = on === true;
   updateToggleDom(setting.sw, chartsForm.values[setting.key]);
@@ -2531,6 +2565,8 @@ function setWeatherEnabledSwitch(on) {
   updateToggleDom('weatherEnabledSw', weatherForm.enabled);
 }
 function renderWeatherSettings(settings) {
+  deviceWeatherOn = settings.status !== 'off';
+  deviceWeatherError = '';
   setWeatherEnabledSwitch(settings.enabled === true);
   setSettingsNote('weatherState', weatherStateText(settings), '');
 }
@@ -2570,7 +2606,8 @@ function weatherLookupProblems(query, country) {
 async function loadWeatherSettings() {
   const read = await readSettingsJson('/api/weather/settings');
   if (read.error) {
-    setSettingsNote('weatherNote', 'Weather settings did not load: ' + read.error, 'err');
+    deviceWeatherError = 'Weather settings did not load: ' + read.error;
+    setSettingsNote('weatherNote', deviceWeatherError, 'err');
     return;
   }
   renderWeatherSettings(read.value);
@@ -4190,6 +4227,7 @@ function chartGroupKeys() {
   const keys = [];
   (CHART_LAYOUTS[chartGroup] || CHART_LAYOUTS.core)
     .filter(shouldShowChartCard)
+    .map(chartCardWithOutdoor)
     .forEach(card => card.lines.forEach(line => { if (!keys.includes(line.key)) keys.push(line.key); }));
   return keys;
 }
@@ -4199,7 +4237,7 @@ async function refreshMonthCharts(token, signal) {
   const period = chartPeriod !== null ? String(chartPeriod) : 'latest';
   const hour = Math.floor(Date.now() / 3600000);
   const range = chartRange;
-  const id = range + '|' + chartGroup + '|' + period;
+  const id = range + '|' + chartGroup + '|' + period + (chartOutdoorOn() ? '|outdoor' : '');
   const cache = monthChartCache;
   const pastMonth = cache && cache.period !== null && chartPeriods && cache.period < chartPeriods.latest;
   if (cache && cache.id === id && (pastMonth || cache.hour === hour)) {
@@ -4652,6 +4690,14 @@ async function refreshCharts() {
       if (token !== chartsRefreshToken) return;
       if (!deviceChartValues) {
         renderChartsError(deviceChartError);
+        return;
+      }
+    }
+    if (deviceWeatherOn === null) {
+      await loadWeatherSettings();
+      if (token !== chartsRefreshToken) return;
+      if (deviceWeatherOn === null) {
+        renderChartsError(deviceWeatherError);
         return;
       }
     }

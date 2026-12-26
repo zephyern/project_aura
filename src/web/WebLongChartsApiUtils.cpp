@@ -30,7 +30,7 @@ void fillPeriods(ArduinoJson::JsonObject root, const Periods &periods) {
 
 } // namespace
 
-ParseResult parseRequest(const String &range, const String &metric, const String &period) {
+ParseResult parseRequest(const String &range, const String &metric, const String &period, bool outdoor) {
     ParseResult result;
     if (range == "month") {
         result.request.range = LongChartLoad::Range::Month;
@@ -42,7 +42,7 @@ ParseResult parseRequest(const String &range, const String &metric, const String
         result.error = "Unknown range (month, year or lifetime)";
         return result;
     }
-    if (!WebChartsUtils::chartMetricForKey(metric, result.request.metric)) {
+    if (!WebChartsUtils::chartMetricForKey(metric, outdoor, result.request.metric)) {
         result.error = "Unknown metric";
         return result;
     }

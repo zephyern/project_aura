@@ -130,7 +130,13 @@ void chartGroupMetrics(const String &group_arg,
     metric_count = sizeof(kChartCoreMetrics) / sizeof(kChartCoreMetrics[0]);
 }
 
-bool chartMetricForKey(const String &key, const ChartMetricSpec *&spec) {
+const ChartMetricSpec kChartOutdoorMetric = {"outdoor_temp", "C", ChartsHistory::METRIC_OUTDOOR_TEMP};
+
+bool chartMetricForKey(const String &key, bool outdoor, const ChartMetricSpec *&spec) {
+    if (outdoor && key == kChartOutdoorMetric.key) {
+        spec = &kChartOutdoorMetric;
+        return true;
+    }
     struct Group {
         const ChartMetricSpec *metrics;
         size_t count;

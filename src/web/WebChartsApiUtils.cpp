@@ -17,6 +17,8 @@ namespace WebChartsApiUtils {
 namespace {
 
 constexpr uint32_t kChartStepS = Config::CHART_HISTORY_STEP_MS / 1000UL;
+// The largest group (five metrics) plus the outdoor line.
+constexpr size_t kMaxSeries = 6;
 
 bool history_latest_metric(const HistoryView &history,
                            ChartsHistory::Metric metric,
@@ -33,14 +35,25 @@ void fillJson(ArduinoJson::JsonObject root,
               const HistoryView &history,
               const String &window_arg,
               const String &group_arg,
-              const char *optional_gas_unit, bool include_statistics) {
+              const char *optional_gas_unit, bool include_statistics, bool include_outdoor) {
     const char *window_name = "3h";
     const uint16_t window_points = WebChartsUtils::chartWindowPoints(window_arg, window_name);
 
     const char *group_name = "core";
-    const WebChartsUtils::ChartMetricSpec *metrics = nullptr;
+    const WebChartsUtils::ChartMetricSpec *group_metrics = nullptr;
+    size_t group_count = 0;
+    WebChartsUtils::chartGroupMetrics(group_arg, group_name, group_metrics, group_count);
+    // Weather on (docs/WEATHER.md): the outdoor line goes on the temperature
+    // chart, so the core group gets its series right after temperature.
+    const WebChartsUtils::ChartMetricSpec *metrics[kMaxSeries] = {};
     size_t metric_count = 0;
-    WebChartsUtils::chartGroupMetrics(group_arg, group_name, metrics, metric_count);
+    for (size_t i = 0; i < group_count && metric_count < kMaxSeries; ++i) {
+        metrics[metric_count++] = &group_metrics[i];
+        if (include_outdoor && group_metrics[i].metric == ChartsHistory::METRIC_TEMPERATURE &&
+            metric_count < kMaxSeries) {
+            metrics[metric_count++] = &WebChartsUtils::kChartOutdoorMetric;
+        }
+    }
 
     const uint16_t total_count = history.count();
     const uint16_t available = (total_count < window_points) ? total_count : window_points;
@@ -51,7 +64,8 @@ void fillJson(ArduinoJson::JsonObject root,
     const bool has_epoch = latest_epoch > Config::TIME_VALID_EPOCH;
 
     // The web chart shape is unchanged by flash schema v4 (outdoor temperature
-    // is not on the web page), so the API keeps reporting version 3.
+    // is one more series while weather is on), so the API keeps reporting
+    // version 3.
     root["schema_version"] = kWebChartSchemaVersion;
     root["value_semantics"] = "mean_with_labelled_legacy_snapshots";
     root["success"] = true;
@@ -86,7 +100,7 @@ void fillJson(ArduinoJson::JsonObject root,
 
     ArduinoJson::JsonArray series = root["series"].to<ArduinoJson::JsonArray>();
     for (size_t i = 0; i < metric_count; ++i) {
-        const WebChartsUtils::ChartMetricSpec &spec = metrics[i];
+        const WebChartsUtils::ChartMetricSpec &spec = *metrics[i];
         // History is canonical ppm; only the display API converts SEN0321 to ppb.
         const float scale = spec.metric == ChartsHistory::METRIC_OPTIONAL_GAS &&
                             optional_gas_unit && strcmp(optional_gas_unit, "ppb") == 0 ? 1000.0f : 1.0f;
@@ -169,8 +183,10 @@ void fillHistoryJson(ArduinoJson::JsonObject root, const HistoryView &history,
         // Numeric metric IDs are fixed by the versioned schema, never by display order.
         for (int m = 0; m < ChartsHistory::kMetricCount; ++m) {
             if (!(record.valid_mask & (1U << m))) continue;
-            // Outdoor temperature is device UI, charts and history only, not
-            // the web page (Daniel, Nov 9 2026, plan Q9; docs/WEATHER.md).
+            // Outdoor temperature is on the web page's charts (Daniel, Dec 25
+            // 2026, replacing plan Q9's device-only scope) through /api/charts
+            // and /api/charts/long; this export keeps schema v3 without it
+            // (docs/WEATHER.md).
             if (m == ChartsHistory::METRIC_OUTDOOR_TEMP) continue;
             char key[4]; snprintf(key, sizeof(key), "%d", m);
             auto metric = metrics[key].to<ArduinoJson::JsonObject>();

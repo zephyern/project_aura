@@ -16,6 +16,7 @@
 #include "modules/StorageManager.h"
 #include "ui/LongChartLoad.h"
 #include "web/WebLongChartsApiUtils.h"
+#include "web/WebOutdoorCharts.h"
 #include "web/WebResponseUtils.h"
 
 namespace {
@@ -54,12 +55,13 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         server->send(503, "application/json", ota_busy_json);
         return;
     }
-    if (!context.storage || !context.charts_runtime) {
-        send_error(*server, 503, "Storage or charts unavailable");
+    if (!context.storage || !context.charts_runtime || !context.weather) {
+        send_error(*server, 503, "Storage, charts or weather unavailable");
         return;
     }
     const WebLongChartsApiUtils::ParseResult parsed =
-        WebLongChartsApiUtils::parseRequest(server->arg("range"), server->arg("metric"), server->arg("period"));
+        WebLongChartsApiUtils::parseRequest(server->arg("range"), server->arg("metric"), server->arg("period"),
+                                            WebOutdoorCharts::on(*context.weather));
     if (!parsed.ok) {
         send_error(*server, 400, parsed.error);
         return;
@@ -96,7 +98,7 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
 
     const WebChartsUtils::ChartMetricSpec &spec = *parsed.request.metric;
     const bool gas = spec.metric == ChartsHistory::METRIC_OPTIONAL_GAS;
-    const uint8_t source = gas ? context.charts_runtime->optionalGasType() : 0;
+    const uint8_t source = ChartsHistory::chartSourceFor(spec.metric, context.charts_runtime->optionalGasType());
     LongChartSeries::Layout layout;
     if (!LongChartLoad::layout(range, period, first, now, layout)) {
         LOGE("Web", "no time span for %s %ld", LongChartLoad::name(range), static_cast<long>(period));
@@ -106,7 +108,8 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
     LongChartLoad::Chart chart;
     const LongChartLoad::Status status =
         LongChartLoad::load(range, history, LongHistory::ChartCaller::Web, layout,
-                            LongChartLoad::Metric{spec.metric, gas, source}, chart);
+                            LongChartLoad::Metric{spec.metric, ChartsHistory::metricHasSource(spec.metric), source},
+                            chart);
     if (status != LongChartLoad::Status::Ready) {
         send_failure(*server, WebLongChartsApiUtils::loadFailure(status), &periods);
         return;

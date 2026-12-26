@@ -14,8 +14,9 @@
 namespace WebChartsApiUtils {
 
 // The /api/charts JSON shape version. Independent of the flash block schema
-// (ChartsHistory::kSchemaVersion): v4 only added outdoor temperature, which
-// the web API does not carry.
+// (ChartsHistory::kSchemaVersion): v4 added outdoor temperature, which the
+// chart API carries only as one more series while weather is on, so the shape
+// is unchanged.
 constexpr uint16_t kWebChartSchemaVersion = 3;
 
 class HistoryView {
@@ -41,6 +42,7 @@ void fillJson(ArduinoJson::JsonObject root,
               const String &window_arg,
               const String &group_arg,
               const char *optional_gas_unit = "ppm",
-              bool include_statistics = false);
+              bool include_statistics = false,
+              bool include_outdoor = false);
 
 } // namespace WebChartsApiUtils

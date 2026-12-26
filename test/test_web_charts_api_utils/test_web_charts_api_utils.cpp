@@ -1,6 +1,7 @@
 #include <unity.h>
 
 #include <math.h>
+#include <string.h>
 #include <vector>
 
 #include <ArduinoJson.h>
@@ -170,8 +171,53 @@ void test_sen0321_chart_api_converts_canonical_ppm_to_ppb() {
     TEST_ASSERT_FLOAT_WITHIN(0.00001f, 0.037f, history.samples[0].values[ChartsHistory::METRIC_OPTIONAL_GAS]);
 }
 
+// Weather on (docs/WEATHER.md): the outdoor line's series follows
+// temperature in the core group; off, the reply is the one it always was.
+void test_outdoor_series_follows_temperature_only_while_weather_is_on() {
+    FakeHistoryView history;
+    history.latest_epoch = Config::TIME_VALID_EPOCH + 1000U;
+    FakeSample sample{};
+    sample.valid[ChartsHistory::METRIC_TEMPERATURE] = true;
+    sample.values[ChartsHistory::METRIC_TEMPERATURE] = 21.5f;
+    sample.valid[ChartsHistory::METRIC_OUTDOOR_TEMP] = true;
+    sample.values[ChartsHistory::METRIC_OUTDOOR_TEMP] = -3.25f;
+    history.samples.push_back(sample);
+
+    ArduinoJson::JsonDocument off;
+    WebChartsApiUtils::fillJson(off.to<ArduinoJson::JsonObject>(), history, "1h", "core", "ppm", true, false);
+    ArduinoJson::JsonDocument plain;
+    WebChartsApiUtils::fillJson(plain.to<ArduinoJson::JsonObject>(), history, "1h", "core", "ppm", true);
+    String off_json, plain_json;
+    serializeJson(off, off_json);
+    serializeJson(plain, plain_json);
+    TEST_ASSERT_EQUAL_STRING(plain_json.c_str(), off_json.c_str());
+    TEST_ASSERT_EQUAL_UINT32(4, off["series"].size());
+
+    ArduinoJson::JsonDocument on;
+    WebChartsApiUtils::fillJson(on.to<ArduinoJson::JsonObject>(), history, "1h", "core", "ppm", true, true);
+    ArduinoJson::JsonArrayConst series = on["series"].as<ArduinoJson::JsonArrayConst>();
+    TEST_ASSERT_EQUAL_UINT32(5, series.size());
+    TEST_ASSERT_EQUAL_STRING("co2", series[0]["key"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("temperature", series[1]["key"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("outdoor_temp", series[2]["key"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("C", series[2]["unit"].as<const char *>());
+    TEST_ASSERT_EQUAL_FLOAT(-3.25f, series[2]["latest"].as<float>());
+    TEST_ASSERT_EQUAL_FLOAT(-3.25f, series[2]["values"][Config::CHART_HISTORY_1H_STEPS - 1].as<float>());
+    TEST_ASSERT_EQUAL_UINT32(Config::CHART_HISTORY_1H_STEPS, series[2]["min"].size());
+    TEST_ASSERT_EQUAL_STRING("humidity", series[3]["key"].as<const char *>());
+    TEST_ASSERT_EQUAL_UINT16(3, on["schema_version"].as<uint16_t>());
+
+    // Only the core group has a temperature chart.
+    ArduinoJson::JsonDocument gas;
+    WebChartsApiUtils::fillJson(gas.to<ArduinoJson::JsonObject>(), history, "1h", "gas", "ppm", false, true);
+    for (ArduinoJson::JsonVariantConst s : gas["series"].as<ArduinoJson::JsonArrayConst>()) {
+        TEST_ASSERT_TRUE(strcmp("outdoor_temp", s["key"].as<const char *>()) != 0);
+    }
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
+    RUN_TEST(test_outdoor_series_follows_temperature_only_while_weather_is_on);
     RUN_TEST(test_sen0321_chart_api_converts_canonical_ppm_to_ppb);
     RUN_TEST(test_web_charts_api_utils_fill_json_populates_core_series_and_missing_prefix);
     RUN_TEST(test_web_charts_api_utils_fill_json_uses_null_timestamps_without_valid_epoch_and_null_latest_for_nan);

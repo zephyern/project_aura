@@ -29,8 +29,11 @@ void chartGroupMetrics(const String &group_arg,
                        const char *&group_name,
                        const ChartMetricSpec *&metrics,
                        size_t &metric_count);
-// The metric of a chart key ("co2", "temperature", ...) in any group; false
-// for an unknown key.
-bool chartMetricForKey(const String &key, const ChartMetricSpec *&spec);
+// The outdoor temperature line (docs/WEATHER.md): in no group; /api/charts
+// adds it to the core group, after temperature, while weather is on.
+extern const ChartMetricSpec kChartOutdoorMetric;
+// The metric of a chart key ("co2", "temperature", ...) in any group, and
+// "outdoor_temp" when `outdoor` is true; false for an unknown key.
+bool chartMetricForKey(const String &key, bool outdoor, const ChartMetricSpec *&spec);
 
 } // namespace WebChartsUtils
