@@ -426,6 +426,7 @@
     "VISTA\nMÊS",
     "VISTA\nANO",
     "VISTA\nTOTAL",
+    "ESCALA +\nRÓTULOS",
     "SERVIÇO\nCLIMA",
     "Reinicie para iniciar ou parar o histórico.",
     "Chave e local do clima: na página web.",

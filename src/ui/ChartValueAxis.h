@@ -22,10 +22,14 @@ constexpr int32_t kMinMarginPx = 40;
 // Space between a label's right end and the plot.
 constexpr int32_t kLabelGapPx = 4;
 
+// The axis fits the readings themselves. Readings within this many stored
+// steps (1 / point_scale) of each other, a flat line included, get an axis
+// of exactly that many stored steps, one per grid division (our pick: 4,
+// e.g. 0-4 #/cm3 for a flat PM0.5 reading of 2, 20.8-21.2 C for a flat
+// 21.0 C, 418-422 ppm for a flat 420 ppm CO2).
+constexpr long kFlatSpanSteps = MultiChartAxis::kDivisions;
+
 struct Limits {
-    // The smallest span the axis shows, in display units (a flat line still
-    // gets a readable axis).
-    float min_span = 1.0f;
     // Chart value per display unit (the series stores value * point_scale).
     float point_scale = 1.0f;
     // Values that cannot be negative (concentrations): the axis never goes

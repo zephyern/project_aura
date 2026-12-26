@@ -135,11 +135,18 @@ void UiController::update_voc_info_graph() {
     float scale_min = has_values ? stats.scale_min : 100.0f;
     float scale_max = has_values ? stats.scale_max : 100.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 80.0f;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = false;
+    ChartStockAxis::Config stock_config;
+    stock_config.fallback_center = 100.0f;
+    stock_config.min_span = 80.0f;
+    stock_config.fallback_half_span = 80.0f;
+    stock_config.fallback_step = 25.0f;
+    stock_config.point_scale = 1.0f;
+    stock_config.clamp_min_zero = false;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_voc_info, scale_min, scale_max, axis_limits, "idx", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_voc_info, scale_min, scale_max, axis_limits, "idx", vertical_divisions,
+                          ChartStockAxis::standard(scale_min, scale_max, latest_voc, stock_config), axis)) {
         return;
     }
     update_voc_zone_overlay(axis.y_min_display, axis.y_max_display);
@@ -268,11 +275,18 @@ void UiController::update_nox_info_graph() {
     float scale_min = has_values ? stats.scale_min : 50.0f;
     float scale_max = has_values ? stats.scale_max : 50.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 60.0f;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = false;
+    ChartStockAxis::Config stock_config;
+    stock_config.fallback_center = 50.0f;
+    stock_config.min_span = 60.0f;
+    stock_config.fallback_half_span = 60.0f;
+    stock_config.fallback_step = 20.0f;
+    stock_config.point_scale = 1.0f;
+    stock_config.clamp_min_zero = false;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_nox_info, scale_min, scale_max, axis_limits, "idx", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_nox_info, scale_min, scale_max, axis_limits, "idx", vertical_divisions,
+                          ChartStockAxis::standard(scale_min, scale_max, latest_nox, stock_config), axis)) {
         return;
     }
     update_nox_zone_overlay(axis.y_min_display, axis.y_max_display);
@@ -474,24 +488,43 @@ void UiController::update_optional_gas_info_graph() {
 
     float scale_min = has_values ? stats.scale_min : 0.0f;
     float scale_max = has_values ? stats.scale_max : profile.orange_max_ppm;
-    if (profile.classification == UiOptionalGasProfile::ClassificationMode::NormalRange) {
+    // Upstream widens the scale to show the whole normal range; with the
+    // chart look on, the axis fits the readings alone.
+    if (!chart_axis_enabled() &&
+        profile.classification == UiOptionalGasProfile::ClassificationMode::NormalRange) {
         scale_min = fminf(scale_min, profile.normal_min - 0.5f);
         scale_max = fmaxf(scale_max, profile.normal_max + 0.5f);
     }
-    // The axis is in the unit the sensor shows (DfrOptionalGasSensor::displayValue).
-    const float shown_scale = DfrOptionalGasSensor::displayScale(profile.type);
-    ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = (profile.graph_min_span_ppm) * shown_scale;
-    axis_limits.point_scale = (point_scale) / shown_scale;
-    axis_limits.floor_zero = true;
-    GraphAxisRange shown_axis;
-    if (!apply_value_axis(objects.chart_optional_gas_info, scale_min * shown_scale, scale_max * shown_scale, axis_limits,
-                          profile.unit, vertical_divisions, shown_axis)) {
-        return;
+    GraphAxisRange axis;
+    if (chart_axis_enabled()) {
+        // The axis is in the unit the sensor shows (DfrOptionalGasSensor::displayValue).
+        const float shown_scale = DfrOptionalGasSensor::displayScale(profile.type);
+        ChartValueAxis::Limits axis_limits;
+        axis_limits.point_scale = (point_scale) / shown_scale;
+        axis_limits.floor_zero = true;
+        GraphAxisRange shown_axis;
+        if (!apply_value_axis(objects.chart_optional_gas_info, scale_min * shown_scale, scale_max * shown_scale,
+                              axis_limits, profile.unit, vertical_divisions, shown_axis)) {
+            return;
+        }
+        axis = shown_axis;
+        axis.y_min_display = shown_axis.y_min_display / shown_scale;
+        axis.y_max_display = shown_axis.y_max_display / shown_scale;
+    } else {
+        ChartStockAxis::Config stock_config;
+        stock_config.fallback_center = profile.graph_fallback_ppm;
+        stock_config.min_span = profile.graph_min_span_ppm;
+        stock_config.fallback_half_span = profile.graph_min_span_ppm * 0.5f;
+        stock_config.fallback_step = profile.graph_min_span_ppm / 4.0f;
+        stock_config.last_resort_step = 0.1f;
+        stock_config.point_scale = point_scale;
+        stock_config.min_coord_span = 1;
+        stock_config.clamp_min_zero = true;
+        stock_config.ensure_display_span_after_clamp = true;
+        apply_stock_axis(objects.chart_optional_gas_info,
+                         ChartStockAxis::standard(scale_min, scale_max, latest_ppm, stock_config), vertical_divisions,
+                         axis);
     }
-    GraphAxisRange axis = shown_axis;
-    axis.y_min_display = shown_axis.y_min_display / shown_scale;
-    axis.y_max_display = shown_axis.y_max_display / shown_scale;
     update_optional_gas_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -619,11 +652,18 @@ void UiController::update_hcho_info_graph() {
     float scale_min = has_values ? stats.scale_min : 20.0f;
     float scale_max = has_values ? stats.scale_max : 20.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 40.0f;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = true;
+    ChartStockAxis::Config stock_config;
+    stock_config.fallback_center = 20.0f;
+    stock_config.min_span = 40.0f;
+    stock_config.fallback_half_span = 40.0f;
+    stock_config.fallback_step = 10.0f;
+    stock_config.point_scale = 1.0f;
+    stock_config.clamp_min_zero = true;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_hcho_info, scale_min, scale_max, axis_limits, "ppb", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_hcho_info, scale_min, scale_max, axis_limits, "ppb", vertical_divisions,
+                          ChartStockAxis::standard(scale_min, scale_max, latest_hcho, stock_config), axis)) {
         return;
     }
     update_hcho_zone_overlay(axis.y_min_display, axis.y_max_display);
@@ -752,11 +792,18 @@ void UiController::update_co2_info_graph() {
     float scale_min = has_values ? stats.scale_min : 700.0f;
     float scale_max = has_values ? stats.scale_max : 700.0f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 150.0f;
     axis_limits.point_scale = 1.0f;
     axis_limits.floor_zero = false;
+    ChartStockAxis::Config stock_config;
+    stock_config.fallback_center = 700.0f;
+    stock_config.min_span = 150.0f;
+    stock_config.fallback_half_span = 150.0f;
+    stock_config.fallback_step = 50.0f;
+    stock_config.point_scale = 1.0f;
+    stock_config.clamp_min_zero = false;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_co2_info, scale_min, scale_max, axis_limits, "ppm", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_co2_info, scale_min, scale_max, axis_limits, "ppm", vertical_divisions,
+                          ChartStockAxis::standard(scale_min, scale_max, latest_co2, stock_config), axis)) {
         return;
     }
     update_co2_zone_overlay(axis.y_min_display, axis.y_max_display);
@@ -887,11 +934,18 @@ void UiController::update_co_info_graph() {
     float scale_max = has_values ? stats.scale_max : Config::AQ_CO_GREEN_MAX_PPM;
     const float fallback = Config::AQ_CO_GREEN_MAX_PPM * 0.5f;
     ChartValueAxis::Limits axis_limits;
-    axis_limits.min_span = 5.0f;
     axis_limits.point_scale = 10.0f;
     axis_limits.floor_zero = true;
+    ChartStockAxis::Config stock_config;
+    stock_config.fallback_center = fallback;
+    stock_config.min_span = 5.0f;
+    stock_config.fallback_half_span = 5.0f;
+    stock_config.fallback_step = 1.0f;
+    stock_config.point_scale = 10.0f;
+    stock_config.clamp_min_zero = true;
     GraphAxisRange axis;
-    if (!apply_value_axis(objects.chart_co_info, scale_min, scale_max, axis_limits, "ppm", vertical_divisions, axis)) {
+    if (!apply_chart_axis(objects.chart_co_info, scale_min, scale_max, axis_limits, "ppm", vertical_divisions,
+                          ChartStockAxis::standard(scale_min, scale_max, latest_co, stock_config), axis)) {
         return;
     }
     update_co_zone_overlay(axis.y_min_display, axis.y_max_display);

@@ -434,6 +434,7 @@
     "KUUKAUSI-\nNÄKYMÄ",
     "VUOSI-\nNÄKYMÄ",
     "KOKO AJAN\nNÄKYMÄ",
+    "ASTEIKKO +\nMERKIT",
     "SÄÄ-\nPALVELU",
     "Käynnistä uudelleen historian aloittamiseksi tai lopettamiseksi.",
     "Sääavain ja paikka: verkkosivulla.",

@@ -426,6 +426,7 @@
     "VISTA\nMES",
     "VISTA\nAÑO",
     "VISTA\nTOTAL",
+    "ESCALA +\nETIQUETAS",
     "SERVICIO\nMETEO",
     "Reinicie para iniciar o detener el historial.",
     "Clave y lugar del tiempo: en la página web.",

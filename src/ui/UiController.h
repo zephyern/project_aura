@@ -23,6 +23,7 @@
 #include "ui/LongChartSeries.h"
 #include "ui/ChartHoldHint.h"
 #include "ui/ChartAxisView.h"
+#include "ui/ChartStockAxis.h"
 #include "ui/ChartValueAxis.h"
 #include "ui/MultiChartAxis.h"
 #include "ui/MultiChartSelection.h"
@@ -172,6 +173,8 @@ private:
         float min_span = 1.0f;
         float fallback_value = 0.0f;
         uint8_t vertical_divisions = 15;
+        uint8_t horizontal_divisions_min = 3;
+        uint8_t horizontal_divisions_max = 12;
         const char *unit = nullptr;
         const char *label_min = "MIN";
         const char *label_now = "NOW";
@@ -428,6 +431,24 @@ private:
                              uint8_t &count) const;
     // Value axis and pinned tags of the single-sensor charts
     // (docs/CHARTS_HISTORY.md, "Value axis"; UiControllerValueAxis.cpp).
+    // charts.axis_enabled off: the stock range and corner tags, unchanged.
+    bool chart_axis_enabled() const;
+    // The chart's value range: the value scale (apply_value_axis) with the
+    // switch on, the stock range (apply_stock_axis) with it off.
+    bool apply_chart_axis(lv_obj_t *chart,
+                          float low,
+                          float high,
+                          const ChartValueAxis::Limits &limits,
+                          const char *unit,
+                          uint8_t vertical_divisions,
+                          const ChartStockAxis::Range &stock,
+                          GraphAxisRange &out);
+    void apply_stock_axis(lv_obj_t *chart,
+                          const ChartStockAxis::Range &stock,
+                          uint8_t vertical_divisions,
+                          GraphAxisRange &out);
+    // Puts back the chart's edges the value labels moved, if they did.
+    void restore_chart_frame(lv_obj_t *chart);
     void follow_chart_frame(lv_obj_t *chart);
     bool apply_value_axis(lv_obj_t *chart,
                           float low,
@@ -474,6 +495,13 @@ private:
                                            float latest_temp,
                                            const GraphSeriesStats *outdoor);
     void update_temp_outdoor_tags(const SensorGraphProfile &profile, const GraphSeriesStats *outdoor);
+    // Value scale off: the stock chips, each showing both lines' values.
+    void set_temp_stat_chips(const SensorGraphProfile &profile,
+                             bool has_values,
+                             float min_temp,
+                             float max_temp,
+                             float latest_temp,
+                             const GraphSeriesStats &outdoor);
     void ensure_temperature_zone_overlay();
     void update_temperature_zone_overlay(const SensorGraphProfile &profile, float y_min_display, float y_max_display);
     void ensure_graph_time_labels(lv_obj_t *graph_container, lv_obj_t *chart, lv_obj_t **labels, uint8_t label_count);
@@ -491,6 +519,9 @@ private:
     static constexpr int32_t kGraphTagBorder = 1;
     // A tag's solid background: tint at 70 % over what the chart shows.
     static lv_color_t solid_tag_bg(lv_obj_t *chart, lv_color_t tint);
+    // A tag's background in tint: solid (solid_tag_bg) with the value scale
+    // on, the stock 70 % see-through with it off.
+    void set_graph_tag_bg(lv_obj_t *chart, lv_obj_t *tag, lv_color_t tint);
     static lv_obj_t *create_graph_tag(lv_obj_t *chart);
     // One rounded badge label inside a chart (the MIN/NOW/MAX values, the legend).
     static void ensure_graph_badge(lv_obj_t *chart, lv_obj_t *&label, lv_align_t align, lv_coord_t x_ofs,
@@ -1335,6 +1366,7 @@ private:
     bool graph_refresh_night_mode_ = false;
     uint32_t graph_refresh_theme_sig_ = 0;
     bool graph_refresh_band_ = false;
+    bool graph_refresh_axis_ = false;
     uint32_t graph_refresh_last_ms_ = 0;
     lv_obj_t *chart_band_overlay_ = nullptr;
     lv_obj_t *chart_band_chart_ = nullptr;

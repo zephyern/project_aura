@@ -426,6 +426,7 @@
     "VUE\nMOIS",
     "VUE\nANNÉE",
     "VUE\nTOTALE",
+    "ÉCHELLE +\nREPÈRES",
     "SERVICE\nMÉTÉO",
     "Redémarrez pour démarrer ou arrêter l'historique.",
     "Clé et lieu météo : sur la page web.",

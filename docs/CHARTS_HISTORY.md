@@ -21,6 +21,7 @@ saver and the web API all walk that list, so a new setting is one new row there.
 | `year_enabled` | `false` | Year range on every sensor chart |
 | `lifetime_enabled` | `false` | Lifetime range ("All") on every sensor chart |
 | `multi_enabled` | `false` | Multi-sensor chart, opened by holding a sensor chart |
+| `axis_enabled` | `false` | Value scale and pinned MAX/MIN/NOW tags on the single-sensor charts ("Value axis" below) |
 
 - A key missing from the stored config keeps its default (off), like every other setting.
 - `StorageManager::saveChartsSettings` saves the whole section; when the save fails it puts
@@ -39,8 +40,8 @@ During a firmware update it answers 503. A failed save answers 500. On success i
 the saved values in the same shape as the GET.
 
 The dashboard's System tab has a **Device Charts** group with one checkbox per setting and
-a **Save chart settings** button. The band and the Month, Year and Lifetime ranges also
-have switches on the device (Settings › MORE ›, [SETTINGS_MORE.md](SETTINGS_MORE.md));
+a **Save chart settings** button. The band, the Month, Year and Lifetime ranges and the
+value scale also have switches on the device (Settings › MORE ›, [SETTINGS_MORE.md](SETTINGS_MORE.md));
 both save through `FeatureSettings`, so they change the same stored setting. The
 multi-sensor chart switch is on the web page only.
 
@@ -482,12 +483,24 @@ device's test values, adding lines, the third unit refused, hide and show again,
 unit, the setting turned off, one read per group and one line per visible sensor, the lines
 list, no button with the setting off).
 
-## Value axis
+## Value axis (`axis_enabled`)
 
-Every single-sensor chart (1h, 3h, 24h, Month, Year and Lifetime, and the two-line
-temperature chart with weather on) has value labels up its left side and its MAX, MIN and
-NOW tags pinned to the points they describe. There is no setting: it is always on (our
-pick).
+With `axis_enabled` on, every single-sensor chart (1h, 3h, 24h, Month, Year and Lifetime,
+and the two-line temperature chart with weather on) has value labels up its left side and
+its MAX, MIN and NOW tags pinned to the points they describe. The switch is off by default
+(Settings › MORE › SCALE + TAGS on the device, or System › Device Charts on the web page).
+
+**Off** is the stock chart, unchanged: no value labels, the chart at its full width, the
+stock scale (`src/ui/ChartStockAxis.cpp`, the stock code moved into one file: a padded
+range around the values with a step rounded per sensor, the temperature chart's span
+floor and divisions, humidity's 0 to 100 % clamp, pressure's own padding), the MIN, NOW and
+MAX tags in their corners with the stock 70 % see-through background, the two-line
+temperature chart's MIN/NOW/MAX chips showing both values side by side, and the hold hint
+at the top middle. `test/test_chart_stock_axis` checks the moved stock scale against
+values from upstream's code. The chart is redrawn at the next refresh when the switch
+changes.
+
+Everything below describes the switch **on**.
 
 - **Labels.** Five round values, one on each horizontal grid line from the bottom to the
   top, each with the sensor's unit (`22°C`, `800ppm`, `45%`), in the 14 px font and the
@@ -500,7 +513,7 @@ pick).
 - **Room.** The plot gives up 40 px on its left for the labels (our pick); a wider label
   (`1200ppm`) widens that so no label is cut. The chart's right edge stays put. The day
   band and the chart message are moved with the chart.
-- **Our picks:** five labels, the 40 px margin, always on. Plain LVGL labels were used
+- **Our picks:** five labels, the 40 px margin. Plain LVGL labels were used
   rather than LVGL's `lv_scale` widget so the labels match the multi-sensor chart's.
 - **Tags never cover a line.** MAX sits above the highest drawn point with an 8 px gap,
   MIN below the lowest, and NOW up and to the left of the last point (else down-left, then

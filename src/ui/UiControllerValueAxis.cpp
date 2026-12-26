@@ -3,7 +3,9 @@
 
 // The value axis and pinned MAX/MIN/NOW tags of the single-sensor charts
 // (docs/CHARTS_HISTORY.md, "Value axis"): round value labels up the left of
-// each chart, fitted by MultiChartAxis, and each tag next to its point.
+// each chart, fitted by MultiChartAxis, and each tag next to its point. All of
+// it sits behind charts.axis_enabled (off by default); off, apply_chart_axis
+// draws the stock scale (ChartStockAxis) and the tags stay in their corners.
 
 #include "ui/UiController.h"
 
@@ -55,6 +57,53 @@ void UiController::follow_chart_frame(lv_obj_t *chart) {
         !lv_obj_has_flag(chart_message_label_, LV_OBJ_FLAG_HIDDEN)) {
         lv_obj_align_to(chart_message_label_, chart, LV_ALIGN_CENTER, 0, 0);
     }
+}
+
+bool UiController::chart_axis_enabled() const {
+    return storage.config().charts.axis_enabled;
+}
+
+void UiController::restore_chart_frame(lv_obj_t *chart) {
+    for (const ChartFrameEntry &entry : chart_frames_) {
+        if (entry.chart != chart) continue;
+        lv_obj_set_x(chart, entry.frame.left);
+        lv_obj_set_width(chart, entry.frame.right - entry.frame.left);
+        follow_chart_frame(chart);
+        return;
+    }
+}
+
+void UiController::apply_stock_axis(lv_obj_t *chart,
+                                    const ChartStockAxis::Range &stock,
+                                    uint8_t vertical_divisions,
+                                    GraphAxisRange &out) {
+    // Switched off since the value scale was drawn: no labels, no dots, no
+    // outdoor tags, and the chart back at its own edges.
+    release_value_axis_objects();
+    restore_chart_frame(chart);
+    lv_chart_set_div_line_count(chart, stock.horizontal_divisions, vertical_divisions);
+    lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, stock.y_min, stock.y_max);
+    out.y_min_display = stock.y_min_display;
+    out.y_max_display = stock.y_max_display;
+    out.step = stock.step;
+    out.y_min = stock.y_min;
+    out.y_max = stock.y_max;
+    out.horizontal_divisions = stock.horizontal_divisions;
+}
+
+bool UiController::apply_chart_axis(lv_obj_t *chart,
+                                    float low,
+                                    float high,
+                                    const ChartValueAxis::Limits &limits,
+                                    const char *unit,
+                                    uint8_t vertical_divisions,
+                                    const ChartStockAxis::Range &stock,
+                                    GraphAxisRange &out) {
+    if (!chart_axis_enabled()) {
+        apply_stock_axis(chart, stock, vertical_divisions, out);
+        return true;
+    }
+    return apply_value_axis(chart, low, high, limits, unit, vertical_divisions, out);
 }
 
 bool UiController::apply_value_axis(lv_obj_t *chart,
@@ -116,6 +165,9 @@ void log_pin_result(ChartAxisView::PinResult result) {
 } // namespace
 
 void UiController::pin_graph_tags(lv_obj_t *chart, lv_obj_t *label_min, lv_obj_t *label_now, lv_obj_t *label_max) {
+    // Value scale off: the tags stay in the chart's corners
+    // (ensure_graph_stat_overlays).
+    if (!chart_axis_enabled()) return;
     ChartAxisView::Line line;
     line.series = lv_chart_get_series_next(chart, nullptr);
     line.tags[0] = label_max;
@@ -133,6 +185,7 @@ void UiController::pin_graph_tags(lv_obj_t *chart, lv_obj_t *label_min, lv_obj_t
 }
 
 void UiController::pin_temperature_tags(bool outdoor) {
+    if (!chart_axis_enabled()) return;
     lv_obj_t *chart = objects.chart_temp_info;
     if (!outdoor) {
         pin_graph_tags(chart, temp_graph_label_min_, temp_graph_label_now_, temp_graph_label_max_);

@@ -426,6 +426,7 @@
     "VISTA\nMESE",
     "VISTA\nANNO",
     "VISTA\nTOTALE",
+    "SCALA +\nETICHETTE",
     "SERVIZIO\nMETEO",
     "Riavvia per avviare o fermare lo storico.",
     "Chiave e luogo meteo: dalla pagina web.",

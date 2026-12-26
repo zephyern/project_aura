@@ -10,29 +10,33 @@ namespace ChartValueAxis {
 
 bool fit(float low, float high, const Limits &limits, Range &out) {
     if (!isfinite(low) || !isfinite(high) || low > high) return false;
-    if (!isfinite(limits.min_span) || limits.min_span <= 0.0f) return false;
     if (!isfinite(limits.point_scale) || limits.point_scale <= 0.0f) return false;
     if (limits.has_ceiling && !isfinite(limits.ceiling)) return false;
 
-    if (high - low < limits.min_span) {
-        const float center = (low + high) / 2.0f;
-        low = center - limits.min_span / 2.0f;
-        high = center + limits.min_span / 2.0f;
-    }
-    // Widening a span near a limit moves it inside the limit instead of past it.
-    if (limits.floor_zero && low < 0.0f) {
-        high -= low;
-        low = 0.0f;
-    }
-    if (limits.has_ceiling && high > limits.ceiling) {
-        low -= high - limits.ceiling;
-        high = limits.ceiling;
-        if (limits.floor_zero && low < 0.0f) low = 0.0f;
-    }
-    if (low > high) return false;
-
+    // The axis fits the readings themselves. Readings within kFlatSpanSteps
+    // stored steps (1 / point_scale) of each other, a flat line included, get
+    // an axis of exactly that many stored steps, one per grid division, laid
+    // around the readings; anything wider gets the smallest round axis.
     MultiChartAxis::Axis axis;
-    if (!MultiChartAxis::fit(low, high, axis)) return false;
+    const long low_coord = lroundf(low * limits.point_scale);
+    const long high_coord = lroundf(high * limits.point_scale);
+    if (high_coord - low_coord <= kFlatSpanSteps) {
+        long min_coord = low_coord - (kFlatSpanSteps - (high_coord - low_coord)) / 2;
+        // Moved inside a limit instead of past it.
+        if (limits.floor_zero && min_coord < 0) min_coord = 0;
+        if (limits.has_ceiling) {
+            const long ceiling_coord = lroundf(limits.ceiling * limits.point_scale);
+            if (min_coord + kFlatSpanSteps > ceiling_coord) min_coord = ceiling_coord - kFlatSpanSteps;
+        }
+        if (min_coord > low_coord || min_coord + kFlatSpanSteps < high_coord) return false;
+        axis.step = 1.0f / limits.point_scale;
+        axis.min = static_cast<float>(min_coord) * axis.step;
+        axis.scale = limits.point_scale;
+        const float exponent = floorf(log10f(axis.step));
+        axis.decimals = exponent < 0.0f ? static_cast<uint8_t>(-exponent) : 0;
+    } else if (!MultiChartAxis::fit(low, high, axis)) {
+        return false;
+    }
     // Keep the top label at the ceiling when the round axis would pass it
     // (e.g. 105 % humidity), as long as the axis still holds every value.
     if (limits.has_ceiling && axis.max() > limits.ceiling) {

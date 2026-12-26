@@ -45,6 +45,7 @@ enum class Switch : uint8_t {
     ChartMonth,
     ChartYear,
     ChartLifetime,
+    ChartAxis,
     Weather,
 };
 

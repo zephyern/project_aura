@@ -256,6 +256,14 @@ void UiController::apply_chart_hold_hint(ChartHoldHint::Action action, lv_obj_t 
     lv_obj_set_style_text_font(chart_hold_hint_label_, UiLocalization::bodyFont14(ui_language),
                                LV_PART_MAIN | LV_STATE_DEFAULT);
     safe_label_set_text(chart_hold_hint_label_, UiText::MsgChartHoldToCompare());
+    if (!chart_axis_enabled()) {
+        // Value scale off: top middle, between the corner NOW and MAX tags and
+        // clear of the two-line chart's legend in the bottom-right corner.
+        lv_obj_align(chart_hold_hint_label_, LV_ALIGN_TOP_MID, 0, kHoldHintTopPx);
+        lv_obj_clear_flag(chart_hold_hint_label_, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_move_foreground(chart_hold_hint_label_);
+        return;
+    }
     // The free spot nearest the top middle, clear of the lines, the tags and
     // the legend; tags pinned while it shows keep clear of it in turn
     // (ChartAxisView::pinTags).

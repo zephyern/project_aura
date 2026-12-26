@@ -815,6 +815,10 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
               <span class="toggle-label">Multi-sensor chart (hold a sensor chart to open it)</span>
               <div class="toggle-sw" id="chartsMultiSw"><div class="toggle-knob"></div></div>
             </div>
+            <div class="toggle-row" id="chartsAxisToggle">
+              <span class="toggle-label">Value scale on the sensor charts, with MAX/MIN/NOW tags on their points</span>
+              <div class="toggle-sw" id="chartsAxisSw"><div class="toggle-knob"></div></div>
+            </div>
             <button class="save-btn idle" type="button" id="chartsSettingsSaveBtn" disabled>No changes</button>
             <div class="sd-note" id="chartsSettingsNote" role="status" aria-live="polite"></div>
           </div>
@@ -2469,6 +2473,7 @@ const CHART_SETTINGS = [
   { key: 'year_enabled', row: 'chartsYearToggle', sw: 'chartsYearSw' },
   { key: 'lifetime_enabled', row: 'chartsLifetimeToggle', sw: 'chartsLifetimeSw' },
   { key: 'multi_enabled', row: 'chartsMultiToggle', sw: 'chartsMultiSw' },
+  { key: 'axis_enabled', row: 'chartsAxisToggle', sw: 'chartsAxisSw' },
 ];
 const chartsForm = makeSettingsForm('chartsSettingsSaveBtn', 'Save Charts');
 chartsForm.values = {};

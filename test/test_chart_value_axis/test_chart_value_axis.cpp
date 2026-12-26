@@ -29,9 +29,8 @@ constexpr int32_t kPadPx = 12;
 constexpr Rect kPlot{0, 0, kPlotW, kPlotH};
 constexpr Rect kPadded{-kPadPx, -kPadPx, kPlotW + 2 * kPadPx, kPlotH + 2 * kPadPx};
 
-ChartValueAxis::Limits limits(float min_span, float point_scale) {
+ChartValueAxis::Limits limits(float point_scale) {
     ChartValueAxis::Limits l;
-    l.min_span = min_span;
     l.point_scale = point_scale;
     return l;
 }
@@ -69,7 +68,7 @@ void assertApart(const Point *out, const Tag *tags, size_t n) {
 void test_temperature_day_gets_one_degree_steps() {
     // The sketch's day: 19.7 to 22.3 C -> 19, 20, 21, 22, 23.
     ChartValueAxis::Range r;
-    TEST_ASSERT_TRUE(ChartValueAxis::fit(19.7f, 22.3f, limits(1.0f, 10.0f), r));
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(19.7f, 22.3f, limits(10.0f), r));
     TEST_ASSERT_EQUAL_FLOAT(19.0f, r.axis.min);
     TEST_ASSERT_EQUAL_FLOAT(1.0f, r.axis.step);
     TEST_ASSERT_EQUAL_FLOAT(23.0f, ChartValueAxis::labelValue(r.axis, ChartValueAxis::kLabels - 1));
@@ -81,7 +80,7 @@ void test_temperature_day_gets_one_degree_steps() {
 void test_co2_range_gets_round_hundreds() {
     // 405..1210 ppm: steps of 200 would end at 1200, so 500 (as MultiChartAxis).
     ChartValueAxis::Range r;
-    ChartValueAxis::Limits l = limits(100.0f, 1.0f);
+    ChartValueAxis::Limits l = limits(1.0f);
     l.floor_zero = true;
     TEST_ASSERT_TRUE(ChartValueAxis::fit(405.0f, 1210.0f, l, r));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, r.axis.min);
@@ -89,47 +88,89 @@ void test_co2_range_gets_round_hundreds() {
     TEST_ASSERT_EQUAL_INT32(2000, r.coord_max);
 }
 
-void test_small_spans_widen_to_the_minimum() {
-    // A flat 21.0 C line with a 2-degree minimum span: 20..22 -> 20..22 in 0.5s.
+void test_flat_line_widens_to_four_stored_steps() {
+    // A flat 21.0 C line (stored in tenths): four tenths around it,
+    // 20.8..21.2 in 0.1s.
     ChartValueAxis::Range r;
-    TEST_ASSERT_TRUE(ChartValueAxis::fit(21.0f, 21.0f, limits(2.0f, 10.0f), r));
-    TEST_ASSERT_TRUE(r.axis.min <= 20.0f);
-    TEST_ASSERT_TRUE(r.axis.max() >= 22.0f);
-    TEST_ASSERT_EQUAL_FLOAT(0.5f, r.axis.step);
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(21.0f, 21.0f, limits(10.0f), r));
+    TEST_ASSERT_EQUAL_INT32(208, r.coord_min);
+    TEST_ASSERT_EQUAL_INT32(212, r.coord_max);
+    TEST_ASSERT_EQUAL_FLOAT(0.1f, r.axis.step);
     TEST_ASSERT_EQUAL_UINT8(1, r.axis.decimals);
+    // A flat 420 ppm CO2 line (whole ppm): 418..422 in 1s.
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(420.0f, 420.0f, limits(1.0f), r));
+    TEST_ASSERT_EQUAL_FLOAT(418.0f, r.axis.min);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, r.axis.step);
+    // A flat 29.91 inHg line (hundredths): 29.89..29.93 in 0.01s.
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(29.91f, 29.91f, limits(100.0f), r));
+    TEST_ASSERT_EQUAL_INT32(2989, r.coord_min);
+    TEST_ASSERT_EQUAL_INT32(2993, r.coord_max);
+    TEST_ASSERT_EQUAL_UINT8(2, r.axis.decimals);
+    // Readings two steps apart (PM0.5 2..3 #/cm3): 1..5, the line in the middle.
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(2.0f, 3.0f, limits(1.0f), r));
+    TEST_ASSERT_EQUAL_INT32(1, r.coord_min);
+    TEST_ASSERT_EQUAL_INT32(5, r.coord_max);
+}
+
+void test_low_readings_fill_the_axis() {
+    // Daniel's PM0.5 3h chart, Dec 25, 2026: readings 1..4 #/cm3 showed on a
+    // 0..200 axis (the author's 200 minimum span). Now 1..5 in 1s.
+    ChartValueAxis::Range r;
+    ChartValueAxis::Limits l = limits(1.0f);
+    l.floor_zero = true;
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(1.0f, 4.0f, l, r));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, r.axis.min);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, r.axis.step);
+    TEST_ASSERT_EQUAL_INT32(5, r.coord_max);
+    // HCHO 3..7 ppb (the author's 40 minimum span): 3..7.
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(3.0f, 7.0f, l, r));
+    TEST_ASSERT_EQUAL_FLOAT(3.0f, r.axis.min);
+    TEST_ASSERT_EQUAL_FLOAT(7.0f, r.axis.max());
+    // CO 0..0.3 ppm in tenths (the author's 5 minimum span): 0..0.4 in 0.1s.
+    l.point_scale = 10.0f;
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(0.0f, 0.3f, l, r));
+    TEST_ASSERT_EQUAL_INT32(0, r.coord_min);
+    TEST_ASSERT_EQUAL_INT32(4, r.coord_max);
+    // Pressure 1013.2..1013.6 hPa in tenths (the author's 2 hPa minimum span).
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(1013.2f, 1013.6f, limits(10.0f), r));
+    TEST_ASSERT_EQUAL_INT32(10132, r.coord_min);
+    TEST_ASSERT_EQUAL_INT32(10136, r.coord_max);
 }
 
 void test_floor_zero_moves_the_span_up() {
-    // Clean air: 0..2 ug/m3 with a 10 minimum span stays at or above zero.
+    // A flat 0 #/cm3 PM0.5 line widens upward from zero: 0..4.
     ChartValueAxis::Range r;
-    ChartValueAxis::Limits l = limits(10.0f, 10.0f);
+    ChartValueAxis::Limits l = limits(1.0f);
     l.floor_zero = true;
-    TEST_ASSERT_TRUE(ChartValueAxis::fit(0.0f, 2.0f, l, r));
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(0.0f, 0.0f, l, r));
     TEST_ASSERT_EQUAL_FLOAT(0.0f, r.axis.min);
-    TEST_ASSERT_TRUE(r.axis.max() >= 10.0f);
+    TEST_ASSERT_EQUAL_FLOAT(4.0f, r.axis.max());
 }
 
 void test_ceiling_keeps_humidity_at_or_under_100() {
     ChartValueAxis::Range r;
-    ChartValueAxis::Limits l = limits(10.0f, 10.0f);
+    ChartValueAxis::Limits l = limits(10.0f);
     l.floor_zero = true;
     l.has_ceiling = true;
     l.ceiling = 100.0f;
     TEST_ASSERT_TRUE(ChartValueAxis::fit(42.0f, 98.0f, l, r));
     TEST_ASSERT_EQUAL_FLOAT(100.0f, r.axis.max());
     TEST_ASSERT_TRUE(r.axis.min <= 42.0f);
-    // 96..100 with a 10 minimum span moves down instead of past 100.
+    // 96..100: 96..100 in 1s, not past 100.
     TEST_ASSERT_TRUE(ChartValueAxis::fit(96.0f, 100.0f, l, r));
     TEST_ASSERT_EQUAL_FLOAT(100.0f, r.axis.max());
-    TEST_ASSERT_TRUE(r.axis.min <= 90.0f);
+    TEST_ASSERT_EQUAL_FLOAT(96.0f, r.axis.min);
+    // A flat 100 % line widens down from the ceiling: 99.6..100.
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(100.0f, 100.0f, l, r));
+    TEST_ASSERT_EQUAL_INT32(996, r.coord_min);
+    TEST_ASSERT_EQUAL_INT32(1000, r.coord_max);
 }
 
 void test_axis_refuses_bad_input() {
     ChartValueAxis::Range r;
-    TEST_ASSERT_FALSE(ChartValueAxis::fit(NAN, 1.0f, limits(1.0f, 1.0f), r));
-    TEST_ASSERT_FALSE(ChartValueAxis::fit(2.0f, 1.0f, limits(1.0f, 1.0f), r));
-    TEST_ASSERT_FALSE(ChartValueAxis::fit(1.0f, 2.0f, limits(0.0f, 1.0f), r));
-    TEST_ASSERT_FALSE(ChartValueAxis::fit(1.0f, 2.0f, limits(1.0f, 0.0f), r));
+    TEST_ASSERT_FALSE(ChartValueAxis::fit(NAN, 1.0f, limits(1.0f), r));
+    TEST_ASSERT_FALSE(ChartValueAxis::fit(2.0f, 1.0f, limits(1.0f), r));
+    TEST_ASSERT_FALSE(ChartValueAxis::fit(1.0f, 2.0f, limits(0.0f), r));
 }
 
 void test_labels_print_the_value_and_unit() {
@@ -393,11 +434,11 @@ void test_axis_fits_the_data_alone() {
     // possible." The 24h picture's day, 19.9..22.4 C: 19..23 in 1s, not the
     // 18..26 the tags once widened it to.
     ChartValueAxis::Range r;
-    TEST_ASSERT_TRUE(ChartValueAxis::fit(19.9f, 22.4f, limits(1.0f, 10.0f), r));
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(19.9f, 22.4f, limits(10.0f), r));
     TEST_ASSERT_EQUAL_FLOAT(19.0f, r.axis.min);
     TEST_ASSERT_EQUAL_FLOAT(23.0f, r.axis.max());
     // The Month picture's 19.7..23.3 C: 18..26 in 2s, not 15..35.
-    TEST_ASSERT_TRUE(ChartValueAxis::fit(19.7f, 23.3f, limits(2.0f, 10.0f), r));
+    TEST_ASSERT_TRUE(ChartValueAxis::fit(19.7f, 23.3f, limits(10.0f), r));
     TEST_ASSERT_EQUAL_FLOAT(18.0f, r.axis.min);
     TEST_ASSERT_EQUAL_FLOAT(26.0f, r.axis.max());
 }
@@ -407,9 +448,9 @@ void test_tags_never_change_the_axis() {
     // are placed (in the padding if need be) and the axis fitted to the same
     // values comes out identical, with and without tags placed.
     struct Case {
-        float low, high, min_span, scale;
+        float low, high, scale;
     };
-    const Case cases[] = {{19.9f, 22.4f, 1.0f, 10.0f}, {19.7f, 23.3f, 2.0f, 10.0f}, {405.0f, 1210.0f, 100.0f, 1.0f}};
+    const Case cases[] = {{19.9f, 22.4f, 10.0f}, {19.7f, 23.3f, 10.0f}, {405.0f, 1210.0f, 1.0f}};
     Lcg rng{4242u};
     int32_t values[2][kLinePoints];
     Point points[2][kLinePoints];
@@ -417,7 +458,7 @@ void test_tags_never_change_the_axis() {
     Point out[ChartTags::kMaxTags];
     for (const Case &c : cases) {
         ChartValueAxis::Range without;
-        TEST_ASSERT_TRUE(ChartValueAxis::fit(c.low, c.high, limits(c.min_span, c.scale), without));
+        TEST_ASSERT_TRUE(ChartValueAxis::fit(c.low, c.high, limits(c.scale), without));
         const float span = without.axis.max() - without.axis.min;
         const int32_t top = static_cast<int32_t>(lroundf((without.axis.max() - c.high) / span * (kPlotH - 1)));
         const int32_t bottom = static_cast<int32_t>(lroundf((without.axis.max() - c.low) / span * (kPlotH - 1)));
@@ -425,7 +466,7 @@ void test_tags_never_change_the_axis() {
             makeLine(shape, rng, top, bottom, values[0], points[0]);
             TEST_ASSERT_TRUE(placeOnLines(values, points, 1, tags, out) == ChartTags::PlaceResult::Placed);
             ChartValueAxis::Range with;
-            TEST_ASSERT_TRUE(ChartValueAxis::fit(c.low, c.high, limits(c.min_span, c.scale), with));
+            TEST_ASSERT_TRUE(ChartValueAxis::fit(c.low, c.high, limits(c.scale), with));
             TEST_ASSERT_EQUAL_FLOAT(without.axis.min, with.axis.min);
             TEST_ASSERT_EQUAL_FLOAT(without.axis.step, with.axis.step);
             TEST_ASSERT_EQUAL_INT32(without.coord_min, with.coord_min);
@@ -551,7 +592,8 @@ int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_temperature_day_gets_one_degree_steps);
     RUN_TEST(test_co2_range_gets_round_hundreds);
-    RUN_TEST(test_small_spans_widen_to_the_minimum);
+    RUN_TEST(test_flat_line_widens_to_four_stored_steps);
+    RUN_TEST(test_low_readings_fill_the_axis);
     RUN_TEST(test_floor_zero_moves_the_span_up);
     RUN_TEST(test_ceiling_keeps_humidity_at_or_under_100);
     RUN_TEST(test_axis_refuses_bad_input);

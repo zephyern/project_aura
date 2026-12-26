@@ -492,6 +492,7 @@ static void set_more_texts(const Language &language) {
         {objects.label_btn_more_month, K_LabelMoreMonth, f18},
         {objects.label_btn_more_year, K_LabelMoreYear, f18},
         {objects.label_btn_more_lifetime, K_LabelMoreLifetime, f18},
+        {objects.label_btn_more_chart_axis, K_LabelMoreChartAxis, f18},
         {objects.label_btn_more_weather, K_LabelMoreWeather, f18},
         {objects.label_more_web_only, K_MsgMoreWebOnly, f14},
     };
@@ -506,7 +507,7 @@ static void set_more_texts(const Language &language) {
 // lines inside its button; the notes fit beside the buttons on two lines.
 static void check_more_page_texts() {
     lv_obj_t *switches[] = {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
-                            objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime,
+                            objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime, objects.btn_more_chart_axis,
                             objects.btn_more_weather};
     for (const Language &language : kLanguages) {
         assert(language.count == K_COUNT);
@@ -532,17 +533,18 @@ static void check_more_page_texts() {
 }
 
 // One of each state for the picture: history log on (restart needed), the
-// band and weather on, the rest off.
+// band, the value scale and weather on, the rest off.
 static void set_more_example() {
     set_more_texts(kLanguages[0]);
     for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
-                             objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime,
+                             objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime, objects.btn_more_chart_axis,
                              objects.btn_more_weather}) {
         // UiController::apply_toggle_style.
         lv_obj_set_style_border_color(button, lv_color_hex(0x00c853), LV_PART_MAIN | LV_STATE_CHECKED);
         lv_obj_set_style_shadow_color(button, lv_color_hex(0x00c853), LV_PART_MAIN | LV_STATE_CHECKED);
     }
-    for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_chart_band, objects.btn_more_weather})
+    for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_chart_band, objects.btn_more_chart_axis,
+                             objects.btn_more_weather})
         lv_obj_add_state(button, LV_STATE_CHECKED);
     show(objects.label_more_restart, true);
 }
