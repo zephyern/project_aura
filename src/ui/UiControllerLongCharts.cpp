@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Daniel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The long chart ranges (docs/CHARTS_HISTORY.md): the Month and Year buttons
-// of every range group, the ‹ › period header and the charts read from the
+// The long chart ranges (docs/CHARTS_HISTORY.md): the Month, Year and Lifetime
+// buttons of every range group, the ‹ › period header and the charts read from the
 // long-term history files.
 
 #include "ui/UiController.h"
@@ -47,6 +47,7 @@ struct UiController::LongRangeSpec {
     const char *(*button_text)();
     // The reads, grids and periods, shared with the web (LongChartLoad).
     LongChartLoad::Range load;
+    // Title between ‹ ›; nullptr for a range without periods (no header).
     bool (*title)(int32_t period, char *out, size_t len);
     ChartAxis::Kind ticks;
     // true: the band is one flat step per band slot, over the time its
@@ -61,6 +62,8 @@ const UiController::LongRangeSpec UiController::kLongRangeSpecs[kLongRangeCount]
      LongChartLoad::Range::Month, &monthTitle, ChartAxis::Kind::Days, true},
     {TEMP_GRAPH_RANGE_YEAR, &ChartsSettings::Values::year_enabled, &UiText::LabelChartRangeYear,
      LongChartLoad::Range::Year, &yearTitle, ChartAxis::Kind::Months, false},
+    {TEMP_GRAPH_RANGE_LIFETIME, &ChartsSettings::Values::lifetime_enabled, &UiText::LabelChartRangeLifetime,
+     LongChartLoad::Range::Lifetime, nullptr, ChartAxis::Kind::YearMonths, false},
 };
 
 bool UiController::long_range_of(TempGraphRange graph_range, LongRange &range) {
@@ -75,7 +78,8 @@ bool UiController::long_range_of(TempGraphRange graph_range, LongRange &range) {
 
 const UiController::RangeGroup UiController::kRangeGroups[] = {
     {{{&objects_t::btn_temp_range_month, &objects_t::label_btn_temp_range_month},
-      {&objects_t::btn_temp_range_year, &objects_t::label_btn_temp_range_year}},
+      {&objects_t::btn_temp_range_year, &objects_t::label_btn_temp_range_year},
+      {&objects_t::btn_temp_range_all, &objects_t::label_btn_temp_range_all}},
      &UiController::temp_graph_range_,
      &UiController::temp_graph_mode_, &UiController::set_temperature_info_mode,
      [](InfoSensor s) { return s == INFO_TEMP; },
@@ -84,13 +88,15 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
          ui.restore_sensor_info_selection();
      }},
     {{{&objects_t::btn_rh_range_month, &objects_t::label_btn_rh_range_month},
-      {&objects_t::btn_rh_range_year, &objects_t::label_btn_rh_range_year}},
+      {&objects_t::btn_rh_range_year, &objects_t::label_btn_rh_range_year},
+      {&objects_t::btn_rh_range_all, &objects_t::label_btn_rh_range_all}},
      &UiController::rh_graph_range_,
      &UiController::rh_graph_mode_, &UiController::set_rh_info_mode,
      [](InfoSensor s) { return s == INFO_RH; },
      [](UiController &ui) { ui.select_humidity_info(INFO_RH); }},
     {{{&objects_t::btn_voc_range_month, &objects_t::label_btn_voc_range_month},
-      {&objects_t::btn_voc_range_year, &objects_t::label_btn_voc_range_year}},
+      {&objects_t::btn_voc_range_year, &objects_t::label_btn_voc_range_year},
+      {&objects_t::btn_voc_range_all, &objects_t::label_btn_voc_range_all}},
      &UiController::voc_graph_range_,
      &UiController::voc_graph_mode_, &UiController::set_voc_info_mode,
      [](InfoSensor s) { return s == INFO_VOC; },
@@ -99,7 +105,8 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
          ui.restore_sensor_info_selection();
      }},
     {{{&objects_t::btn_nox_range_month, &objects_t::label_btn_nox_range_month},
-      {&objects_t::btn_nox_range_year, &objects_t::label_btn_nox_range_year}},
+      {&objects_t::btn_nox_range_year, &objects_t::label_btn_nox_range_year},
+      {&objects_t::btn_nox_range_all, &objects_t::label_btn_nox_range_all}},
      &UiController::nox_graph_range_,
      &UiController::nox_graph_mode_, &UiController::set_nox_info_mode,
      [](InfoSensor s) { return s == INFO_NOX; },
@@ -108,13 +115,15 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
          ui.restore_sensor_info_selection();
      }},
     {{{&objects_t::btn_optional_gas_range_month, &objects_t::label_btn_optional_gas_range_month},
-      {&objects_t::btn_optional_gas_range_year, &objects_t::label_btn_optional_gas_range_year}},
+      {&objects_t::btn_optional_gas_range_year, &objects_t::label_btn_optional_gas_range_year},
+      {&objects_t::btn_optional_gas_range_all, &objects_t::label_btn_optional_gas_range_all}},
      &UiController::optional_gas_graph_range_, &UiController::optional_gas_graph_mode_,
      &UiController::set_optional_gas_info_mode,
      [](InfoSensor s) { return s == INFO_OPTIONAL_GAS; },
      [](UiController &ui) { ui.select_optional_gas_info(); }},
     {{{&objects_t::btn_hcho_range_month, &objects_t::label_btn_hcho_range_month},
-      {&objects_t::btn_hcho_range_year, &objects_t::label_btn_hcho_range_year}},
+      {&objects_t::btn_hcho_range_year, &objects_t::label_btn_hcho_range_year},
+      {&objects_t::btn_hcho_range_all, &objects_t::label_btn_hcho_range_all}},
      &UiController::hcho_graph_range_,
      &UiController::hcho_graph_mode_, &UiController::set_hcho_info_mode,
      [](InfoSensor s) { return s == INFO_HCHO; },
@@ -123,7 +132,8 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
          ui.restore_sensor_info_selection();
      }},
     {{{&objects_t::btn_co2_range_month, &objects_t::label_btn_co2_range_month},
-      {&objects_t::btn_co2_range_year, &objects_t::label_btn_co2_range_year}},
+      {&objects_t::btn_co2_range_year, &objects_t::label_btn_co2_range_year},
+      {&objects_t::btn_co2_range_all, &objects_t::label_btn_co2_range_all}},
      &UiController::co2_graph_range_,
      &UiController::co2_graph_mode_, &UiController::set_co2_info_mode,
      [](InfoSensor s) { return s == INFO_CO2; },
@@ -132,29 +142,34 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
          ui.restore_sensor_info_selection();
      }},
     {{{&objects_t::btn_pm05_range_month, &objects_t::label_btn_pm05_range_month},
-      {&objects_t::btn_pm05_range_year, &objects_t::label_btn_pm05_range_year}},
+      {&objects_t::btn_pm05_range_year, &objects_t::label_btn_pm05_range_year},
+      {&objects_t::btn_pm05_range_all, &objects_t::label_btn_pm05_range_all}},
      &UiController::pm05_graph_range_,
      &UiController::pm05_graph_mode_, &UiController::set_pm05_info_mode,
      [](InfoSensor s) { return s == INFO_PM05; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM05); }},
     {{{&objects_t::btn_pm25_4_range_month, &objects_t::label_btn_pm25_4_range_month},
-      {&objects_t::btn_pm25_4_range_year, &objects_t::label_btn_pm25_4_range_year}},
+      {&objects_t::btn_pm25_4_range_year, &objects_t::label_btn_pm25_4_range_year},
+      {&objects_t::btn_pm25_4_range_all, &objects_t::label_btn_pm25_4_range_all}},
      &UiController::pm25_4_graph_range_, &UiController::pm25_4_graph_mode_, &UiController::set_pm25_4_info_mode,
      [](InfoSensor s) { return s == INFO_PM25 || s == INFO_PM4; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM25); }},
     {{{&objects_t::btn_pm1_10_range_month, &objects_t::label_btn_pm1_10_range_month},
-      {&objects_t::btn_pm1_10_range_year, &objects_t::label_btn_pm1_10_range_year}},
+      {&objects_t::btn_pm1_10_range_year, &objects_t::label_btn_pm1_10_range_year},
+      {&objects_t::btn_pm1_10_range_all, &objects_t::label_btn_pm1_10_range_all}},
      &UiController::pm1_10_graph_range_, &UiController::pm1_10_graph_mode_, &UiController::set_pm1_10_info_mode,
      [](InfoSensor s) { return s == INFO_PM1 || s == INFO_PM10; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM10); }},
     {{{&objects_t::btn_co_range_month, &objects_t::label_btn_co_range_month},
-      {&objects_t::btn_co_range_year, &objects_t::label_btn_co_range_year}},
+      {&objects_t::btn_co_range_year, &objects_t::label_btn_co_range_year},
+      {&objects_t::btn_co_range_all, &objects_t::label_btn_co_range_all}},
      &UiController::co_graph_range_,
      &UiController::co_graph_mode_, &UiController::set_co_info_mode,
      [](InfoSensor s) { return s == INFO_CO; },
      [](UiController &ui) { ui.select_pm_info(INFO_CO); }},
     {{{&objects_t::btn_pressure_range_month, &objects_t::label_btn_pressure_range_month},
-      {&objects_t::btn_pressure_range_year, &objects_t::label_btn_pressure_range_year}},
+      {&objects_t::btn_pressure_range_year, &objects_t::label_btn_pressure_range_year},
+      {&objects_t::btn_pressure_range_all, &objects_t::label_btn_pressure_range_all}},
      &UiController::pressure_graph_range_, &UiController::pressure_graph_mode_,
      &UiController::set_pressure_info_mode,
      [](InfoSensor s) { return s == INFO_PRESSURE_3H || s == INFO_PRESSURE_24H; },
@@ -212,7 +227,7 @@ void UiController::on_long_range_event(lv_event_t *e) {
 void UiController::open_period_navigator(LongRange range) {
     const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
     PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
-    nav.valid = LongChartLoad::navigator(spec.load, longHistory, time(nullptr), nav.nav);
+    nav.valid = LongChartLoad::navigator(spec.load, longHistory, time(nullptr), nav.nav, nav.first);
     invalidate_active_graph_refresh_cache();
 }
 
@@ -225,30 +240,30 @@ void UiController::step_chart_period(ChartPeriod::Step step) {
     update_sensor_info_ui();
 }
 
-bool UiController::period_bounds(LongRange range, uint32_t &start, uint32_t &end) const {
+bool UiController::period_layout(LongRange range, LongChartSeries::Layout &layout) const {
     const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
-    return nav.valid &&
-           LongChartLoad::span(kLongRangeSpecs[static_cast<size_t>(range)].load, nav.nav.current, start, end);
+    layout = LongChartSeries::Layout{};
+    return nav.valid && LongChartLoad::layout(kLongRangeSpecs[static_cast<size_t>(range)].load, nav.nav.current,
+                                              nav.first, time(nullptr), layout);
 }
 
 uint16_t UiController::period_line_points(LongRange range) const {
-    uint32_t start = 0;
-    uint32_t end = 0;
-    if (!period_bounds(range, start, end)) return 0;
-    const uint32_t slot = LongChartLoad::lineSlotSeconds(kLongRangeSpecs[static_cast<size_t>(range)].load);
-    return static_cast<uint16_t>(LongChartSeries::slotsCovering(start, end, slot));
+    LongChartSeries::Layout layout;
+    if (!period_layout(range, layout)) return 0;
+    return static_cast<uint16_t>(LongChartSeries::slotsCovering(layout.start, layout.end, layout.line_slot_seconds));
 }
 
 UiController::PeriodChartStatus UiController::load_period_chart(LongRange range, int metric_id) {
     const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
     const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
-    uint32_t start = 0;
-    uint32_t end = 0;
     if (!nav.valid) return PeriodChartStatus::ClockNotSet;
-    if (!period_bounds(range, start, end)) {
-        LOGE(kTag, "no local bounds for %s %ld", LongChartLoad::name(spec.load), static_cast<long>(nav.nav.current));
+    LongChartSeries::Layout layout;
+    if (!period_layout(range, layout)) {
+        LOGE(kTag, "no time span for %s %ld", LongChartLoad::name(spec.load), static_cast<long>(nav.nav.current));
         return PeriodChartStatus::Unreadable;
     }
+    const uint32_t start = layout.start;
+    const uint32_t end = layout.end;
     const bool gas = metric_id == ChartsHistory::METRIC_OPTIONAL_GAS;
     const uint8_t source = gas ? chartsHistory.optionalGasType() : 0;
     // The period in progress is read again each hour; a past one never changes.
@@ -264,7 +279,7 @@ UiController::PeriodChartStatus UiController::load_period_chart(LongRange range,
 
     // The same read as the web dashboard's long charts (LongChartLoad).
     LongChartLoad::Chart chart;
-    switch (LongChartLoad::load(spec.load, longHistory, LongHistory::ChartCaller::MainLoop, nav.nav.current,
+    switch (LongChartLoad::load(spec.load, longHistory, LongHistory::ChartCaller::MainLoop, layout,
                                 LongChartLoad::Metric{metric_id, gas, source}, chart)) {
         case LongChartLoad::Status::Ready:
             break;
@@ -423,9 +438,10 @@ void UiController::sync_chart_period_header() {
     const bool pressure_overlay = (info_sensor == INFO_PRESSURE_3H || info_sensor == INFO_PRESSURE_24H) &&
                                   pressure_altitude_overlay_open_;
     LongRange range = LongRange::Month;
-    const bool show = active_long_range(range) && !pressure_overlay;
+    const bool long_active = active_long_range(range);
+    const bool show = long_active && kLongRangeSpecs[static_cast<size_t>(range)].title && !pressure_overlay;
     if (!show) {
-        hide_chart_message();
+        if (!long_active || pressure_overlay) hide_chart_message();
         set_visible(objects.btn_chart_period_prev, false);
         set_visible(objects.btn_chart_period_next, false);
         if (chart_period_title_ && lv_obj_is_valid(chart_period_title_)) {
@@ -488,12 +504,55 @@ void UiController::update_long_range_texts() {
     }
 }
 
+// The Month chart's evenly spaced ticks: the local day of the month.
 bool UiController::format_period_tick(int64_t epoch, char *buf, size_t len) const {
     const time_t t = static_cast<time_t>(epoch);
     struct tm local {};
     if (!localtime_r(&t, &local)) return false;
-    const int written = (chart_axis_.kind == ChartAxis::Kind::Months)
-        ? snprintf(buf, len, "%s", UiText::MonthShortName(local.tm_mon + 1))
-        : snprintf(buf, len, "%d", local.tm_mday);
+    const int written = snprintf(buf, len, "%d", local.tm_mday);
     return written > 0 && static_cast<size_t>(written) < len;
+}
+
+bool UiController::fill_calendar_ticks(uint8_t label_count,
+                                       int64_t (&at)[ChartPeriod::kMaxSpanTicks],
+                                       char (&text)[ChartPeriod::kMaxSpanTicks][kCalendarTickTextLen],
+                                       uint8_t &count) const {
+    count = 0;
+    const uint8_t room = label_count < ChartPeriod::kMaxSpanTicks ? label_count : ChartPeriod::kMaxSpanTicks;
+    if (chart_axis_.kind == ChartAxis::Kind::Months) {
+        int32_t year = 0;
+        ChartPeriod::MonthTick ticks[ChartPeriod::kYearTickCount];
+        if (room < ChartPeriod::kYearTickCount ||
+            !ChartPeriod::localYearAt(static_cast<time_t>(chart_axis_.first), year) ||
+            !ChartPeriod::yearMonthTicks(year, ticks)) {
+            LOGE(kTag, "no local months for the year chart starting %lld", static_cast<long long>(chart_axis_.first));
+            return false;
+        }
+        for (uint8_t i = 0; i < ChartPeriod::kYearTickCount; ++i) {
+            const int written = snprintf(text[i], sizeof(text[i]), "%s", UiText::MonthShortName(ticks[i].month));
+            if (written <= 0 || static_cast<size_t>(written) >= sizeof(text[i])) {
+                LOGE(kTag, "month name %d does not fit a time label", static_cast<int>(ticks[i].month));
+                return false;
+            }
+            at[i] = ticks[i].at;
+        }
+        count = ChartPeriod::kYearTickCount;
+        return true;
+    }
+    ChartPeriod::SpanTick ticks[ChartPeriod::kMaxSpanTicks];
+    if (!ChartPeriod::spanTicks(chart_axis_.first, chart_axis_.last, room, ticks, count)) {
+        LOGE(kTag, "no calendar labels for the chart from %lld to %lld", static_cast<long long>(chart_axis_.first),
+             static_cast<long long>(chart_axis_.last));
+        count = 0;
+        return false;
+    }
+    for (uint8_t i = 0; i < count; ++i) {
+        if (!ChartPeriod::formatSpanTick(ticks[i], text[i], sizeof(text[i]))) {
+            LOGE(kTag, "chart label %u does not fit", static_cast<unsigned>(i));
+            count = 0;
+            return false;
+        }
+        at[i] = ticks[i].at;
+    }
+    return true;
 }

@@ -67,6 +67,29 @@ struct MonthTick {
 // False for a year whose months mktime cannot represent.
 bool yearMonthTicks(int32_t year, MonthTick (&out)[kYearTickCount]);
 
+// The Lifetime chart's time labels, over any span [first, last]. Like the
+// Year chart, each label names one calendar period and sits at that period's
+// middle, so the name under a label is always right and the labels are
+// evenly spread with no period skipped twice or named twice. The period is
+// the shortest of these steps that keeps the labels to max_count: every
+// 1, 2, 7 or 14 days, every 1, 2, 3, 4 or 6 months (Jan-aligned), or every 1,
+// 2, 5, 10, 20, 50 or 100 years. A period is labelled when its middle lies in
+// [first, last]. The step list is our pick.
+enum class SpanUnit : uint8_t { Day, Month, Year };
+constexpr uint8_t kMaxSpanTicks = 7;
+struct SpanTick {
+    SpanUnit unit = SpanUnit::Day;
+    int32_t year = 0;
+    int32_t month = 0; // 1..12 (Day and Month)
+    int32_t day = 0;   // 1..31 (Day)
+    int64_t at = 0;    // UTC seconds, the middle of the local period
+};
+// False when max_count is 0 or over kMaxSpanTicks, first > last, a local
+// date cannot be represented, or even 100-year steps need more labels.
+bool spanTicks(int64_t first, int64_t last, uint8_t max_count, SpanTick *out, uint8_t &count);
+// "MM-DD" (Day), "YYYY-MM" (Month) or "YYYY" (Year). False if it does not fit.
+bool formatSpanTick(const SpanTick &tick, char *out, size_t len);
+
 // Fills a title template: "{month}" becomes `month_name` and "{year}" the
 // year, each exactly once (e.g. "{month} {year}" -> "Oct 2026",
 // "{year}年{month}" -> "2026年10月"). False if a token is missing or repeated
