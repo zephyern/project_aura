@@ -23,5 +23,8 @@ enum class TextId : uint16_t {
 void setLanguage(Language lang);
 Language language();
 const char *text(TextId id);
+// The English text whatever the device language: the web dashboard, which is
+// English only, shows the device's own messages with it.
+const char *englishText(TextId id);
 
 } // namespace UiStrings

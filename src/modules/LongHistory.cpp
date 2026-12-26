@@ -499,25 +499,27 @@ bool chartRecord(const QuarterHourRow::SpanRow &row, size_t, void *context) {
 
 } // namespace
 
-LongHistory::ChartRead LongHistory::hourlyChart(uint32_t start, uint32_t end, ChartRecordFn fn,
+LongHistory::ChartRead LongHistory::hourlyChart(ChartCaller caller, uint32_t start, uint32_t end, ChartRecordFn fn,
                                                 void *context) const {
-    return chartRead(ChartLevel::Hourly, start, end, fn, context);
+    return chartRead(caller, ChartLevel::Hourly, start, end, fn, context);
 }
 
-LongHistory::ChartRead LongHistory::dailyChart(uint32_t start, uint32_t end, ChartRecordFn fn,
+LongHistory::ChartRead LongHistory::dailyChart(ChartCaller caller, uint32_t start, uint32_t end, ChartRecordFn fn,
                                                void *context) const {
-    return chartRead(ChartLevel::Daily, start, end, fn, context);
+    return chartRead(caller, ChartLevel::Daily, start, end, fn, context);
 }
 
-LongHistory::ChartRead LongHistory::chartRead(ChartLevel level, uint32_t start, uint32_t end, ChartRecordFn fn,
-                                              void *context) const {
+LongHistory::ChartRead LongHistory::chartRead(ChartCaller caller, ChartLevel level, uint32_t start, uint32_t end,
+                                              ChartRecordFn fn, void *context) const {
     if (!enabled_) return ChartRead::Off;
     if (!fn || end <= start) {
         LOGE(kTag, "chart read with no callback or an empty range");
         return ChartRead::Failed;
     }
     if (!storage_.isReady()) return ChartRead::NoCard;
-    Lock lock(*this, 0); // the main loop's own pass; a web operation holds it only briefly
+    // The main loop's own pass never waits (a web operation holds the lock
+    // only briefly); the web task waits like the other web operations.
+    Lock lock(*this, caller == ChartCaller::Web ? kWebLockTimeoutMs : 0);
     if (!lock.locked() || op_running_) return ChartRead::Busy;
     ChartPass pass{fn, context, start, end};
     const SummaryWriter *open_writer = &hourly_;

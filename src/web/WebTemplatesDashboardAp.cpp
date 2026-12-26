@@ -317,6 +317,10 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .chart-controls .seg-btn { flex: 1; padding: 6px 10px; font-size: 12px; font-weight: 700; color: #6b7280; }
     .chart-controls .seg-btn:hover { color: #d1d5db; }
     .seg-btn.active { background: var(--teal); color: #041012; }
+    .chart-period-bar { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 14px; }
+    .chart-period-title { min-width: 10em; text-align: center; font-size: 14px; font-weight: 700; color: var(--text); }
+    .chart-period-btn { border: 1px solid var(--border-medium); background: var(--surface); color: var(--text); border-radius: 8px; padding: 4px 14px; font-size: 16px; font-weight: 700; cursor: pointer; }
+    .chart-period-btn.is-hidden { visibility: hidden; }
     #cgroupSeg .seg-btn.active,
     #crangeSeg .seg-btn.active {
       background: var(--surface-raised);
@@ -1112,6 +1116,10 @@ function buildChartSvg(data, keys, colors, height, options) {
   // row[key + '__max'] (the low and high of each five-minute interval), and the
   // scale grows to fit it, as on the device (docs/CHARTS_HISTORY.md).
   const band = opts.band === true;
+  // opts.stepBands (Month): per line key, one flat step per local day
+  // ({ x0, x1, low, high } in percent of the width, null for a day without a
+  // record), in place of the per-row band; the scale grows to fit it too.
+  const stepBands = opts.stepBands && typeof opts.stepBands === 'object' ? opts.stepBands : null;
 
   const allVals = [];
   keys.forEach(k => data.forEach(row => {
@@ -1119,6 +1127,9 @@ function buildChartSvg(data, keys, colors, height, options) {
     if (band && isNum(row[k + '__min']) && isNum(row[k + '__max'])) {
       allVals.push(row[k + '__min'], row[k + '__max']);
     }
+  }));
+  if (stepBands) keys.forEach(k => (stepBands[k] || []).forEach(step => {
+    if (step) allVals.push(step.low, step.high);
   }));
   if (!allVals.length) return '<div class="no-data">No data</div>';
 
@@ -1170,6 +1181,7 @@ function buildChartSvg(data, keys, colors, height, options) {
   keys.forEach((k, ki) => {
     const c = colors[ki];
     if (band) bands += buildChartBandPaths(data, k, c, xFor, yFor);
+    if (stepBands) bands += buildChartStepBandPaths(stepBands[k] || [], c, yFor);
     const digits = Number.isInteger(lineDigits[ki]) ? lineDigits[ki] : 1;
     const name = lineNames[ki] || k.toUpperCase();
     const unit = lineUnits[ki] || '';
@@ -1225,6 +1237,37 @@ function buildChartBandPaths(data, key, color, xFor, yFor) {
     const high = row[key + '__max'];
     if (!isNum(row[key]) || !isNum(low) || !isNum(high)) { flush(); return; }
     run.push({ x: xFor(i), top: yFor(high), bottom: yFor(low) });
+  });
+  flush();
+  return html;
+}
+
+// The Month band: one closed shape per run of days that touch, flat over each
+// day and stepping at midnight; a day without a record breaks it. Same 40 %
+// opacity as the device.
+function buildChartStepBandPaths(steps, color, yFor) {
+  let html = '';
+  let run = [];
+  const flush = () => {
+    if (run.length) {
+      const top = [];
+      run.forEach((s, i) => {
+        top.push((i ? 'L ' : 'M ') + s.x0.toFixed(2) + ' ' + yFor(s.high).toFixed(2));
+        top.push('L ' + s.x1.toFixed(2) + ' ' + yFor(s.high).toFixed(2));
+      });
+      const bottom = [];
+      run.slice().reverse().forEach(s => {
+        bottom.push('L ' + s.x1.toFixed(2) + ' ' + yFor(s.low).toFixed(2));
+        bottom.push('L ' + s.x0.toFixed(2) + ' ' + yFor(s.low).toFixed(2));
+      });
+      html += `<path class="chart-band" d="${top.join(' ')} ${bottom.join(' ')} Z" fill="${color}" fill-opacity="0.4" stroke="none"/>`;
+    }
+    run = [];
+  };
+  steps.forEach(step => {
+    if (!step || step.x1 <= step.x0) { flush(); return; }
+    if (run.length && Math.abs(run[run.length - 1].x1 - step.x0) > 1e-6) flush();
+    run.push(step);
   });
   flush();
   return html;
@@ -1758,6 +1801,12 @@ function renderCharts(payload, options) {
     return row;
   });
 
+  renderChartCards(el, rows, seriesByKey, { band });
+}
+
+// The chart cards of the current group from rows of converted values.
+// svgOptions go to buildChartSvg (band, stepBands).
+function renderChartCards(el, rows, seriesByKey, svgOptions) {
   const layout = (CHART_LAYOUTS[chartGroup] || CHART_LAYOUTS.core)
     .filter(shouldShowChartCard)
     .map(chartCardForState);
@@ -1807,14 +1856,13 @@ function renderCharts(payload, options) {
     const mmMax = vals.length ? Math.max(...vals) : null;
 
     const svgHtml = rows.length >= 2
-      ? buildChartSvg(rows, lineKeys, lineColors, 140, {
+      ? buildChartSvg(rows, lineKeys, lineColors, 140, Object.assign({
           lineNames,
           lineUnits,
           lineDigits,
           normalRange: card.normalRange,
           showPoints: true,
-          band,
-        })
+        }, svgOptions))
       : '<div class="no-data">Awaiting data</div>';
 
     return `<div class="card-g7 chart-box">
@@ -2326,6 +2374,7 @@ function renderChartSettings(settings) {
   deviceChartValues = settings;
   deviceChartError = '';
   for (const setting of CHART_SETTINGS) setChartSwitch(setting, settings[setting.key] === true);
+  syncLongRangeButtons();
 }
 async function loadChartSettings() {
   const read = await readSettingsJson('/api/charts/settings');
@@ -3784,6 +3833,192 @@ async function refreshSensorHistory() {
   if (stateCache) renderHeroMetric(stateCache.sensors, historyCache);
 }
 
+// ── Month (charts.month_enabled; docs/CHARTS_HISTORY.md) ──
+// As on the device: a Month button after 24h only while the setting is on,
+// one local calendar month read from the long-term history on the SD card
+// (/api/charts/long, the device's own reader), a header with the month
+// between ‹ and ›, and the device's messages when it cannot be read.
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August',
+  'September','October','November','December'];
+let chartPeriod = null;   // month index on show; null: the device's current month
+let chartPeriods = null;  // { oldest, latest } from the device's last answer
+// The month's answers, kept like the device keeps its chart: read again only
+// when the group or month changes or, for the current month, the hour.
+let monthChartCache = null;
+
+function monthTitle(period) {
+  return MONTH_NAMES[((period % 12) + 12) % 12] + ' ' + Math.floor(period / 12);
+}
+
+function syncLongRangeButtons() {
+  const seg = document.getElementById('crangeSeg');
+  if (!seg) return;
+  const on = !!(deviceChartValues && deviceChartValues.month_enabled === true);
+  let btn = seg.querySelector('[data-range="month"]');
+  if (on && !btn) {
+    btn = document.createElement('button');
+    btn.className = 'seg-btn';
+    btn.type = 'button';
+    btn.setAttribute('data-range', 'month');
+    btn.textContent = 'Month';
+    btn.classList.toggle('active', chartRange === 'month');
+    seg.appendChild(btn);
+    bindChartRangeButton(btn);
+  }
+  if (!on && btn) {
+    btn.remove();
+    // Turned off while on show: back to 3h, as on the device.
+    if (chartRange === 'month') selectChartRange('3h');
+  }
+}
+
+function syncChartPeriodBar() {
+  const grid = document.getElementById('chartGrid');
+  let bar = document.getElementById('chartPeriodBar');
+  if (chartRange !== 'month') {
+    if (bar) bar.remove();
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'chartPeriodBar';
+    bar.className = 'chart-period-bar';
+    bar.innerHTML = '<button type="button" class="chart-period-btn" id="chartPeriodPrev" aria-label="Previous month">\u2039</button>' +
+      '<span class="chart-period-title" id="chartPeriodTitle"></span>' +
+      '<button type="button" class="chart-period-btn" id="chartPeriodNext" aria-label="Next month">\u203A</button>';
+    grid.parentNode.insertBefore(bar, grid);
+    document.getElementById('chartPeriodPrev').addEventListener('click', () => stepChartPeriod(-1));
+    document.getElementById('chartPeriodNext').addEventListener('click', () => stepChartPeriod(1));
+  }
+  const period = chartPeriod !== null ? chartPeriod : (chartPeriods ? chartPeriods.latest : null);
+  document.getElementById('chartPeriodTitle').textContent = period === null ? 'Month' : monthTitle(period);
+  const canBack = period !== null && chartPeriods && period > chartPeriods.oldest;
+  const canForward = period !== null && chartPeriods && period < chartPeriods.latest;
+  document.getElementById('chartPeriodPrev').classList.toggle('is-hidden', !canBack);
+  document.getElementById('chartPeriodNext').classList.toggle('is-hidden', !canForward);
+}
+
+function stepChartPeriod(delta) {
+  if (!chartPeriods) return;
+  const current = chartPeriod !== null ? chartPeriod : chartPeriods.latest;
+  const next = current + delta;
+  if (next < chartPeriods.oldest || next > chartPeriods.latest) return;
+  chartPeriod = next;
+  syncChartPeriodBar();
+  refreshCharts().catch(() => {});
+}
+
+// One metric's month: { value } or { error, status } (with the month limits
+// when the device sent them). An abort is passed on.
+async function readLongChart(key, period, signal) {
+  const url = '/api/charts/long?range=month&metric=' + encodeURIComponent(key) +
+    '&period=' + encodeURIComponent(period);
+  let response;
+  try {
+    response = await fetch(url, { cache: 'no-store', signal });
+  } catch (error) {
+    if (error && error.name === 'AbortError') throw error;
+    return { error: 'Could not reach ' + url + ': ' + ((error && error.message) || 'request failed'), status: '' };
+  }
+  let json = null;
+  try { json = await response.json(); } catch (_) { json = null; }
+  if (!json) return { error: url + ' answered HTTP ' + response.status + ' without JSON.', status: '' };
+  if (isNum(json.oldest) && isNum(json.latest)) chartPeriods = { oldest: json.oldest, latest: json.latest };
+  if (!response.ok || json.success !== true) {
+    return { error: json.error || (url + ' answered HTTP ' + response.status + '.'), status: json.status || '' };
+  }
+  return { value: json };
+}
+
+function chartGroupKeys() {
+  const keys = [];
+  (CHART_LAYOUTS[chartGroup] || CHART_LAYOUTS.core)
+    .filter(shouldShowChartCard)
+    .forEach(card => card.lines.forEach(line => { if (!keys.includes(line.key)) keys.push(line.key); }));
+  return keys;
+}
+
+async function refreshMonthCharts(token, signal) {
+  const keys = chartGroupKeys();
+  const period = chartPeriod !== null ? String(chartPeriod) : 'latest';
+  const hour = Math.floor(Date.now() / 3600000);
+  const id = chartGroup + '|' + period;
+  const cache = monthChartCache;
+  const pastMonth = cache && cache.period !== null && chartPeriods && cache.period < chartPeriods.latest;
+  if (cache && cache.id === id && (pastMonth || cache.hour === hour)) {
+    syncChartPeriodBar();
+    renderMonthCharts(cache.answers);
+    return;
+  }
+  const answers = {};
+  for (const key of keys) {
+    const read = await readLongChart(key, period, signal);
+    if (token !== chartsRefreshToken) return;
+    if (read.error) {
+      syncChartPeriodBar();
+      // Busy: keep what is on show for this month, as the device does.
+      if (read.status === 'busy' && cache && cache.id === id) return;
+      renderChartsError(read.error);
+      return;
+    }
+    answers[key] = read.value;
+  }
+  const shown = keys.length ? answers[keys[0]].period : null;
+  monthChartCache = { id, period: shown, hour, answers };
+  syncChartPeriodBar();
+  renderMonthCharts(answers);
+}
+
+function formatMonthTime(ts) {
+  const d = new Date(ts * 1000);
+  return d.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+// The line at the middle of each three-hour slot; each day's band step from
+// its local midnight to the next, both placed by time, so the steps fall at
+// midnight and are cut at the first and last point, as on the device.
+function renderMonthCharts(answers) {
+  const el = document.getElementById('chartGrid');
+  if (!el) return;
+  const keys = Object.keys(answers);
+  if (!keys.length) { el.innerHTML = '<div class="no-data">No chart data</div>'; return; }
+  const line0 = answers[keys[0]].line;
+  const count = line0.mean.length;
+  const middle = i => line0.start + i * line0.slot_seconds + line0.slot_seconds / 2;
+  const first = middle(0);
+  const span = Math.max(1, middle(count - 1) - first);
+  const xForTime = t => clamp(((t - first) / span) * 100, 0, 100);
+  const rows = [];
+  for (let i = 0; i < count; ++i) {
+    const ts = middle(i);
+    const row = { _ts: ts, _time: formatMonthTime(ts) };
+    keys.forEach(key => {
+      const raw = answers[key].line.mean[i];
+      row[key] = convertChartValueByKey(key, isNum(raw) ? raw : null, settings.tempUnit);
+    });
+    rows.push(row);
+  }
+  const stepBands = {};
+  const seriesByKey = {};
+  keys.forEach(key => {
+    const band = answers[key].band;
+    stepBands[key] = band.min.map((low, i) => {
+      const high = band.max[i];
+      const t0 = band.span_start[i];
+      const t1 = band.span_end[i];
+      if (!isNum(low) || !isNum(high) || !isNum(t0) || !isNum(t1)) return null;
+      return {
+        x0: xForTime(t0),
+        x1: xForTime(t1),
+        low: convertChartValueByKey(key, low, settings.tempUnit),
+        high: convertChartValueByKey(key, high, settings.tempUnit),
+      };
+    });
+    seriesByKey[key] = { key, latest: null };
+  });
+  renderChartCards(el, rows, seriesByKey, { stepBands });
+}
+
 function renderChartsError(message) {
   const el = document.getElementById('chartGrid');
   if (!el) return;
@@ -3808,6 +4043,12 @@ async function refreshCharts() {
         renderChartsError(deviceChartError);
         return;
       }
+    }
+    syncChartPeriodBar();
+    if (chartRange === 'month') {
+      await refreshMonthCharts(token, controller.signal);
+      lastStateError = '';
+      return;
     }
     const band = deviceChartValues.band_enabled === true;
     const payload = await getJson(
@@ -3904,13 +4145,17 @@ document.querySelectorAll('#cgroupSeg .seg-btn').forEach(btn => {
 });
 
 // Chart range segment
-document.querySelectorAll('#crangeSeg .seg-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    chartRange = btn.getAttribute('data-range') || '24h';
-    document.querySelectorAll('#crangeSeg .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
-    refreshCharts().catch(() => {});
-  });
-});
+function selectChartRange(range) {
+  chartRange = range;
+  if (range === 'month') chartPeriod = null;
+  document.querySelectorAll('#crangeSeg .seg-btn').forEach(b =>
+    b.classList.toggle('active', b.getAttribute('data-range') === range));
+  refreshCharts().catch(() => {});
+}
+function bindChartRangeButton(btn) {
+  btn.addEventListener('click', () => selectChartRange(btn.getAttribute('data-range') || '24h'));
+}
+document.querySelectorAll('#crangeSeg .seg-btn').forEach(bindChartRangeButton);
 
 // System buttons
 document.getElementById('rebootBtn').addEventListener('click', async () => {

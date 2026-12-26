@@ -40,6 +40,8 @@ function harness(payload=healthy()) {
     getJson:async url=>{calls.push(['GET',url]); return payload;},
     postJson:async url=>{calls.push(['POST',url]); return {success:true,queued:true};},
     setTimeout:fn=>{timers.push(fn); return timers.length;},
+    // The Charts tab's Month button (dashboard-chart-month.test.mjs).
+    syncLongRangeButtons:()=>{},
     // fetch answers from `replies`: a value is the JSON body (HTTP 200), an Error is a network failure.
     fetch:async url=>{
       calls.push(['FETCH',url]);

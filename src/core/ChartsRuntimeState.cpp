@@ -52,6 +52,13 @@ void ChartsRuntimeState::update(const ChartsHistory &history) {
     unlock();
 }
 
+uint8_t ChartsRuntimeState::optionalGasType() const {
+    lock();
+    const uint8_t type = optional_gas_type_;
+    unlock();
+    return type;
+}
+
 std::unique_ptr<const ChartsRuntimeState::Snapshot> ChartsRuntimeState::copySnapshot() const {
     // Each request owns an immutable summary generation, allocated off the task stack.
     std::unique_ptr<Snapshot> snapshot(new (std::nothrow) Snapshot());

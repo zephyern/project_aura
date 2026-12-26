@@ -184,6 +184,12 @@ How it is built:
   hands the slots to `ChartPlot` as samples, so the line, band, unit conversion and axis
   code are the ones the short charts use. It names the Month slot sizes, and its `Feed`
   hands the records of one chart read to the line, the band or both.
+- `src/ui/LongChartLoad.{h,cpp}`: the one Month load, shared by the screen and the web
+  route: the month's two reads, the slot layout, the arrow limits and the outcome (ready,
+  history off, no card, busy, unreadable), logging a read error once. The screen calls it
+  from the main loop, which never waits for the history lock; the web route calls it from
+  the web server's task, which waits up to five seconds, like the other web reads of the
+  history (`LongHistory::ChartCaller`).
 - `src/ui/UiControllerLongCharts.cpp`: one table (`UiController::kRangeGroups`) for the
   twelve range groups binds, styles, shows and handles the Month buttons, instead of twelve
   copies of each handler; it also draws the header and the messages.
@@ -205,5 +211,41 @@ names),
 read as the chart does, line from the hourly and band from the daily records; refused when
 off; `NoCard` without a card), `test/test_chart_band` (cutting at the first and last
 column).
+
+### On the web dashboard
+
+The Charts tab follows the same `month_enabled` setting: while it is on, a **Month** button
+follows 24h; with it off the page is what it was before. Month shows the same month the
+device would, from the same reads (`LongChartLoad`, above), through one new route:
+
+`GET /api/charts/long?range=month&metric=<key>&period=<month index|latest>`
+
+- `metric` is a chart key of `/api/charts` (`co2`, `temperature`, `optional_gas`, `pm25`, …).
+- `period` is a month index (year × 12 + month − 1, as `ChartPeriod::monthIndex`) or
+  `latest` for the current month.
+- Answer: `period`, `year`, `month`, `oldest` and `latest` (the ‹ › limits), `unit`, and
+  `line` (`start`, `slot_seconds`, `mean`, `min`, `max`: the three-hour points) and `band`
+  (`start`, `slot_seconds`, `min`, `max`, `span_start`, `span_end`: one step per day with its
+  local day). Times are Unix seconds; a slot without records is `null`; values are in the
+  units of `/api/charts` (the optional gas in ppb when its sensor reports ppb).
+- When the month cannot be read the answer is `success: false` with a `status` and the
+  device's own message: `off` and `no_card` (503), `unreadable` (500), `clock_not_set`
+  (503), `busy` (503, "Long-term history is busy; the chart loads on the next refresh"),
+  `month_off` (404, the Month setting is off) and `no_period` (400, a month outside the
+  limits). The page shows the message in red where the charts go.
+
+The page reads one month per line of the group, draws the line at the middle of each
+three-hour slot and the band as one flat step per local day, always (as on the device),
+cut at the first and last point. The header shows the month between ‹ and ›, hidden where
+the device hides them. It keeps each month: a past month is read once, the current month
+again when the hour changes, never on the five-second refresh. While the history is busy it
+keeps the month on show and tries again on the next refresh. Turning the setting off while
+Month is on show returns the tab to 3h. The page is English only, like the rest of the
+dashboard, so the month names and messages are the English ones.
+
+Tests: `scripts/tests/dashboard-chart-month.test.mjs` and the host tests
+`test/test_web_long_charts_api_utils` (request checks, every failure answer, the month's
+JSON with gaps and the ppb scale) and `test/test_long_history` (the screen's and the web's
+load give the same month; the arrow limits; off and no card).
 
 Not verified on hardware: the look of the Month button, header and band on the real panels.

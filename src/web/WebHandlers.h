@@ -41,6 +41,7 @@ void thresholds_handle_state();
 void thresholds_handle_update();
 void thresholds_handle_reset();
 void charts_handle_data();
+void charts_long_handle_data();
 void daily_history_status_handle();
 void daily_history_reconnect_handle();
 void daily_history_csv_handle();

@@ -69,18 +69,22 @@ public:
     bool firstDay(char *out, size_t len) const;
     // The same as a day key (YYYYMMDD).
     bool firstDayKey(uint32_t &day_key) const;
-    // Readers for the device's long chart ranges (docs/CHARTS_HISTORY.md),
-    // called from the main loop. Each record goes to `fn` in time order,
+    // Readers for the long chart ranges (docs/CHARTS_HISTORY.md), on the
+    // device and on the web dashboard. Each record goes to `fn` in time order,
     // followed by the summary still in progress when it belongs to the range.
     // NoCard: the history log is on but the SD card is not ready. Busy: a
-    // web operation holds the history; try again later.
+    // web operation holds the history (or, for the web, the main loop held it
+    // past the web wait); try again later.
     enum class ChartRead : uint8_t { Read, Off, NoCard, Busy, Failed };
+    // Who reads: the main loop never waits for the history lock; the web task
+    // waits for it as long as the other web operations do.
+    enum class ChartCaller : uint8_t { MainLoop, Web };
     using ChartRecordFn = void (*)(const QuarterHourRow::SpanRow &row, void *context);
     // Hourly records starting in [start, end).
-    ChartRead hourlyChart(uint32_t start, uint32_t end, ChartRecordFn fn, void *context) const;
+    ChartRead hourlyChart(ChartCaller caller, uint32_t start, uint32_t end, ChartRecordFn fn, void *context) const;
     // Daily records starting in [start, end), read from the year files of
     // the local years the range touches.
-    ChartRead dailyChart(uint32_t start, uint32_t end, ChartRecordFn fn, void *context) const;
+    ChartRead dailyChart(ChartCaller caller, uint32_t start, uint32_t end, ChartRecordFn fn, void *context) const;
     // Local day key and largest sample count of today's record so far.
     bool currentDay(uint32_t &day_key, uint32_t &sample_count) const;
     bool lastWriteOk() const;
@@ -116,7 +120,8 @@ public:
 
 private:
     enum class ChartLevel : uint8_t { Hourly, Daily };
-    ChartRead chartRead(ChartLevel level, uint32_t start, uint32_t end, ChartRecordFn fn, void *context) const;
+    ChartRead chartRead(ChartCaller caller, ChartLevel level, uint32_t start, uint32_t end, ChartRecordFn fn,
+                        void *context) const;
 
     class Lock {
     public:

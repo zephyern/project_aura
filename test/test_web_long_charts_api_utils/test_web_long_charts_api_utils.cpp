@@ -1,0 +1,119 @@
+#include <unity.h>
+
+#include <ArduinoJson.h>
+
+#include "ui/ChartPeriod.h"
+#include "ui/UiStrings.h"
+#include "web/WebLongChartsApiUtils.h"
+
+namespace {
+
+LongChartLoad::Chart twoSlotChart() {
+    LongChartLoad::Chart chart;
+    chart.line_grid = LongChartSeries::Grid{1000, 10800, 2};
+    chart.band_grid = LongChartSeries::Grid{1000, 86400, 2};
+    ChartPlot::Sample filled;
+    filled.valid = true;
+    filled.has_range = true;
+    filled.mean = 2.0f;
+    filled.low = 1.0f;
+    filled.high = 3.0f;
+    chart.line = {filled, ChartPlot::Sample{}};
+    chart.band = {filled, ChartPlot::Sample{}};
+    LongChartSeries::Span span;
+    span.valid = true;
+    span.start = 1000;
+    span.end = 1000 + 90000;
+    chart.band_spans = {span, LongChartSeries::Span{}};
+    return chart;
+}
+
+} // namespace
+
+void setUp() {}
+void tearDown() {}
+
+void test_parse_accepts_month_metric_and_period() {
+    WebLongChartsApiUtils::ParseResult r = WebLongChartsApiUtils::parseRequest("month", "co2", "24323");
+    TEST_ASSERT_TRUE(r.ok);
+    TEST_ASSERT_EQUAL_STRING("co2", r.request.metric->key);
+    TEST_ASSERT_FALSE(r.request.latest);
+    TEST_ASSERT_EQUAL_INT32(24323, r.request.period);
+    r = WebLongChartsApiUtils::parseRequest("month", "pm4", "latest");
+    TEST_ASSERT_TRUE(r.ok);
+    TEST_ASSERT_TRUE(r.request.latest);
+    TEST_ASSERT_EQUAL_INT(ChartsHistory::METRIC_PM4, r.request.metric->metric);
+}
+
+void test_parse_refuses_bad_arguments() {
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("year", "co2", "1").ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "dust", "1").ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "").ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "-3").ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "12a").ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "1234567890").ok);
+}
+
+// The page shows the device's own messages, in English.
+void test_failures_carry_the_device_messages() {
+    UiStrings::setLanguage(UiStrings::Language::DE);
+    const WebLongChartsApiUtils::Failure off =
+        WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::HistoryOff);
+    TEST_ASSERT_EQUAL_INT(503, off.http_status);
+    TEST_ASSERT_EQUAL_STRING("off", off.status);
+    TEST_ASSERT_EQUAL_STRING("Long-term history is off", off.message);
+    const WebLongChartsApiUtils::Failure no_card = WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::NoCard);
+    TEST_ASSERT_EQUAL_STRING("no_card", no_card.status);
+    TEST_ASSERT_EQUAL_STRING(UiStrings::englishText(UiStrings::TextId::MsgStorageNoCard), no_card.message);
+    const WebLongChartsApiUtils::Failure bad = WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::Unreadable);
+    TEST_ASSERT_EQUAL_INT(500, bad.http_status);
+    TEST_ASSERT_EQUAL_STRING("History could not be read", bad.message);
+    TEST_ASSERT_EQUAL_STRING("busy", WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::Busy).status);
+    TEST_ASSERT_EQUAL_STRING("Clock not set", WebLongChartsApiUtils::clockNotSet().message);
+    TEST_ASSERT_EQUAL_INT(404, WebLongChartsApiUtils::monthOff().http_status);
+    UiStrings::setLanguage(UiStrings::Language::EN);
+
+    ArduinoJson::JsonDocument doc;
+    const WebLongChartsApiUtils::Periods periods{24320, 24323};
+    WebLongChartsApiUtils::fillFailureJson(doc.to<ArduinoJson::JsonObject>(), off, &periods);
+    TEST_ASSERT_FALSE(doc["success"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("off", doc["status"].as<const char *>());
+    TEST_ASSERT_EQUAL_INT32(24320, doc["oldest"].as<int32_t>());
+    ArduinoJson::JsonDocument bare;
+    WebLongChartsApiUtils::fillFailureJson(bare.to<ArduinoJson::JsonObject>(), off, nullptr);
+    TEST_ASSERT_TRUE(bare["oldest"].isNull());
+}
+
+void test_month_json_has_line_band_and_gaps() {
+    const WebChartsUtils::ChartMetricSpec *spec = nullptr;
+    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("optional_gas", spec));
+    const int32_t period = ChartPeriod::monthIndex(2026, 12);
+    ArduinoJson::JsonDocument doc;
+    WebLongChartsApiUtils::fillMonthJson(doc.to<ArduinoJson::JsonObject>(), *spec, "ppb", 1000.0f, period,
+                                         WebLongChartsApiUtils::Periods{period - 1, period}, twoSlotChart());
+    TEST_ASSERT_TRUE(doc["success"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("month", doc["range"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("optional_gas", doc["metric"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("ppb", doc["unit"].as<const char *>());
+    TEST_ASSERT_EQUAL_INT32(2026, doc["year"].as<int32_t>());
+    TEST_ASSERT_EQUAL_INT32(12, doc["month"].as<int32_t>());
+    TEST_ASSERT_EQUAL_INT32(period - 1, doc["oldest"].as<int32_t>());
+    TEST_ASSERT_EQUAL_UINT32(10800, doc["line"]["slot_seconds"].as<uint32_t>());
+    TEST_ASSERT_EQUAL_FLOAT(2000.0f, doc["line"]["mean"][0].as<float>());
+    TEST_ASSERT_EQUAL_FLOAT(1000.0f, doc["line"]["min"][0].as<float>());
+    TEST_ASSERT_EQUAL_FLOAT(3000.0f, doc["line"]["max"][0].as<float>());
+    TEST_ASSERT_TRUE(doc["line"]["mean"][1].isNull());
+    TEST_ASSERT_EQUAL_FLOAT(1000.0f, doc["band"]["min"][0].as<float>());
+    TEST_ASSERT_EQUAL_UINT32(91000, doc["band"]["span_end"][0].as<uint32_t>());
+    TEST_ASSERT_TRUE(doc["band"]["max"][1].isNull());
+    TEST_ASSERT_TRUE(doc["band"]["span_start"][1].isNull());
+}
+
+int main(int, char **) {
+    UNITY_BEGIN();
+    RUN_TEST(test_parse_accepts_month_metric_and_period);
+    RUN_TEST(test_parse_refuses_bad_arguments);
+    RUN_TEST(test_failures_carry_the_device_messages);
+    RUN_TEST(test_month_json_has_line_band_and_gaps);
+    return UNITY_END();
+}
