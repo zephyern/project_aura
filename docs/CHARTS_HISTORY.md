@@ -84,6 +84,20 @@ without a range), `test/test_charts_history` (`metricValid`, `metricHasRange`).
 Not verified on hardware: how readable the band is on the real panels (4.3" and 7"); the
 opacity may need tuning after a look on a device.
 
+### On the web dashboard
+
+The dashboard's Charts tab follows the same `band_enabled` setting. It reads the saved
+settings once (`GET /api/charts/settings`, the same read as the System tab) and again after
+every save there. With the band on it asks `GET /api/charts` with `stats=1`, which already
+returns each interval's `min` and `max` (null for a legacy snapshot or a gap), and every line
+gets a band in its own colour at 40 % opacity under it. The rules are the device's: the band
+breaks wherever the line breaks and at every interval without a range, and the scale grows
+to fit the band; the min/max under each chart still show the line's values. With the band
+off the page asks for and draws exactly what it did before. If the settings cannot be read,
+the Charts tab says so in red and draws nothing.
+
+Tests: `scripts/tests/dashboard-chart-band.test.mjs`.
+
 ### Existing solutions checked
 
 - LVGL 9.6 `lv_chart` (bundled, and the docs at
