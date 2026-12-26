@@ -756,6 +756,7 @@ void setup()
                              storage.config().weather_location_set, storage.config().weather_lat,
                              storage.config().weather_lon);
     WeatherTask::begin(weatherManager);
+    networkManager.attachWeather(weatherManager);
     const AppInit::LvglInitResult lvgl_result = AppInit::initLvglAndUi(init_ctx, board);
     lvgl_ready = lvgl_result.ui_ready;
     operational_ready = RuntimeReadinessPolicy::operational(board_ready, lvgl_ready);
