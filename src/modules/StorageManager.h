@@ -51,8 +51,11 @@ public:
     bool loadWifiEapClientCertificate(String &out) const;
     bool loadWifiEapClientKey(String &out) const;
     bool saveRtcMode(Config::RtcMode mode);
-    bool saveHistorySettings(bool log_enabled, StorageHealth::FullAction full_action);
-    bool saveChartsSettings(const ChartsSettings::Values &charts);
+    // history.log_enabled, history.full_action and the charts section in one
+    // save, because the long chart ranges and the history log change together
+    // (modules/FeatureSettings.h). All or nothing: a failed save changes nothing.
+    bool saveHistoryAndCharts(bool log_enabled, StorageHealth::FullAction full_action,
+                              const ChartsSettings::Values &charts);
     // A confirmed geocoding match (docs/WEATHER.md).
     struct WeatherLocation {
         double lat = 0.0;

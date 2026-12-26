@@ -815,15 +815,15 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
               <div class="toggle-sw" id="chartsBandSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsMonthToggle">
-              <span class="toggle-label">Month range (needs the long-term history log)</span>
+              <span class="toggle-label">Month range (turns on the history log; needs an SD card)</span>
               <div class="toggle-sw" id="chartsMonthSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsYearToggle">
-              <span class="toggle-label">Year range (needs the long-term history log)</span>
+              <span class="toggle-label">Year range (turns on the history log; needs an SD card)</span>
               <div class="toggle-sw" id="chartsYearSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsLifetimeToggle">
-              <span class="toggle-label">Lifetime range (needs the long-term history log)</span>
+              <span class="toggle-label">Lifetime range (turns on the history log; needs an SD card)</span>
               <div class="toggle-sw" id="chartsLifetimeSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsMultiToggle">
@@ -2591,18 +2591,18 @@ function setSdServiceButtonsDisabled(disabled) {
   });
 }
 
-// With the long-term history log on (payload.long_history present) the clear
-// buttons delete the long-term files, and the confirm says so plainly.
+// With the long-term history log running (payload.long_history present) the
+// clear buttons also delete the long-term files, and the confirm says so.
 function sdClearHistoryConfirmText(payload) {
   const longHistory = payload && payload.long_history;
   if (!longHistory) return 'Delete daily CSV and current day history?';
   const since = typeof longHistory.first_day === 'string' ? ' since ' + longHistory.first_day : '';
-  return 'Delete ALL long-term history on the SD card? Every 15-minute, hourly, daily and weekly file' +
-    since + ', and the old daily file, will be deleted. This cannot be undone.';
+  return 'Delete daily CSV and current day history, and ALL long-term history on the SD card? ' +
+    'Every 15-minute, hourly, daily and weekly file' + since + ' will be deleted. This cannot be undone.';
 }
 function sdClearCurrentConfirmText(payload) {
   if (!(payload && payload.long_history)) return 'Delete current day history snapshot?';
-  return "Delete today's history only? Earlier days are kept.";
+  return "Delete current day history snapshot and today's long-term history? Earlier days are kept.";
 }
 
 const SD_CLEAR_FUTURE_CONFIRM = 'Delete all history dated in the future? Use this only if the clock ' +
@@ -2667,13 +2667,13 @@ function settingsFormSaved(form) {
   setTimeout(() => { if (form.status === 'saved') setSettingsFormStatus(form, 'idle'); }, 2500);
 }
 
-// history.log_enabled starts or stops the log only at boot.
+// history.log_enabled starts or stops the log at once; log_failed means it
+// is saved on but could not start (the device log says why).
 const historyForm = makeSettingsForm('historySettingsSaveBtn', 'Save History');
 historyForm.logEnabled = false;
 function historySettingsNote(settings) {
-  if (!settings || settings.restart_required !== true) return '';
-  return settings.log_enabled ? 'Restart to start the long-term history log.' :
-    'Restart to stop the long-term history log.';
+  if (!settings || settings.log_failed !== true) return '';
+  return 'The history log could not start on this device. See the device log.';
 }
 function setHistoryLogSwitch(on) {
   historyForm.logEnabled = on === true;
@@ -2713,7 +2713,11 @@ async function saveHistorySettings() {
     return;
   }
   renderHistorySettings(saved.value);
+  // Turning the log off also turns off the Month, Year and Lifetime ranges.
+  renderChartSettings(saved.value.charts);
   settingsFormSaved(historyForm);
+  // The log switched at once, so the SD history panel shows the other history now.
+  refreshSdHistory({ silent: true }).catch(() => {});
 }
 function initHistorySettingsUI() {
   setSettingsFormStatus(historyForm, 'idle');
@@ -2795,8 +2799,16 @@ async function saveChartSettings() {
     setSettingsFormStatus(chartsForm, 'dirty');
     return;
   }
+  const logWasOn = historyForm.logEnabled;
   renderChartSettings(saved.value);
+  // A Month, Year or Lifetime range turns the history log on too.
+  renderHistorySettings(saved.value.history);
   settingsFormSaved(chartsForm);
+  if (saved.value.history.log_enabled && !logWasOn) {
+    setSettingsNote('chartsSettingsNote',
+      'Chart settings saved. The history log is now on too, because Month, Year and Lifetime are drawn from it.', 'warn');
+    refreshSdHistory({ silent: true }).catch(() => {});
+  }
 }
 function initChartSettingsUI() {
   setSettingsFormStatus(chartsForm, 'idle');

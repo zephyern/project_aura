@@ -461,10 +461,10 @@ void AuraNetworkManager::attachSensorManager(SensorManager &sensorManager) {
 }
 
 void AuraNetworkManager::attachDailyHistory(SdCardManager &sdCard, DailyExtremaHistory &dailyExtrema,
-                                            LongHistory *longHistory) {
+                                            LongHistory &longHistory) {
     web_ctx_.sd_card = &sdCard;
     web_ctx_.daily_extrema = &dailyExtrema;
-    web_ctx_.long_history = longHistory;
+    web_ctx_.long_history = &longHistory;
 }
 
 void AuraNetworkManager::attachWeather(WeatherManager &weather) { web_ctx_.weather = &weather; }

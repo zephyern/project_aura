@@ -429,5 +429,7 @@
     "SCHAAL +\nLABELS",
     "VOLLEDIG\nSCHERM",
     "WEER-\nDIENST",
-    "Herstart om het geschiedenislog te starten of te stoppen.",
+    "Het geschiedenislog kon niet starten. Zie het apparaatlog.",
     "Weersleutel en plaats: via de webpagina.",
+    "Eerst is een SD-kaart nodig. Plaats er een en probeer opnieuw.",
+    "De geschiedenis is bezet. Probeer het zo opnieuw.",

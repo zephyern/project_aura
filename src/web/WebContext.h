@@ -67,7 +67,7 @@ struct WebHandlerContext {
     SensorManager *sensor_manager = nullptr;
     SdCardManager *sd_card = nullptr;
     DailyExtremaHistory *daily_extrema = nullptr;
-    // Set only when the long-term history log is on; the history routes then serve it.
+    // Runs beside daily_extrema while the history log is on (enabled()).
     LongHistory *long_history = nullptr;
     WeatherManager *weather = nullptr;
 };

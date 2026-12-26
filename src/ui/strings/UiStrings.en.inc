@@ -429,5 +429,7 @@
     "SCALE +\nTAGS",
     "FULL\nSCREEN",
     "WEATHER\nSERVICE",
-    "Restart to start or stop the history log.",
+    "The history log could not start. See the device log.",
     "Weather key and place: set on the web page.",
+    "An SD card is required first. Insert one and try again.",
+    "The history is busy. Try again in a moment.",

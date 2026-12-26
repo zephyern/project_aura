@@ -429,5 +429,7 @@
     "ESCALA +\nETIQUETAS",
     "PANTALLA\nCOMPLETA",
     "SERVICIO\nMETEO",
-    "Reinicie para iniciar o detener el historial.",
+    "El historial no pudo iniciarse. Consulte el registro del equipo.",
     "Clave y lugar del tiempo: en la página web.",
+    "Primero se necesita una tarjeta SD. Insértela y vuelva a intentarlo.",
+    "El historial está ocupado. Inténtelo de nuevo en un momento.",

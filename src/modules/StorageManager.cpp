@@ -643,26 +643,19 @@ bool StorageManager::saveWeatherSettings(bool enabled, const String *new_api_key
     return true;
 }
 
-bool StorageManager::saveHistorySettings(bool log_enabled, StorageHealth::FullAction full_action) {
+bool StorageManager::saveHistoryAndCharts(bool log_enabled, StorageHealth::FullAction full_action,
+                                          const ChartsSettings::Values &charts) {
     const bool previous_log = config_.history_log_enabled;
     const StorageHealth::FullAction previous_action = config_.history_full_action;
+    const ChartsSettings::Values previous_charts = config_.charts;
     config_.history_log_enabled = log_enabled;
     config_.history_full_action = full_action;
+    config_.charts = charts;
     if (!saveConfig(true)) {
         config_.history_log_enabled = previous_log;
         config_.history_full_action = previous_action;
-        LOGE("Storage", "failed to persist history settings");
-        return false;
-    }
-    return true;
-}
-
-bool StorageManager::saveChartsSettings(const ChartsSettings::Values &charts) {
-    const ChartsSettings::Values previous = config_.charts;
-    config_.charts = charts;
-    if (!saveConfig(true)) {
-        config_.charts = previous;
-        LOGE("Storage", "failed to persist chart settings");
+        config_.charts = previous_charts;
+        LOGE("Storage", "failed to persist history and chart settings");
         return false;
     }
     return true;

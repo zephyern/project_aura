@@ -429,5 +429,7 @@
     "SKALA +\nMARKEN",
     "VOLLBILD",
     "WETTER-\nDIENST",
-    "Neustart nötig, um den Verlauf zu starten oder zu stoppen.",
+    "Der Verlauf konnte nicht starten. Siehe Geräteprotokoll.",
     "Wetter-Schlüssel und Ort: auf der Webseite einstellen.",
+    "Zuerst ist eine SD-Karte nötig. Einlegen und erneut versuchen.",
+    "Der Verlauf ist beschäftigt. Gleich erneut versuchen.",

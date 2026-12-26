@@ -437,5 +437,7 @@
     "ASTEIKKO +\nMERKIT",
     "KOKO\nNÄYTTÖ",
     "SÄÄ-\nPALVELU",
-    "Käynnistä uudelleen historian aloittamiseksi tai lopettamiseksi.",
+    "Historiaa ei voitu käynnistää. Katso laitteen loki.",
     "Sääavain ja paikka: verkkosivulla.",
+    "Ensin tarvitaan SD-kortti. Aseta kortti ja yritä uudelleen.",
+    "Historia on varattu. Yritä hetken päästä uudelleen.",

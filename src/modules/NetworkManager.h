@@ -58,9 +58,9 @@ public:
     void attachWebUiBridge(WebUiBridge &webUiBridge);
     void attachDisplayThresholds(DisplayThresholdManager &displayThresholds);
     void attachSensorManager(SensorManager &sensorManager);
-    // `longHistory` is null unless the long-term history log is on.
-    void attachDailyHistory(SdCardManager &sdCard, DailyExtremaHistory &dailyExtrema,
-                            LongHistory *longHistory);
+    // Both daily histories: the upstream one always runs; the long-term one
+    // runs while the history log is on.
+    void attachDailyHistory(SdCardManager &sdCard, DailyExtremaHistory &dailyExtrema, LongHistory &longHistory);
     void attachWeather(WeatherManager &weather);
     void attachCommandQueue(NetworkCommandQueue &commandQueue);
     void setStateChangeCallback(StateChangeCallback cb, void *ctx);

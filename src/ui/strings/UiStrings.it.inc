@@ -429,5 +429,7 @@
     "SCALA +\nETICHETTE",
     "SCHERMO\nINTERO",
     "SERVIZIO\nMETEO",
-    "Riavvia per avviare o fermare lo storico.",
+    "Lo storico non è partito. Vedi il log del dispositivo.",
     "Chiave e luogo meteo: dalla pagina web.",
+    "Serve prima una scheda SD. Inseriscila e riprova.",
+    "Lo storico è occupato. Riprova tra poco.",
