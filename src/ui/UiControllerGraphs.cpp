@@ -131,12 +131,14 @@ void UiController::release_all_sensor_graph_runtime_objects() {
     release_lvgl_obj_array(pressure_graph_time_labels_, kGraphTimeTickCount);
 
     release_lvgl_obj(chart_band_overlay_);
+    release_lvgl_obj(temp_chart_legend_);
+    release_lvgl_obj(temp_chart_legend_out_);
     release_lvgl_obj(chart_message_label_);
     release_lvgl_obj(chart_hold_hint_label_);
     chart_hold_hint_.dismiss();
     release_lvgl_obj(chart_period_title_);
     chart_band_chart_ = nullptr;
-    chart_band_points_.clear();
+    for (ChartBandLine &band : chart_bands_) band = ChartBandLine{};
 
     invalidate_active_graph_refresh_cache();
 }
@@ -372,21 +374,28 @@ UiController::GraphSeriesStats UiController::populate_info_chart_series(lv_obj_t
                                                                         int metric_id,
                                                                         float point_scale,
                                                                         bool require_non_negative,
-                                                                        GraphValueTransform transform) {
+                                                                        GraphValueTransform transform,
+                                                                        ChartLine line) {
     GraphSeriesStats stats{};
+    if (line == ChartLine::Main) {
+        hide_chart_band();  // a new drawing: no band of an earlier one stays
+    }
     if (!chart || !series) {
-        hide_chart_band();
+        clear_chart_band(line);
         return stats;
     }
     const ChartPlot::Options options = graph_plot_options(point_scale, require_non_negative, transform);
     LongRange long_range = LongRange::Month;
     if (long_range_of(range, long_range)) {
-        return populate_period_chart_series(chart, series, points, long_range, metric_id, options);
+        return populate_period_chart_series(chart, series, points, long_range, metric_id, options, line);
     }
-    chart_axis_ = ChartAxis{};
-    hide_chart_message();
+    if (line == ChartLine::Main) {
+        // The axis and the message belong to the drawing; a second line shares them.
+        chart_axis_ = ChartAxis{};
+        hide_chart_message();
+    }
     if (points == 0) {
-        hide_chart_band();
+        clear_chart_band(line);
         return stats;
     }
 
@@ -398,11 +407,12 @@ UiController::GraphSeriesStats UiController::populate_info_chart_series(lv_obj_t
         lv_chart_set_value_by_id(chart, series, i, chart_line_values_[i]);
     }
     if (chart_band_enabled() && points > 1U) {
-        chart_band_points_.resize(points);
-        ChartPlot::plotBand(chart_samples_.data(), points, 0, 1, options, chart_band_points_.data(), plot);
-        show_chart_band(chart, 0, points - 1);
+        std::vector<ChartBand::Point> &band = chart_bands_[static_cast<size_t>(line)].points;
+        band.resize(points);
+        ChartPlot::plotBand(chart_samples_.data(), points, 0, 1, options, band.data(), plot);
+        show_chart_band(chart, line, series, 0, points - 1);
     } else {
-        hide_chart_band();
+        clear_chart_band(line);
     }
 
     stats.has_values = plot.has_values;
@@ -442,7 +452,11 @@ bool UiController::chart_band_enabled() const {
     return storage.config().charts.band_enabled;
 }
 
-void UiController::show_chart_band(lv_obj_t *chart, int64_t pos_first, int64_t pos_last) {
+void UiController::show_chart_band(lv_obj_t *chart,
+                                   ChartLine line,
+                                   lv_chart_series_t *series,
+                                   int64_t pos_first,
+                                   int64_t pos_last) {
     lv_obj_t *container = lv_obj_get_parent(chart);
     if (!chart_band_overlay_ || !lv_obj_is_valid(chart_band_overlay_)) {
         chart_band_overlay_ = lv_obj_create(container);
@@ -465,17 +479,31 @@ void UiController::show_chart_band(lv_obj_t *chart, int64_t pos_first, int64_t p
     }
     lv_obj_clear_flag(chart_band_overlay_, LV_OBJ_FLAG_HIDDEN);
     chart_band_chart_ = chart;
-    chart_band_pos_first_ = pos_first;
-    chart_band_pos_last_ = pos_last;
+    ChartBandLine &band = chart_bands_[static_cast<size_t>(line)];
+    band.series = series;
+    band.pos_first = pos_first;
+    band.pos_last = pos_last;
     chart_band_error_logged_ = false;
     lv_obj_invalidate(chart_band_overlay_);
 }
 
-void UiController::hide_chart_band() {
+void UiController::clear_chart_band(ChartLine line) {
+    chart_bands_[static_cast<size_t>(line)] = ChartBandLine{};
+    for (const ChartBandLine &band : chart_bands_) {
+        if (band.series) {
+            if (chart_band_overlay_ && lv_obj_is_valid(chart_band_overlay_)) lv_obj_invalidate(chart_band_overlay_);
+            return;
+        }
+    }
     chart_band_chart_ = nullptr;
-    chart_band_points_.clear();
     if (chart_band_overlay_ && lv_obj_is_valid(chart_band_overlay_)) {
         lv_obj_add_flag(chart_band_overlay_, LV_OBJ_FLAG_HIDDEN);
+    }
+}
+
+void UiController::hide_chart_band() {
+    for (size_t i = 0; i < kChartLineCount; ++i) {
+        clear_chart_band(static_cast<ChartLine>(i));
     }
 }
 
@@ -514,11 +542,7 @@ const char *band_result_name(ChartBand::Result result) {
 
 void UiController::draw_chart_band(lv_layer_t *layer) {
     lv_obj_t *chart = chart_band_chart_;
-    if (!layer || !chart || !lv_obj_is_valid(chart) || chart_band_points_.empty()) {
-        return;
-    }
-    lv_chart_series_t *series = lv_chart_get_series_next(chart, nullptr);
-    if (!series) {
+    if (!layer || !chart || !lv_obj_is_valid(chart)) {
         return;
     }
     // The line's own geometry (lv_chart.c draw_series_line).
@@ -531,21 +555,29 @@ void UiController::draw_chart_band(lv_layer_t *layer) {
     frame.y0 = coords.y1 + lv_obj_get_style_pad_top(chart, LV_PART_MAIN) + border - lv_obj_get_scroll_top(chart);
     frame.width = lv_obj_get_content_width(chart);
     frame.height = lv_obj_get_content_height(chart);
-    frame.pos_first = chart_band_pos_first_;
-    frame.pos_last = chart_band_pos_last_;
     frame.value_min = chart_data->ymin[LV_CHART_AXIS_PRIMARY_Y];
     frame.value_max = chart_data->ymax[LV_CHART_AXIS_PRIMARY_Y];
 
-    BandDraw draw;
-    draw.layer = layer;
-    lv_draw_fill_dsc_init(&draw.fill);
-    draw.fill.color = lv_chart_get_series_color(chart, series);
-    draw.fill.opa = kChartBandOpa;
-    const ChartBand::Result result = ChartBand::forEachRect(
-        chart_band_points_.data(), chart_band_points_.size(), frame, &fill_band_rect, &draw);
-    if ((result == ChartBand::Result::BadFrame || result == ChartBand::Result::BadPoint) && !chart_band_error_logged_) {
-        chart_band_error_logged_ = true;
-        LOGE("UI", "chart band not drawn: %s", band_result_name(result));
+    // The second line's band first, so the main line's band lies on top.
+    for (size_t i = kChartLineCount; i-- > 0;) {
+        const ChartBandLine &band = chart_bands_[i];
+        if (!band.series || band.points.empty()) {
+            continue;
+        }
+        frame.pos_first = band.pos_first;
+        frame.pos_last = band.pos_last;
+        BandDraw draw;
+        draw.layer = layer;
+        lv_draw_fill_dsc_init(&draw.fill);
+        draw.fill.color = lv_chart_get_series_color(chart, band.series);
+        draw.fill.opa = kChartBandOpa;
+        const ChartBand::Result result =
+            ChartBand::forEachRect(band.points.data(), band.points.size(), frame, &fill_band_rect, &draw);
+        if ((result == ChartBand::Result::BadFrame || result == ChartBand::Result::BadPoint) &&
+            !chart_band_error_logged_) {
+            chart_band_error_logged_ = true;
+            LOGE("UI", "chart band not drawn: %s", band_result_name(result));
+        }
     }
 }
 
@@ -900,6 +932,18 @@ lv_obj_t *UiController::create_graph_tag(lv_obj_t *chart) {
     return label;
 }
 
+void UiController::ensure_graph_badge(lv_obj_t *chart,
+                                      lv_obj_t *&label,
+                                      lv_align_t align,
+                                      lv_coord_t x_ofs,
+                                      lv_coord_t y_ofs) {
+    if (!label || !lv_obj_is_valid(label) || lv_obj_get_parent(label) != chart) {
+        label = create_graph_tag(chart);
+    }
+    lv_obj_align(label, align, x_ofs, y_ofs);
+    lv_obj_move_foreground(label);
+}
+
 void UiController::ensure_graph_stat_overlays(lv_obj_t *chart,
                                               lv_obj_t *&label_min,
                                               lv_obj_t *&label_now,
@@ -908,17 +952,9 @@ void UiController::ensure_graph_stat_overlays(lv_obj_t *chart,
         return;
     }
 
-    auto ensure_label = [chart](lv_obj_t *&label, lv_align_t align, lv_coord_t x_ofs, lv_coord_t y_ofs) {
-        if (!label || !lv_obj_is_valid(label) || lv_obj_get_parent(label) != chart) {
-            label = create_graph_tag(chart);
-        }
-        lv_obj_align(label, align, x_ofs, y_ofs);
-        lv_obj_move_foreground(label);
-    };
-
-    ensure_label(label_min, LV_ALIGN_BOTTOM_LEFT, 8, -6);
-    ensure_label(label_now, LV_ALIGN_TOP_LEFT, 8, 6);
-    ensure_label(label_max, LV_ALIGN_TOP_RIGHT, -8, 6);
+    ensure_graph_badge(chart, label_min, LV_ALIGN_BOTTOM_LEFT, 8, -6);
+    ensure_graph_badge(chart, label_now, LV_ALIGN_TOP_LEFT, 8, 6);
+    ensure_graph_badge(chart, label_max, LV_ALIGN_TOP_RIGHT, -8, 6);
 }
 
 void UiController::style_graph_stat_overlays(lv_obj_t *chart,

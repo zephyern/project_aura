@@ -20,6 +20,10 @@ namespace {
 
 constexpr uint32_t DIAG_LOG_UPDATE_MS = 750;
 constexpr uint32_t SETTINGS_HEADER_UPDATE_MS = 750;
+// The outdoor half of the temperature card: a new check or an ageing reading
+// shows without waiting for the next sensor change (update_temp_card_weather
+// redraws only on a change).
+constexpr uint32_t WEATHER_CARD_UPDATE_MS = 1000;
 
 } // namespace
 
@@ -98,6 +102,12 @@ void UiRenderLoop::process(UiController &owner, uint32_t now_ms) {
         (now_ms - owner.last_settings_header_update_ms) >= SETTINGS_HEADER_UPDATE_MS) {
         owner.update_settings_header();
         owner.last_settings_header_update_ms = now_ms;
+        did_update = true;
+    }
+    if (owner.current_screen_id == SCREEN_ID_PAGE_MAIN_PRO &&
+        (now_ms - owner.last_weather_card_update_ms) >= WEATHER_CARD_UPDATE_MS) {
+        owner.update_temp_card_weather();
+        owner.last_weather_card_update_ms = now_ms;
         did_update = true;
     }
     if (owner.current_screen_id == SCREEN_ID_PAGE_DIAG &&

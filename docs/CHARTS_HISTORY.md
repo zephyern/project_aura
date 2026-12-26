@@ -60,6 +60,8 @@ the zone colours behind it visible.
   or (for sensors whose values cannot be negative) a negative value, at either end.
 - With the band on, the Y axis grows to fit the band as well as the line, so the band is
   never cut off. The MIN/NOW/MAX labels still show the line's values.
+- A chart with two lines (the temperature chart with weather on, `docs/WEATHER.md`) draws one
+  band per line, each in its own line's colour; the Y axis fits both lines and both bands.
 - Temperature and pressure go through the same unit conversion as the line (°C/°F,
   hPa/inHg).
 

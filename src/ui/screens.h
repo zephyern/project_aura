@@ -132,6 +132,16 @@ typedef struct _objects_t {
     lv_obj_t *label_temp_value_1;
     lv_obj_t *label_temp_title_1;
     lv_obj_t *dot_temp_1;
+    lv_obj_t *label_temp_in_title;
+    lv_obj_t *dot_temp_in;
+    lv_obj_t *label_temp_in_value;
+    lv_obj_t *label_temp_in_unit;
+    lv_obj_t *label_temp_out_title;
+    lv_obj_t *dot_temp_out;
+    lv_obj_t *label_temp_out_value;
+    lv_obj_t *label_temp_out_unit;
+    lv_obj_t *label_temp_out_message;
+    lv_obj_t *line_temp_split;
     lv_obj_t *card_pm05_pro;
     lv_obj_t *label_pm05_unit;
     lv_obj_t *label_pm05_value;

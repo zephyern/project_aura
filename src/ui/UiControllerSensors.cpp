@@ -150,21 +150,25 @@ void UiController::update_sensor_cards(const AirQuality &aq, bool gas_warmup, bo
         sync_co2_marker_border();
     }
 
-    if (currentData.temp_valid) {
-        float temp_display = currentData.temperature;
-        if (!temp_units_c) {
-            temp_display = (temp_display * 9.0f / 5.0f) + 32.0f;
+    // The whole card and, with weather on, its indoor half (docs/WEATHER.md)
+    // show the same reading.
+    const bool temp_shown = currentData.temp_valid &&
+        UiOutdoorTemp::formatTemperature(currentData.temperature, temp_units_c, buf, sizeof(buf));
+    const lv_color_t temp_col = currentData.temp_valid ? getTempColor(currentData.temperature) : color_inactive();
+    lv_obj_t *const temp_values[] = {objects.label_temp_value_1, objects.label_temp_in_value};
+    lv_obj_t *const temp_units[] = {objects.label_temp_unit_1, objects.label_temp_in_unit};
+    lv_obj_t *const temp_dots[] = {objects.dot_temp_1, objects.dot_temp_in};
+    for (size_t i = 0; i < sizeof(temp_values) / sizeof(temp_values[0]); ++i) {
+        if (temp_shown) {
+            safe_label_set_text(temp_values[i], buf);
+        } else {
+            safe_label_set_text_static(temp_values[i], UiText::ValueMissing());
         }
-        snprintf(buf, sizeof(buf), "%.1f", temp_display);
-        safe_label_set_text(objects.label_temp_value_1, buf);
-    } else {
-        safe_label_set_text_static(objects.label_temp_value_1, UiText::ValueMissing());
+        if (temp_units[i]) {
+            safe_label_set_text_static(temp_units[i], temp_units_c ? UiText::UnitC() : UiText::UnitF());
+        }
+        set_dot_color(temp_dots[i], alert_color_for_mode(temp_col));
     }
-    if (objects.label_temp_unit_1) {
-        safe_label_set_text_static(objects.label_temp_unit_1, temp_units_c ? UiText::UnitC() : UiText::UnitF());
-    }
-    lv_color_t temp_col = currentData.temp_valid ? getTempColor(currentData.temperature) : color_inactive();
-    set_dot_color(objects.dot_temp_1, alert_color_for_mode(temp_col));
 
     if (currentData.hum_valid) {
         snprintf(buf, sizeof(buf), "%.0f", currentData.humidity);
@@ -524,6 +528,10 @@ void UiController::update_sensor_cards(const AirQuality &aq, bool gas_warmup, bo
     if (objects.line_3) {
         lv_obj_set_style_line_color(objects.line_3, divider_col, LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_shadow_opa(objects.line_3, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
+    }
+    if (objects.line_temp_split) {
+        lv_obj_set_style_line_color(objects.line_temp_split, divider_col, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_shadow_opa(objects.line_temp_split, LV_OPA_TRANSP, LV_PART_MAIN | LV_STATE_DEFAULT);
     }
 
     const bool pressure_prompt_altitude =
