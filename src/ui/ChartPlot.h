@@ -56,4 +56,15 @@ Stats plotLine(const Sample *samples, size_t count, const Options &options, int3
 void plotBand(const Sample *samples, size_t count, int64_t pos_first, int64_t pos_step, const Options &options,
               ChartBand::Point *band, Stats &stats);
 
+// The value span one Y axis must cover when it carries several lines (the
+// temperature chart with its outdoor line, docs/WEATHER.md): each line that
+// has values widens it by its own scale (Stats::scale_min/scale_max: line
+// plus band); a line without values leaves it unchanged.
+struct Span {
+    bool valid = false; // at least one line had values
+    float min = 0.0f;
+    float max = 0.0f;
+};
+void widenSpan(Span &span, bool has_values, float scale_min, float scale_max);
+
 } // namespace ChartPlot

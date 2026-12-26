@@ -137,6 +137,25 @@ void test_no_values_reports_none() {
     TEST_ASSERT_EQUAL_INT32(ChartBand::kNoValue, band[1].low);
 }
 
+void test_span_covers_every_line_with_values() {
+    ChartPlot::Span span;
+    ChartPlot::widenSpan(span, false, -40.0f, 90.0f);  // no values: ignored
+    TEST_ASSERT_FALSE(span.valid);
+    ChartPlot::widenSpan(span, true, 19.5f, 23.0f);    // indoor
+    TEST_ASSERT_TRUE(span.valid);
+    TEST_ASSERT_EQUAL_FLOAT(19.5f, span.min);
+    TEST_ASSERT_EQUAL_FLOAT(23.0f, span.max);
+    ChartPlot::widenSpan(span, true, -12.5f, 4.0f);    // outdoor, colder
+    TEST_ASSERT_EQUAL_FLOAT(-12.5f, span.min);
+    TEST_ASSERT_EQUAL_FLOAT(23.0f, span.max);
+    ChartPlot::widenSpan(span, true, 20.0f, 31.0f);    // only the top grows
+    TEST_ASSERT_EQUAL_FLOAT(-12.5f, span.min);
+    TEST_ASSERT_EQUAL_FLOAT(31.0f, span.max);
+    ChartPlot::widenSpan(span, false, -99.0f, 99.0f);  // still ignored once valid
+    TEST_ASSERT_EQUAL_FLOAT(-12.5f, span.min);
+    TEST_ASSERT_EQUAL_FLOAT(31.0f, span.max);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_line_values_are_scaled_and_gaps_marked);
@@ -146,5 +165,6 @@ int main(int, char **) {
     RUN_TEST(test_non_finite_values_are_gaps);
     RUN_TEST(test_sample_without_range_has_line_but_no_band);
     RUN_TEST(test_no_values_reports_none);
+    RUN_TEST(test_span_covers_every_line_with_values);
     return UNITY_END();
 }
