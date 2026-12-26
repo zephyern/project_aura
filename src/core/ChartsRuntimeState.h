@@ -41,6 +41,9 @@ public:
 
     void update(const ChartsHistory &history);
     std::unique_ptr<const Snapshot> copySnapshot() const;
+    // The optional gas sensor type of the latest update, read under the lock
+    // without copying the history (web routes that need only the type).
+    uint8_t optionalGasType() const;
 
 #ifdef UNIT_TEST
     using SnapshotCopyHook = void (*)();

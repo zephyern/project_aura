@@ -203,6 +203,7 @@ void test_sen0321_history_summary_export_and_model_change() {
     at(100); d.optional_gas_ppm=.08f; h.update(d,s,false,true,ChartsHistory::metricBit(GAS));
     at(300); h.update(d,s,false,true,0);
     ChartsRuntimeState runtime; runtime.update(h); auto snap=runtime.copySnapshot(); View view(*snap);
+    TEST_ASSERT_EQUAL_UINT8(7, runtime.optionalGasType());
     ArduinoJson::JsonDocument chart, batch;
     WebChartsApiUtils::fillJson(chart.to<ArduinoJson::JsonObject>(),view,"1h","gas","ppb",true);
     const auto series=chart["series"][4]; const auto index=Config::CHART_HISTORY_1H_STEPS-1;
