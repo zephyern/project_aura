@@ -15,11 +15,19 @@ const healthy = () => ({
   daily: {current_day:20260928, current_sample_count:120, last_write_ok:true},
   files: {daily_csv:{exists:true, size_bytes:123}, current_day_state:{exists:true, size_bytes:200}},
 });
+const toggleDomCode = script.match(/function updateToggleDom\(swId, enabled\) \{[\s\S]*?\n\}/)?.[0];
+assert.ok(toggleDomCode);
 function harness(payload=healthy()) {
-  const elements = new Map(), calls=[];
+  const elements = new Map(), calls=[], timers=[], replies=new Map();
   const get = id => {
-    if (!elements.has(id)) elements.set(id, {textContent:'', disabled:false, className:'', attrs:{},
-      classList:{toggle(){}}, setAttribute(k,v){this.attrs[k]=v;}, removeAttribute(k){delete this.attrs[k];}});
+    if (!elements.has(id)) {
+      const classes=new Set(), listeners={};
+      elements.set(id, {textContent:'', disabled:false, className:'', value:'', attrs:{}, classes,
+        classList:{toggle(name, on){ if (on) classes.add(name); else classes.delete(name); }},
+        setAttribute(k,v){this.attrs[k]=v;}, removeAttribute(k){delete this.attrs[k];},
+        addEventListener(type, fn){ (listeners[type] ||= []).push(fn); },
+        fire(type){ for (const fn of listeners[type] || []) fn(); }});
+    }
     return elements.get(id);
   };
   const context = vm.createContext({
@@ -31,10 +39,21 @@ function harness(payload=healthy()) {
     setInfoValue:(id,text,cls)=>Object.assign(get(id),{textContent:text,className:cls}),
     getJson:async url=>{calls.push(['GET',url]); return payload;},
     postJson:async url=>{calls.push(['POST',url]); return {success:true,queued:true};},
+    setTimeout:fn=>{timers.push(fn); return timers.length;},
+    // fetch answers from `replies`: a value is the JSON body (HTTP 200), an Error is a network failure.
+    fetch:async url=>{
+      calls.push(['FETCH',url]);
+      const reply=replies.get(url);
+      if (reply instanceof Error) throw reply;
+      if (!reply) return {ok:false, status:404, json:async()=>({success:false, error:'No mock for '+url})};
+      return {ok:reply.status === undefined, status:reply.status || 200, json:async()=>reply.body || reply};
+    },
   });
-  vm.runInContext(sdCode, context);
-  return {context,get,calls,payload};
+  vm.runInContext(toggleDomCode + '\n' + sdCode, context);
+  return {context,get,calls,payload,timers,replies};
 }
+const settle = async () => { for (let i=0; i<5; ++i) await new Promise(resolve=>setImmediate(resolve)); };
+const plain = value => JSON.parse(JSON.stringify(value));
 
 test('waiting recovery blocks SD writes/downloads but preserves RAM export', () => {
   const h=harness(); h.payload.sd.ready=false; h.payload.sd.recovery_pending=true; h.payload.sd.recovery_retry_ms=5000;
@@ -136,4 +155,96 @@ test('long-term history off: clear confirms are unchanged', () => {
   assert.equal(h.context.sdClearHistoryConfirmText(healthy()), 'Delete daily CSV and current day history?');
   assert.equal(h.context.sdClearCurrentConfirmText(healthy()), 'Delete current day history snapshot?');
   assert.equal(h.context.sdClearHistoryConfirmText(null), 'Delete daily CSV and current day history?');
+});
+
+test('clear future-dated history shows only with the long-term log running', () => {
+  const h=harness();
+  h.context.renderSdHistoryStatus(healthy());
+  assert.equal(h.get('sdClearFutureBtn').hidden,true);
+  const payload={...healthy(), long_history:{first_day:'2026-11-07'}};
+  h.context.renderSdHistoryStatus(payload);
+  assert.equal(h.get('sdClearFutureBtn').hidden,false);
+  assert.equal(h.get('sdClearFutureBtn').disabled,false);
+});
+
+test('history settings say when a restart is needed', () => {
+  const h=harness();
+  assert.equal(h.context.historySettingsNote({log_enabled:true, restart_required:true}),
+    'Restart to start the long-term history log.');
+  assert.equal(h.context.historySettingsNote({log_enabled:false, restart_required:true}),
+    'Restart to stop the long-term history log.');
+  assert.equal(h.context.historySettingsNote({log_enabled:true, restart_required:false}), '');
+});
+
+test('history log switch: a click flips it, the save sends it and the button walks idle, dirty, saved, idle', async () => {
+  const h=harness();
+  h.replies.set('/api/history/settings', {success:true, log_enabled:false, full_action:'auto_delete', restart_required:false});
+  let finish;
+  h.context.postJson=async (url, body) => { h.calls.push(['POST',url,plain(body)]); return new Promise(resolve=>{finish=resolve;}); };
+  h.context.initHistorySettingsUI();
+  await settle();
+  const sw=h.get('historyLogSw'), btn=h.get('historySettingsSaveBtn');
+  assert.equal(sw.classes.has('on'),false);
+  assert.equal(h.get('historyFullAction').value,'auto_delete');
+  assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn idle','No changes',true]);
+  btn.fire('click');
+  assert.equal(h.calls.filter(c=>c[0]==='POST').length,0);
+  h.get('historyLogToggle').fire('click');
+  assert.equal(sw.classes.has('on'),true);
+  assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn dirty','Save History',false]);
+  h.get('historyFullAction').value='stop_recording';
+  h.get('historyFullAction').fire('change');
+  btn.fire('click');
+  assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn saving','Saving...',true]);
+  assert.deepEqual(h.calls.at(-1), ['POST','/api/history/settings',{log_enabled:true, full_action:'stop_recording'}]);
+  finish({success:true, log_enabled:true, full_action:'stop_recording', restart_required:true});
+  await settle();
+  assert.deepEqual([btn.className, btn.textContent], ['save-btn saved','Saved']);
+  assert.equal(h.get('historySettingsNote').textContent,'Restart to start the long-term history log.');
+  assert.equal(h.get('historySettingsNote').className,'sd-note warn');
+  h.timers.forEach(fn=>fn());
+  assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn idle','No changes',true]);
+});
+
+test('history settings: a refused or failed save shows the reason in red and keeps the switch', async () => {
+  for (const failure of [async()=>{throw new Error('Card busy');}, async()=>({success:false, error:'Card busy'})]) {
+    const h=harness();
+    h.context.postJson=failure;
+    h.context.initHistorySettingsUI();
+    await settle();
+    h.get('historyLogToggle').fire('click');
+    await h.context.saveHistorySettings();
+    const btn=h.get('historySettingsSaveBtn');
+    assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn error','Save Failed',false]);
+    assert.equal(h.get('historySettingsNote').textContent,'Card busy');
+    assert.equal(h.get('historySettingsNote').className,'sd-note err');
+    assert.equal(h.get('historyLogSw').classes.has('on'),true);
+  }
+});
+
+test('history settings: a load failure is shown on the page, never thrown', async () => {
+  const h=harness();
+  h.replies.set('/api/history/settings', {status:503, body:{success:false, error:'Storage not ready'}});
+  await h.context.loadHistorySettings();
+  assert.equal(h.get('historySettingsNote').textContent,'History settings did not load: Storage not ready');
+  assert.equal(h.get('historySettingsNote').className,'sd-note err');
+  h.replies.set('/api/history/settings', new Error('Failed to fetch'));
+  await h.context.loadHistorySettings();
+  assert.equal(h.get('historySettingsNote').textContent,
+    'History settings did not load: Could not reach /api/history/settings: Failed to fetch');
+});
+
+test('history settings: an edit made while a save is in flight stays unsaved', async () => {
+  const h=harness();
+  let finish;
+  h.context.postJson=async () => new Promise(resolve=>{finish=resolve;});
+  h.context.initHistorySettingsUI();
+  await settle();
+  h.get('historyLogToggle').fire('click');
+  const pending=h.context.saveHistorySettings();
+  h.get('historyLogToggle').fire('click');
+  finish({success:true, log_enabled:true, full_action:'auto_delete', restart_required:true});
+  await pending;
+  assert.equal(h.get('historyLogSw').classes.has('on'),false);
+  assert.equal(h.get('historySettingsSaveBtn').className,'save-btn dirty');
 });

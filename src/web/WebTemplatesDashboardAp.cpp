@@ -482,6 +482,10 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .sd-note.ok { color: #86efac; }
     .sd-note.err { color: #fca5a5; }
     .sd-note.warn { color: #fcd34d; }
+    .sg-rows > .toggle-row { gap: 12px; }
+    .sg-sub { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border); }
+    .sg-rows > .sd-note { margin-top: 0; }
+    .sg-rows > .sd-note:empty { display: none; }
 
     /* ── OTA progress ── */
     .progress-track { height: 8px; background: var(--surface-recessed); border-radius: 999px; overflow: hidden; border: 1px solid var(--border); margin-top: 10px; }
@@ -739,8 +743,24 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
                tabindex="-1">Export daily CSV</a>
             <button class="btn btn-danger" type="button" id="sdClearCurrentBtn">Delete current day</button>
             <button class="btn btn-danger" type="button" id="sdClearHistoryBtn">Clear history</button>
+            <button class="btn btn-danger" type="button" id="sdClearFutureBtn" hidden>Clear future-dated history</button>
           </div>
           <div class="sd-note" id="sd-note" role="status" aria-live="polite">Open System to load SD history status.</div>
+          <div class="sg-rows sg-sub" id="historySettings">
+            <div class="toggle-row" id="historyLogToggle">
+              <span class="toggle-label">Long-term history log</span>
+              <div class="toggle-sw" id="historyLogSw"><div class="toggle-knob"></div></div>
+            </div>
+            <div class="text-field-row">
+              <label class="text-field-lbl" for="historyFullAction">When the card is full</label>
+              <select class="text-input" id="historyFullAction">
+                <option value="auto_delete">Delete the oldest 15-minute detail</option>
+                <option value="stop_recording">Stop recording</option>
+              </select>
+            </div>
+            <button class="save-btn idle" type="button" id="historySettingsSaveBtn" disabled>No changes</button>
+            <div class="sd-note" id="historySettingsNote" role="status" aria-live="polite"></div>
+          </div>
         </div>
       </div>
       <div class="system-col">
@@ -1977,10 +1997,12 @@ function renderSdHistoryStatus(payload) {
   const exportReady = ready && !sdServiceBusy && dailyCsv && dailyCsv.exists === true && Number(dailyCsv.size_bytes || 0) > 0;
   setSdCurrentExportEnabled(currentReady);
   setSdExportEnabled(exportReady);
-  ['sdClearCurrentBtn','sdClearHistoryBtn'].forEach(id => {
+  ['sdClearCurrentBtn','sdClearHistoryBtn','sdClearFutureBtn'].forEach(id => {
     const btn = document.getElementById(id);
     if (btn) btn.disabled = !ready || sdServiceBusy || sdReconnectBusy;
   });
+  const clearFuture = document.getElementById('sdClearFutureBtn');
+  if (clearFuture) clearFuture.hidden = !(payload && payload.long_history);
 
   if (recoveryBusy) {
     const retry = Math.ceil(Number(sd.recovery_retry_ms || 0) / 1000);
@@ -2070,7 +2092,7 @@ async function refreshSdHistory(options) {
 // State
 // ─────────────────────────────────────────────
 function setSdServiceButtonsDisabled(disabled) {
-  ['sdClearCurrentBtn','sdClearHistoryBtn','sdRefreshBtn','sdReconnectBtn'].forEach(id => {
+  ['sdClearCurrentBtn','sdClearHistoryBtn','sdClearFutureBtn','sdRefreshBtn','sdReconnectBtn'].forEach(id => {
     const btn = document.getElementById(id);
     if (btn) btn.disabled = !!disabled;
   });
@@ -2088,6 +2110,131 @@ function sdClearHistoryConfirmText(payload) {
 function sdClearCurrentConfirmText(payload) {
   if (!(payload && payload.long_history)) return 'Delete current day history snapshot?';
   return "Delete today's history only? Earlier days are kept.";
+}
+
+const SD_CLEAR_FUTURE_CONFIRM = 'Delete all history dated in the future? Use this only if the clock ' +
+  'was once set ahead. Earlier history is kept.';
+
+// The settings sections below (history, and later charts and weather) share these
+// helpers. Reads and saves never throw: a failure comes back as { error } and is
+// shown in the section's note, in red.
+function setSettingsNote(id, text, cls) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text || '';
+  el.className = 'sd-note' + (text && cls ? (' ' + cls) : '');
+}
+async function readSettingsJson(url) {
+  let response;
+  try {
+    response = await fetch(url, { cache: 'no-store' });
+  } catch (error) {
+    return { error: 'Could not reach ' + url + ': ' + ((error && error.message) || 'request failed') };
+  }
+  let json = null;
+  try { json = await response.json(); } catch (_) { json = null; }
+  if (!json) return { error: url + ' answered HTTP ' + response.status + ' without JSON.' };
+  if (!response.ok || json.success !== true) return { error: json.error || (url + ' answered HTTP ' + response.status + '.') };
+  return { value: json };
+}
+async function writeSettingsJson(url, payload) {
+  let result;
+  try {
+    result = await postJson(url, payload);
+  } catch (error) {
+    return { error: (error && error.message) || ('Could not save to ' + url + '.') };
+  }
+  if (!result || result.success !== true) return { error: (result && result.error) || (url + ' did not confirm the save.') };
+  return { value: result };
+}
+// Same states and labels as the Time Sync save button.
+function setSettingsSaveBtn(id, status, dirtyLabel) {
+  const btn = document.getElementById(id);
+  if (!btn) return;
+  const labels = { idle: 'No changes', dirty: dirtyLabel, saving: 'Saving...', saved: 'Saved', error: 'Save Failed' };
+  btn.className = 'save-btn ' + status;
+  btn.textContent = labels[status];
+  btn.disabled = status === 'idle' || status === 'saving';
+}
+// One form state per section: what the switches show, the save button state and
+// an edit counter, so a reply that lands after a newer edit does not undo it.
+function makeSettingsForm(saveBtnId, dirtyLabel) {
+  return { saveBtnId, dirtyLabel, status: 'idle', edits: 0 };
+}
+function setSettingsFormStatus(form, status) {
+  form.status = status;
+  setSettingsSaveBtn(form.saveBtnId, status, form.dirtyLabel);
+}
+function markSettingsFormDirty(form) {
+  form.edits += 1;
+  setSettingsFormStatus(form, 'dirty');
+}
+function settingsFormSaved(form) {
+  setSettingsFormStatus(form, 'saved');
+  setTimeout(() => { if (form.status === 'saved') setSettingsFormStatus(form, 'idle'); }, 2500);
+}
+
+// history.log_enabled starts or stops the log only at boot.
+const historyForm = makeSettingsForm('historySettingsSaveBtn', 'Save History');
+historyForm.logEnabled = false;
+function historySettingsNote(settings) {
+  if (!settings || settings.restart_required !== true) return '';
+  return settings.log_enabled ? 'Restart to start the long-term history log.' :
+    'Restart to stop the long-term history log.';
+}
+function setHistoryLogSwitch(on) {
+  historyForm.logEnabled = on === true;
+  updateToggleDom('historyLogSw', historyForm.logEnabled);
+}
+function historySettingsPayload() {
+  return {
+    log_enabled: historyForm.logEnabled,
+    full_action: document.getElementById('historyFullAction').value,
+  };
+}
+function renderHistorySettings(settings) {
+  setHistoryLogSwitch(settings.log_enabled === true);
+  document.getElementById('historyFullAction').value = settings.full_action;
+  setSettingsNote('historySettingsNote', historySettingsNote(settings), 'warn');
+}
+async function loadHistorySettings() {
+  const read = await readSettingsJson('/api/history/settings');
+  if (read.error) {
+    setSettingsNote('historySettingsNote', 'History settings did not load: ' + read.error, 'err');
+    return;
+  }
+  renderHistorySettings(read.value);
+}
+async function saveHistorySettings() {
+  if (historyForm.status !== 'dirty' && historyForm.status !== 'error') return;
+  const edits = historyForm.edits;
+  setSettingsFormStatus(historyForm, 'saving');
+  const saved = await writeSettingsJson('/api/history/settings', historySettingsPayload());
+  if (saved.error) {
+    setSettingsFormStatus(historyForm, 'error');
+    setSettingsNote('historySettingsNote', saved.error, 'err');
+    return;
+  }
+  if (historyForm.edits !== edits) {
+    setSettingsFormStatus(historyForm, 'dirty');
+    return;
+  }
+  renderHistorySettings(saved.value);
+  settingsFormSaved(historyForm);
+}
+function initHistorySettingsUI() {
+  setSettingsFormStatus(historyForm, 'idle');
+  document.getElementById('historyLogToggle').addEventListener('click', () => {
+    setHistoryLogSwitch(!historyForm.logEnabled);
+    markSettingsFormDirty(historyForm);
+  });
+  document.getElementById('historyFullAction').addEventListener('change', () => {
+    markSettingsFormDirty(historyForm);
+  });
+  document.getElementById('historySettingsSaveBtn').addEventListener('click', () => {
+    saveHistorySettings();
+  });
+  loadHistorySettings();
 }
 
 async function runSdServiceAction(url, confirmText, progressText, successText) {
@@ -3632,6 +3779,12 @@ document.getElementById('sdClearCurrentBtn').addEventListener('click', () => {
                      'Deleting current day snapshot...',
                      'Current day history deleted.').catch(() => {});
 });
+document.getElementById('sdClearFutureBtn').addEventListener('click', () => {
+  runSdServiceAction('/api/history/future/clear', SD_CLEAR_FUTURE_CONFIRM,
+                     'Deleting future-dated history...',
+                     'Future-dated history deleted.').catch(() => {});
+});
+initHistorySettingsUI();
 document.getElementById('sdClearHistoryBtn').addEventListener('click', () => {
   runSdServiceAction('/api/history/clear',
                      sdClearHistoryConfirmText(sdHistoryStatusCache),
