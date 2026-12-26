@@ -176,6 +176,59 @@ test('history settings say when a restart is needed', () => {
   assert.equal(h.context.historySettingsNote({log_enabled:true, restart_required:false}), '');
 });
 
+// Every chart switch on the page: [field, element id prefix].
+const CHART_KEYS = [
+  ['band_enabled', 'chartsBand'],
+];
+const chartReply = values => ({success:true, ...Object.fromEntries(CHART_KEYS.map(([key]) => [key, values(key)]))});
+
+test('chart switches: each click flips its switch and the save sends every field', async () => {
+  for (const [key, prefix] of CHART_KEYS) {
+    const h=harness();
+    h.replies.set('/api/charts/settings', chartReply(() => false));
+    h.context.postJson=async (url, body) => { h.calls.push(['POST',url,plain(body)]); return {success:true, ...plain(body)}; };
+    h.context.initChartSettingsUI();
+    await settle();
+    const btn=h.get('chartsSettingsSaveBtn');
+    assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn idle','No changes',true]);
+    h.get(prefix + 'Toggle').fire('click');
+    assert.equal(h.get(prefix + 'Sw').classes.has('on'),true);
+    assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn dirty','Save Charts',false]);
+    btn.fire('click');
+    await settle();
+    const {success, ...expected}=chartReply(k => k === key);
+    assert.deepEqual(h.calls.at(-1), ['POST','/api/charts/settings',expected]);
+    assert.deepEqual([btn.className, btn.textContent], ['save-btn saved','Saved']);
+    assert.equal(h.get(prefix + 'Sw').classes.has('on'),true);
+  }
+});
+
+test('chart switches show what the device returned', async () => {
+  const h=harness();
+  h.context.renderChartSettings(chartReply(() => true));
+  for (const [, prefix] of CHART_KEYS) assert.equal(h.get(prefix + 'Sw').classes.has('on'),true);
+  assert.deepEqual(plain(h.context.chartSettingsPayload()), Object.fromEntries(CHART_KEYS.map(([key]) => [key, true])));
+  h.context.renderChartSettings(chartReply(() => false));
+  for (const [, prefix] of CHART_KEYS) assert.equal(h.get(prefix + 'Sw').classes.has('on'),false);
+});
+
+test('chart settings: a refusal is shown in red and a load failure is shown, never thrown', async () => {
+  const h=harness();
+  h.replies.set('/api/charts/settings', {status:500, body:{success:false, error:'Settings store busy'}});
+  h.context.postJson=async (url, body) => { h.calls.push(['POST',url,plain(body)]); throw new Error('Unknown field: x'); };
+  h.context.initChartSettingsUI();
+  await settle();
+  assert.equal(h.get('chartsSettingsNote').textContent,'Chart settings did not load: Settings store busy');
+  assert.equal(h.get('chartsSettingsNote').className,'sd-note err');
+  h.get(CHART_KEYS[0][1] + 'Toggle').fire('click');
+  await h.context.saveChartSettings();
+  assert.equal(h.calls.at(-1)[1],'/api/charts/settings');
+  assert.equal(h.get('chartsSettingsNote').textContent,'Unknown field: x');
+  assert.equal(h.get('chartsSettingsNote').className,'sd-note err');
+  assert.deepEqual([h.get('chartsSettingsSaveBtn').className, h.get('chartsSettingsSaveBtn').textContent],
+    ['save-btn error','Save Failed']);
+});
+
 test('history log switch: a click flips it, the save sends it and the button walks idle, dirty, saved, idle', async () => {
   const h=harness();
   h.replies.set('/api/history/settings', {success:true, log_enabled:false, full_action:'auto_delete', restart_required:false});
