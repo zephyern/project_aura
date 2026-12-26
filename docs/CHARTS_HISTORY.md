@@ -54,6 +54,27 @@ page). **Off**, no arrow is created and the pages are drawn exactly as before.
   `src/ui/ChartFullScreenView.{h,cpp}`, which the render check
   (`tools/tests/lvgl9_ui`, screens 23 to 27) draws with the device's own code.
 
+### Full screen on the web dashboard
+
+The web dashboard's Charts tab follows the same switch. **Off**, no arrow is drawn and the
+tab is exactly as before.
+
+**On**, each chart card has an arrow button at the right end of its header, after the
+latest values (one per card, since the tab shows several charts at once; our pick). A
+click grows that chart to the height of the window and, as on the device, hides every
+other button: the range buttons, the group buttons (Core, Gases, PM), Compare and the
+period arrows (the Month or Year title stays). The other cards are hidden too, the card
+stays full width, and the chart keeps 48 px under it for its time labels (our pick). The chart is then drawn
+again at its new height, so the value scale, MAX/MIN/NOW tags, band and outdoor line are
+placed from its new size. The arrow turns into a collapse arrow.
+
+- **Back to normal:** the collapse arrow, Escape (our pick), leaving the Charts tab or
+  turning the switch off. The range then shown is kept.
+- A new window size draws the full chart again at the new height. A window too short for
+  more than the normal 140 px keeps the normal height.
+
+Page tests: `scripts/tests/dashboard-chart-full.test.mjs` (5 cases).
+
 ## Settings
 
 All chart settings live in one `charts` section of the stored config. The single list of
