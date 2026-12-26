@@ -238,6 +238,13 @@ private:
     void select_optional_gas_info();
     void sync_info_graph_button_state();
     bool should_show_threshold_dots() const;
+    // The open sensor page has a chart (pressure only once the altitude is set).
+    bool info_sensor_has_chart() const;
+    // The open sensor page shows its chart: the saved pick, if it has one
+    // (ui/InfoChartView.h).
+    bool info_chart_shown() const;
+    // Shows the open sensor page's chart or text, as info_chart_shown().
+    void apply_info_chart_view();
     void sync_threshold_dots_visibility();
     void set_temperature_info_mode(bool graph_mode);
     // Weather on (docs/WEATHER.md): the temperature card splits into indoor
@@ -309,7 +316,6 @@ private:
     struct RangeGroup {
         RangeButton long_buttons[kLongRangeCount]; // indexed by LongRange
         TempGraphRange UiController::*range;
-        bool UiController::*graph_mode;
         void (UiController::*set_mode)(bool);
         bool (*shows)(InfoSensor sensor);
         void (*select)(UiController &ui);
@@ -1324,8 +1330,10 @@ private:
     uint32_t boot_release_at_ms = 0;
     bool boot_ui_released = false;
     InfoSensor info_sensor = INFO_NONE;
+    // What the open sensor page's panel shows (chart or text), so a change
+    // redraws the chart. The pick itself is saved: ui.info_chart_view.
+    bool info_panel_chart_ = false;
     TempGraphRange temp_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool temp_graph_mode_ = false;
     // The split temperature card: what is on screen, so it is redrawn only on change.
     bool temp_split_on_ = false;
     UiOutdoorTemp::State outdoor_state_{};
@@ -1335,27 +1343,16 @@ private:
     UiOutdoorTemp::Dot outdoor_dot_shown_ = UiOutdoorTemp::Dot::Neutral;
     lv_obj_t *temp_chart_legend_ = nullptr;      // INDOOR chip
     lv_obj_t *temp_chart_legend_out_ = nullptr;  // OUTDOOR chip
-    bool rh_graph_mode_ = false;
     TempGraphRange rh_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool voc_graph_mode_ = false;
     TempGraphRange voc_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool nox_graph_mode_ = false;
     TempGraphRange nox_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool optional_gas_graph_mode_ = false;
     TempGraphRange optional_gas_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool hcho_graph_mode_ = false;
     TempGraphRange hcho_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool co2_graph_mode_ = false;
     TempGraphRange co2_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool pm05_graph_mode_ = false;
     TempGraphRange pm05_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool pm25_4_graph_mode_ = false;
     TempGraphRange pm25_4_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool pm1_10_graph_mode_ = false;
     TempGraphRange pm1_10_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool co_graph_mode_ = false;
     TempGraphRange co_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    bool pressure_graph_mode_ = false;
     TempGraphRange pressure_graph_range_ = TEMP_GRAPH_RANGE_3H;
     InfoSensor graph_refresh_sensor_ = INFO_NONE;
     TempGraphRange graph_refresh_range_ = TEMP_GRAPH_RANGE_3H;

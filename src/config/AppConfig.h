@@ -759,6 +759,8 @@ namespace Config {
         bool header_status_enabled = true;
         bool led_indicators = true;
         bool alert_blink = true;
+        // Sensor pages: the last chart/text pick, for every page (ui/InfoChartView.h).
+        bool info_chart_view = false;
         bool screen_flip_180 = SCREEN_FLIP_180_DEFAULT;
         bool asc_enabled = true;
         bool pressure_altitude_set = false;

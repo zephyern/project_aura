@@ -2520,7 +2520,7 @@ void UiController::sync_pressure_altitude_ui() {
         return;
     }
 
-    set_pressure_info_mode(pressure_graph_mode_);
+    set_pressure_info_mode(info_chart_shown());
 }
 
 bool UiController::co2_calib_confirm_visible() const {

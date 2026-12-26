@@ -8,6 +8,16 @@ The sensor charts on the device's info screen draw the five-minute history
 ([FIVE_MINUTE_HISTORY.md](FIVE_MINUTE_HISTORY.md)). The longer ranges added later in this
 stack read the long-term SD history ([LONG_HISTORY.md](LONG_HISTORY.md)).
 
+## Chart or text on the sensor pages
+
+Each sensor page shows either its text (thresholds and explanation) or its chart, picked
+with the chart/text button in its top bar. The last pick applies to every sensor page and
+is saved in the config file (`ui` section, key `info_chart_view`, default `false` =
+text), so it survives a restart. A page with no chart (AH, MR, DP, AQI, and pressure before
+its altitude is set) shows its text and leaves the saved pick as it was. This is how the
+device behaves, not an optional feature, so it has no switch. The rules are in
+`src/ui/InfoChartView.{h,cpp}`; host tests in `test/test_info_chart_view`.
+
 ## Settings
 
 All chart settings live in one `charts` section of the stored config. The single list of
