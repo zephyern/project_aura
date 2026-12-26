@@ -131,19 +131,14 @@ void UiController::update_pm05_info_graph() {
 
     float scale_min = has_values ? stats.scale_min : 0.0f;
     float scale_max = has_values ? stats.scale_max : kFallbackValue;
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = kFallbackValue;
-    axis_config.min_span = kMinSpan;
-    axis_config.fallback_half_span = kMinSpan;
-    axis_config.fallback_step = 100.0f;
-    axis_config.point_scale = 1.0f;
-    axis_config.clamp_min_zero = true;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_value, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_pm05_info,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_pm05_info, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = kMinSpan;
+    axis_limits.point_scale = 1.0f;
+    axis_limits.floor_zero = true;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_pm05_info, scale_min, scale_max, axis_limits, "#/cm3", vertical_divisions, axis)) {
+        return;
+    }
     update_pm05_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -154,6 +149,7 @@ void UiController::update_pm05_info_graph() {
     } else {
         update_pm05_graph_overlays(false, kFallbackValue, kFallbackValue, kFallbackValue);
     }
+    pin_graph_tags(objects.chart_pm05_info, pm05_graph_label_min_, pm05_graph_label_now_, pm05_graph_label_max_);
     update_pm05_time_labels();
 
     lv_chart_refresh(objects.chart_pm05_info);
@@ -282,19 +278,14 @@ void UiController::update_pm25_4_info_graph() {
 
     float scale_min = has_values ? stats.scale_min : 0.0f;
     float scale_max = has_values ? stats.scale_max : fallback_value;
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = fallback_value;
-    axis_config.min_span = min_span;
-    axis_config.fallback_half_span = min_span;
-    axis_config.fallback_step = 5.0f;
-    axis_config.point_scale = 10.0f;
-    axis_config.clamp_min_zero = true;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_value, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_pm25_4_graph,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_pm25_4_graph, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = min_span;
+    axis_limits.point_scale = 10.0f;
+    axis_limits.floor_zero = true;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_pm25_4_graph, scale_min, scale_max, axis_limits, "ug/m3", vertical_divisions, axis)) {
+        return;
+    }
     update_pm25_4_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -305,6 +296,7 @@ void UiController::update_pm25_4_info_graph() {
     } else {
         update_pm25_4_graph_overlays(false, fallback_value, fallback_value, fallback_value);
     }
+    pin_graph_tags(objects.chart_pm25_4_graph, pm25_4_graph_label_min_, pm25_4_graph_label_now_, pm25_4_graph_label_max_);
     update_pm25_4_time_labels();
 
     lv_chart_refresh(objects.chart_pm25_4_graph);
@@ -432,19 +424,14 @@ void UiController::update_pm1_10_info_graph() {
     float scale_min = has_values ? stats.scale_min : 0.0f;
     float scale_max = has_values ? stats.scale_max : fallback_value;
     const float fallback_step = pm10_selected ? 10.0f : 2.0f;
-    GraphAxisConfig axis_config{};
-    axis_config.fallback_center = fallback_value;
-    axis_config.min_span = min_span;
-    axis_config.fallback_half_span = min_span;
-    axis_config.fallback_step = fallback_step;
-    axis_config.point_scale = 10.0f;
-    axis_config.clamp_min_zero = true;
-    const GraphAxisRange axis = compute_standard_graph_axis(scale_min, scale_max, latest_value, axis_config);
-
-    lv_chart_set_div_line_count(objects.chart_pm1_10_info,
-                                axis.horizontal_divisions,
-                                vertical_divisions);
-    lv_chart_set_range(objects.chart_pm1_10_info, LV_CHART_AXIS_PRIMARY_Y, axis.y_min, axis.y_max);
+    ChartValueAxis::Limits axis_limits;
+    axis_limits.min_span = min_span;
+    axis_limits.point_scale = 10.0f;
+    axis_limits.floor_zero = true;
+    GraphAxisRange axis;
+    if (!apply_value_axis(objects.chart_pm1_10_info, scale_min, scale_max, axis_limits, "ug/m3", vertical_divisions, axis)) {
+        return;
+    }
     update_pm1_10_zone_overlay(axis.y_min_display, axis.y_max_display);
 
     if (has_values) {
@@ -455,6 +442,7 @@ void UiController::update_pm1_10_info_graph() {
     } else {
         update_pm1_10_graph_overlays(false, fallback_value, fallback_value, fallback_value);
     }
+    pin_graph_tags(objects.chart_pm1_10_info, pm1_10_graph_label_min_, pm1_10_graph_label_now_, pm1_10_graph_label_max_);
     update_pm1_10_time_labels();
 
     lv_chart_refresh(objects.chart_pm1_10_info);

@@ -228,6 +228,14 @@ void UiController::tick_chart_hold_hint(uint32_t now_ms) {
     apply_chart_hold_hint(chart_hold_hint_.tick(multi_chart_enabled(), now_ms), nullptr);
 }
 
+namespace {
+
+// Where the hold hint starts looking for a free spot: 6 px under the plot's
+// top, as before.
+constexpr int32_t kHoldHintTopPx = 6;
+
+} // namespace
+
 void UiController::apply_chart_hold_hint(ChartHoldHint::Action action, lv_obj_t *chart) {
     const bool label_valid = chart_hold_hint_label_ && lv_obj_is_valid(chart_hold_hint_label_);
     if (action == ChartHoldHint::Action::Hide) {
@@ -244,15 +252,27 @@ void UiController::apply_chart_hold_hint(ChartHoldHint::Action action, lv_obj_t 
     } else if (lv_obj_get_parent(chart_hold_hint_label_) != chart) {
         lv_obj_set_parent(chart_hold_hint_label_, chart);
     }
-    // Top middle, between the NOW and MAX tags and clear of the two-line
-    // chart's legend in the bottom-right corner.
     style_graph_stat_overlays(chart, chart_hold_hint_label_, nullptr, nullptr);
     lv_obj_set_style_text_font(chart_hold_hint_label_, UiLocalization::bodyFont14(ui_language),
                                LV_PART_MAIN | LV_STATE_DEFAULT);
     safe_label_set_text(chart_hold_hint_label_, UiText::MsgChartHoldToCompare());
-    lv_obj_align(chart_hold_hint_label_, LV_ALIGN_TOP_MID, 0, 6);
-    lv_obj_clear_flag(chart_hold_hint_label_, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_move_foreground(chart_hold_hint_label_);
+    // The free spot nearest the top middle, clear of the lines, the tags and
+    // the legend; tags pinned while it shows keep clear of it in turn
+    // (ChartAxisView::pinTags).
+    switch (ChartAxisView::placeClear(chart, chart_hold_hint_label_, kHoldHintTopPx)) {
+        case ChartAxisView::PinResult::Pinned:
+            return;
+        case ChartAxisView::PinResult::NoRoom:
+            LOGE(kTag, "hold hint not shown: no free spot on the chart");
+            return;
+        case ChartAxisView::PinResult::Shifted:
+            LOGE(kTag, "hold hint not shown: a line is drawn from a start point other than 0");
+            return;
+        case ChartAxisView::PinResult::NoValues:
+        case ChartAxisView::PinResult::BadInput:
+            LOGE(kTag, "hold hint not shown: the chart or its lines cannot be read");
+            return;
+    }
 }
 
 void UiController::open_multi_chart(ChartsHistory::Metric metric) {

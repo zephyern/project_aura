@@ -22,6 +22,8 @@
 #include "ui/ChartPeriod.h"
 #include "ui/LongChartSeries.h"
 #include "ui/ChartHoldHint.h"
+#include "ui/ChartAxisView.h"
+#include "ui/ChartValueAxis.h"
 #include "ui/MultiChartAxis.h"
 #include "ui/MultiChartSelection.h"
 #include <vector>
@@ -170,8 +172,6 @@ private:
         float min_span = 1.0f;
         float fallback_value = 0.0f;
         uint8_t vertical_divisions = 15;
-        uint8_t horizontal_divisions_min = 3;
-        uint8_t horizontal_divisions_max = 12;
         const char *unit = nullptr;
         const char *label_min = "MIN";
         const char *label_now = "NOW";
@@ -198,17 +198,6 @@ private:
         lv_coord_t y_min = 0;
         lv_coord_t y_max = 1;
         uint8_t horizontal_divisions = 3;
-    };
-    struct GraphAxisConfig {
-        float fallback_center = 0.0f;
-        float min_span = 1.0f;
-        float fallback_half_span = 0.0f;
-        float fallback_step = 1.0f;
-        float last_resort_step = 1.0f;
-        float point_scale = 1.0f;
-        lv_coord_t min_coord_span = 10;
-        bool clamp_min_zero = false;
-        bool ensure_display_span_after_clamp = false;
     };
     void update_temp_offset_label();
     void update_hum_offset_label();
@@ -437,10 +426,20 @@ private:
                              int64_t (&at)[ChartPeriod::kMaxSpanTicks],
                              char (&text)[ChartPeriod::kMaxSpanTicks][kCalendarTickTextLen],
                              uint8_t &count) const;
-    GraphAxisRange compute_standard_graph_axis(float scale_min,
-                                               float scale_max,
-                                               float latest_value,
-                                               const GraphAxisConfig &config) const;
+    // Value axis and pinned tags of the single-sensor charts
+    // (docs/CHARTS_HISTORY.md, "Value axis"; UiControllerValueAxis.cpp).
+    void follow_chart_frame(lv_obj_t *chart);
+    bool apply_value_axis(lv_obj_t *chart,
+                          float low,
+                          float high,
+                          const ChartValueAxis::Limits &limits,
+                          const char *unit,
+                          uint8_t vertical_divisions,
+                          GraphAxisRange &out);
+    bool chart_frame(lv_obj_t *chart, ChartAxisView::Frame &out);
+    void pin_graph_tags(lv_obj_t *chart, lv_obj_t *label_min, lv_obj_t *label_now, lv_obj_t *label_max);
+    void pin_temperature_tags(bool outdoor);
+    void release_value_axis_objects();
     uint16_t humidity_graph_points() const;
     uint16_t voc_graph_points() const;
     uint16_t nox_graph_points() const;
@@ -474,12 +473,7 @@ private:
                                            float max_temp,
                                            float latest_temp,
                                            const GraphSeriesStats *outdoor);
-    void set_temp_stat_chips(const SensorGraphProfile &profile,
-                             bool has_values,
-                             float min_temp,
-                             float max_temp,
-                             float latest_temp,
-                             const GraphSeriesStats &outdoor);
+    void update_temp_outdoor_tags(const SensorGraphProfile &profile, const GraphSeriesStats *outdoor);
     void ensure_temperature_zone_overlay();
     void update_temperature_zone_overlay(const SensorGraphProfile &profile, float y_min_display, float y_max_display);
     void ensure_graph_time_labels(lv_obj_t *graph_container, lv_obj_t *chart, lv_obj_t **labels, uint8_t label_count);
@@ -491,6 +485,12 @@ private:
                                   bool clear_when_points_lt_two = false,
                                   bool chart_layout_before_position = false,
                                   bool move_foreground_after_position = true);
+    // A chart tag's padding above and below its text, and its border
+    // (create_graph_tag).
+    static constexpr int32_t kGraphTagPadY = 3;
+    static constexpr int32_t kGraphTagBorder = 1;
+    // A tag's solid background: tint at 70 % over what the chart shows.
+    static lv_color_t solid_tag_bg(lv_obj_t *chart, lv_color_t tint);
     static lv_obj_t *create_graph_tag(lv_obj_t *chart);
     // One rounded badge label inside a chart (the MIN/NOW/MAX values, the legend).
     static void ensure_graph_badge(lv_obj_t *chart, lv_obj_t *&label, lv_align_t align, lv_coord_t x_ofs,
@@ -1393,6 +1393,20 @@ private:
     lv_obj_t *chart_message_label_ = nullptr;
     ChartHoldHint::Hint chart_hold_hint_;
     lv_obj_t *chart_hold_hint_label_ = nullptr;
+    // Single-sensor value axis: only the open chart has one, so one set.
+    lv_obj_t *value_axis_labels_[ChartValueAxis::kLabels] = {};
+    lv_obj_t *graph_tag_dots_[ChartTags::kMaxTags] = {};
+    // Each chart's left and right edges before the axis moved it, by chart.
+    struct ChartFrameEntry {
+        lv_obj_t *chart = nullptr;
+        ChartAxisView::Frame frame;
+    };
+    static constexpr size_t kChartFrameCount = 16;
+    ChartFrameEntry chart_frames_[kChartFrameCount] = {};
+    // Two-line temperature chart: the outdoor line's own MAX/MIN/NOW tags.
+    lv_obj_t *temp_out_label_min_ = nullptr;
+    lv_obj_t *temp_out_label_now_ = nullptr;
+    lv_obj_t *temp_out_label_max_ = nullptr;
     lv_obj_t *chart_period_title_ = nullptr;
     lv_obj_t *temp_graph_label_min_ = nullptr;
     lv_obj_t *temp_graph_label_now_ = nullptr;

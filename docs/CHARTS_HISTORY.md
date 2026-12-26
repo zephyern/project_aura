@@ -409,12 +409,16 @@ With the setting off a long press does nothing, exactly as before; turning it of
 screen is open returns to the sensor's own chart.
 
 - **Tap hint.** With the setting on, a short tap on a sensor chart shows a small
-  "Hold chart to compare" tag at the top middle of the chart (`MsgChartHoldToCompare`,
+  "Hold chart to compare" tag near the top middle of the chart (`MsgChartHoldToCompare`,
   all 11 languages, 10 machine translations). It hides by itself 3 s after the last tap
   (`ChartHoldHint::kShowMs`; 3 s is our pick), as soon as the setting is turned off, when a
   hold opens the multi-sensor chart, and when the screen is left. With the setting off a tap
   shows nothing. The tap is LVGL's `SHORT_CLICKED`, which is not sent after a long press
   (plain `CLICKED` is), so a hold never also shows the hint (`src/ui/ChartGestures.h`).
+  It takes the free spot nearest the top middle that is clear of the lines, the MAX, MIN
+  and NOW tags and their dots, and the legend (`ChartAxisView::placeClear`); tags pinned
+  while it shows keep clear of it in turn, so the two never touch. With no free spot it is
+  not shown and the reason is logged.
 
 - **Screen.** `page_multi_chart` (EEZ, last screen id): the title, 1h / 3h / 24h, **LINES**
   and **BACK** in the header; the chart with one Y axis on each side, the unit above each
@@ -477,3 +481,57 @@ Page tests: `scripts/tests/dashboard-chart-multi.test.mjs` (9 cases: the axis ag
 device's test values, adding lines, the third unit refused, hide and show again, a new gas
 unit, the setting turned off, one read per group and one line per visible sensor, the lines
 list, no button with the setting off).
+
+## Value axis
+
+Every single-sensor chart (1h, 3h, 24h, Month, Year and Lifetime, and the two-line
+temperature chart with weather on) has value labels up its left side and its MAX, MIN and
+NOW tags pinned to the points they describe. There is no setting: it is always on (our
+pick).
+
+- **Labels.** Five round values, one on each horizontal grid line from the bottom to the
+  top, each with the sensor's unit (`22°C`, `800ppm`, `45%`), in the 14 px font and the
+  time labels' muted colour (`src/ui/ChartValueAxis.cpp`, `src/ui/ChartAxisView.cpp`).
+  The range comes from `MultiChartAxis::fit`, the multi-sensor chart's fitter, so both
+  charts pick their round steps (1, 2 or 5 times a power of ten) the same way. Before
+  fitting, each chart keeps its old smallest span (e.g. 80 for VOC), humidity stays within
+  0 to 100 %, and the charts whose axis never went below 0 before (PM, HCHO, CO and the
+  optional gas) still start at 0 or above.
+- **Room.** The plot gives up 40 px on its left for the labels (our pick); a wider label
+  (`1200ppm`) widens that so no label is cut. The chart's right edge stays put. The day
+  band and the chart message are moved with the chart.
+- **Our picks:** five labels, the 40 px margin, always on. Plain LVGL labels were used
+  rather than LVGL's `lv_scale` widget so the labels match the multi-sensor chart's.
+- **Tags never cover a line.** MAX sits above the highest drawn point with an 8 px gap,
+  MIN below the lowest, and NOW up and to the left of the last point (else down-left, then
+  the other sides), each with an 8 px dot on its point in the line's colour
+  (`src/ui/ChartTags.cpp`). Every spot is checked against every segment of every line on
+  the chart, kept 3 px away, as well as against the other tags, the dots, the legend and
+  the hold hint. The tags never change the value axis: it is fitted to the values alone,
+  so the line fills as much of the chart as it can. Instead a tag may sit past the top or
+  bottom grid line, in the chart's padding inside its border. A tag that would leave that
+  area slides back inside it; when every spot next to its point is taken it goes to the
+  nearest free spot. With no free spot at all the tags and dots are hidden
+  and the reason is logged, rather than drawn over the line. The first of equal highs or
+  lows wins. Gaps in the line are skipped. A chart with no values keeps the tags in their
+  corners (showing `--`) with no dots.
+- **Solid tags.** Tags, the legend chips and the hold hint have a solid background, so no
+  line shows through. Its colour is what the earlier 70 % see-through tag showed over the
+  chart (`UiController::solid_tag_bg`), so the look is unchanged where nothing is behind.
+- **Two-line temperature chart.** The labels describe the indoor line's unit, which both
+  lines share. Indoor MAX/MIN/NOW tags show indoor values only and pin to the indoor
+  line; the outdoor line gets its own MAX/MIN/NOW tags in its cyan, pinned to its own
+  points (our pick; it replaces the earlier tags that showed both values side by side).
+- **Spacing constants** (ours): 8 px between a point and its tag, 3 px between a tag and a
+  line, 4 px between tags. NOW to the up-left first and the solid colour are ours.
+
+Host tests: `test/test_chart_value_axis` (23 cases: round steps for a temperature day, a CO2
+range, spans widened to the minimum, the 0 floor and the 100 % ceiling, bad input, label
+text, the margin, gaps skipped, tags next to their points, tags sliding inside at the edges,
+tags at the top and bottom moved off their dots, MAX at NOW, the legend kept clear, six tags
+never overlapping, refusing what cannot fit, the axis fitted to the data alone (19..23 for
+the 24h picture's day, 18..26 for the Month's), the same axis with and without tags, MAX
+going into the padding above the grid, a line crossing found between points, no tag
+touching any line over 120 made-up one- and two-line charts, MAX above and MIN below
+whenever the line leaves room, and the hint's spot
+clear of tags and lines).

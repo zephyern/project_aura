@@ -32,19 +32,6 @@ const char *outdoor_message_text(UiOutdoorTemp::Message message) {
     return "";
 }
 
-// The RGB part of a colour, for a "#rrggbb text#" label recolour span.
-constexpr uint32_t kRgbMask = 0xFFFFFFU;
-
-// "#rrggbb 21.5°C#" for a value in a line's colour, or "#rrggbb --#".
-void colour_value(char *out, size_t size, lv_color_t colour, bool ok, float value, const char *unit) {
-    const unsigned long rgb = static_cast<unsigned long>(lv_color_to_u32(colour) & kRgbMask);
-    if (ok && std::isfinite(value)) {
-        snprintf(out, size, "#%06lx %.1f%s#", rgb, static_cast<double>(value), unit ? unit : "");
-    } else {
-        snprintf(out, size, "#%06lx --#", rgb);
-    }
-}
-
 }  // namespace
 
 void UiController::update_temp_card_weather() {
@@ -150,7 +137,7 @@ void UiController::update_temp_chart_legend(bool shown) {
     if (!main) return;
     // One chip per line, its border and name in the line's colour on the
     // chart's dark background, so the two lines are told apart at a glance.
-    const lv_color_t chip_bg = lv_obj_get_style_bg_color(chart, LV_PART_MAIN);
+    const lv_color_t chip_bg = solid_tag_bg(chart, lv_obj_get_style_bg_color(chart, LV_PART_MAIN));
     const struct {
         lv_obj_t *&chip;
         lv_color_t colour;
@@ -175,38 +162,41 @@ void UiController::update_temp_chart_legend(bool shown) {
     }
 }
 
-void UiController::set_temp_stat_chips(const SensorGraphProfile &profile,
-                                       bool has_values,
-                                       float min_temp,
-                                       float max_temp,
-                                       float latest_temp,
-                                       const GraphSeriesStats &outdoor) {
+void UiController::update_temp_outdoor_tags(const SensorGraphProfile &profile, const GraphSeriesStats *outdoor) {
     lv_obj_t *chart = objects.chart_temp_info;
-    lv_chart_series_t *main = lv_chart_get_series_next(chart, nullptr);
-    if (!main) return;
-    const lv_color_t indoor_colour = lv_chart_get_series_color(chart, main);
-    const lv_color_t outdoor_colour = lv_color_hex(kOutdoorTempLineColour);
-    // The chart's dark background, so both colours read on every chip.
-    const lv_color_t chip_bg = lv_obj_get_style_bg_color(chart, LV_PART_MAIN);
+    lv_obj_t **tags[] = {&temp_out_label_min_, &temp_out_label_now_, &temp_out_label_max_};
+    if (!outdoor) {
+        for (lv_obj_t **tag : tags) {
+            if (*tag && lv_obj_is_valid(*tag)) lv_obj_add_flag(*tag, LV_OBJ_FLAG_HIDDEN);
+        }
+        return;
+    }
+    // The outdoor line's own MIN/NOW/MAX, pinned to its points like the
+    // indoor ones (pin_temperature_tags): its colour on the chart's dark
+    // background, so each tag is told apart from the indoor line's.
+    const lv_color_t colour = lv_color_hex(kOutdoorTempLineColour);
+    const lv_color_t chip_bg = solid_tag_bg(chart, lv_obj_get_style_bg_color(chart, LV_PART_MAIN));
     const struct {
-        lv_obj_t *chip;
+        lv_obj_t *&tag;
         const char *label;
-        float indoor;
-        float outdoor;
-    } chips[] = {
-        {temp_graph_label_min_, profile.label_min ? profile.label_min : "MIN", min_temp, outdoor.min_value},
-        {temp_graph_label_now_, profile.label_now ? profile.label_now : "NOW", latest_temp, outdoor.latest_value},
-        {temp_graph_label_max_, profile.label_max ? profile.label_max : "MAX", max_temp, outdoor.max_value},
+        float value;
+    } outs[] = {
+        {temp_out_label_min_, profile.label_min ? profile.label_min : "MIN", outdoor->min_value},
+        {temp_out_label_now_, profile.label_now ? profile.label_now : "NOW", outdoor->latest_value},
+        {temp_out_label_max_, profile.label_max ? profile.label_max : "MAX", outdoor->max_value},
     };
-    for (const auto &c : chips) {
-        char indoor_text[32];
-        char outdoor_text[32];
-        colour_value(indoor_text, sizeof(indoor_text), indoor_colour, has_values, c.indoor, profile.unit);
-        colour_value(outdoor_text, sizeof(outdoor_text), outdoor_colour, outdoor.has_values, c.outdoor, profile.unit);
-        char text[96];
-        snprintf(text, sizeof(text), "%s %s  %s", c.label, indoor_text, outdoor_text);
-        lv_obj_set_style_bg_color(c.chip, chip_bg, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_label_set_recolor(c.chip, true);
-        safe_label_set_text(c.chip, text);
+    for (const auto &o : outs) {
+        ensure_graph_badge(chart, o.tag, LV_ALIGN_TOP_LEFT, 0, 0);
+        lv_obj_set_style_bg_color(o.tag, chip_bg, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_border_color(o.tag, colour, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_text_color(o.tag, colour, LV_PART_MAIN | LV_STATE_DEFAULT);
+        char text[32];
+        if (outdoor->has_values && std::isfinite(o.value)) {
+            snprintf(text, sizeof(text), "%s %.1f%s", o.label, static_cast<double>(o.value), profile.unit ? profile.unit : "");
+        } else {
+            snprintf(text, sizeof(text), "%s --", o.label);
+        }
+        safe_label_set_text(o.tag, text);
+        lv_obj_clear_flag(o.tag, LV_OBJ_FLAG_HIDDEN);
     }
 }

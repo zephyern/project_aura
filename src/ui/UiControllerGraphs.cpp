@@ -136,6 +136,7 @@ void UiController::release_all_sensor_graph_runtime_objects() {
     release_lvgl_obj(chart_message_label_);
     release_lvgl_obj(chart_hold_hint_label_);
     chart_hold_hint_.dismiss();
+    release_value_axis_objects();
     release_lvgl_obj(chart_period_title_);
     chart_band_chart_ = nullptr;
     for (ChartBandLine &band : chart_bands_) band = ChartBandLine{};
@@ -581,75 +582,6 @@ void UiController::draw_chart_band(lv_layer_t *layer) {
     }
 }
 
-UiController::GraphAxisRange UiController::compute_standard_graph_axis(float scale_min,
-                                                                       float scale_max,
-                                                                       float latest_value,
-                                                                       const GraphAxisConfig &config) const {
-    GraphAxisRange range{};
-    const float min_span = (std::isfinite(config.min_span) && config.min_span > 0.0f) ? config.min_span : 1.0f;
-    const float fallback_half_span = (std::isfinite(config.fallback_half_span) && config.fallback_half_span > 0.0f)
-        ? config.fallback_half_span
-        : min_span;
-
-    float scale_span = scale_max - scale_min;
-    if (!std::isfinite(scale_span) || scale_span < min_span) {
-        scale_span = min_span;
-    }
-
-    float step = graph_nice_step(scale_span / 4.0f);
-    if (!std::isfinite(step) || step <= 0.0f) {
-        step = config.fallback_step;
-    }
-    if (!std::isfinite(step) || step <= 0.0f) {
-        step = config.last_resort_step;
-    }
-    if (!std::isfinite(step) || step <= 0.0f) {
-        step = 1.0f;
-    }
-
-    float y_min_f = floorf((scale_min - (step * 0.9f)) / step) * step;
-    float y_max_f = ceilf((scale_max + (step * 0.9f)) / step) * step;
-    if ((y_max_f - y_min_f) < (step * 2.0f)) {
-        y_min_f -= step;
-        y_max_f += step;
-    }
-    if (!std::isfinite(y_min_f) || !std::isfinite(y_max_f) || y_max_f <= y_min_f) {
-        const float center = std::isfinite(latest_value) ? latest_value : config.fallback_center;
-        y_min_f = center - fallback_half_span;
-        y_max_f = center + fallback_half_span;
-    }
-    if (config.clamp_min_zero && y_min_f < 0.0f) {
-        y_min_f = 0.0f;
-    }
-    if (config.ensure_display_span_after_clamp && y_max_f <= y_min_f) {
-        y_max_f = y_min_f + step;
-    }
-
-    const float coord_scale = (std::isfinite(config.point_scale) && config.point_scale > 0.0f) ? config.point_scale : 1.0f;
-    lv_coord_t y_min = static_cast<lv_coord_t>(floorf(y_min_f * coord_scale));
-    lv_coord_t y_max = static_cast<lv_coord_t>(ceilf(y_max_f * coord_scale));
-    if (y_max <= y_min) {
-        const lv_coord_t span = (config.min_coord_span > 0) ? config.min_coord_span : 1;
-        y_max = static_cast<lv_coord_t>(y_min + span);
-    }
-
-    int32_t horizontal_divisions = static_cast<int32_t>(lroundf((y_max_f - y_min_f) / step));
-    if (horizontal_divisions < 3) {
-        horizontal_divisions = 3;
-    }
-    if (horizontal_divisions > 12) {
-        horizontal_divisions = 12;
-    }
-
-    range.y_min_display = y_min_f;
-    range.y_max_display = y_max_f;
-    range.step = step;
-    range.y_min = y_min;
-    range.y_max = y_max;
-    range.horizontal_divisions = static_cast<uint8_t>(horizontal_divisions);
-    return range;
-}
-
 UiController::SensorGraphProfile UiController::build_temperature_graph_profile() const {
     SensorGraphProfile profile{};
     profile.min_span = temp_units_c ? 2.0f : 3.5f;
@@ -669,8 +601,6 @@ UiController::SensorGraphProfile UiController::build_temperature_graph_profile()
             profile.vertical_divisions = 13;
             break;
     }
-    profile.horizontal_divisions_min = 3;
-    profile.horizontal_divisions_max = 12;
     profile.unit = temp_units_c ? UiText::UnitC() : UiText::UnitF();
     profile.label_min = "MIN";
     profile.label_now = "NOW";
@@ -924,12 +854,32 @@ lv_obj_t *UiController::create_graph_tag(lv_obj_t *chart) {
     lv_obj_set_style_text_font(label, &ui_font_jet_reg_14, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_left(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_right(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_top(label, 3, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_bottom(label, 3, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_top(label, kGraphTagPadY, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_pad_bottom(label, kGraphTagPadY, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_radius(label, 8, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_width(label, 1, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(label, LV_OPA_70, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_border_width(label, kGraphTagBorder, LV_PART_MAIN | LV_STATE_DEFAULT);
+    // Solid, so a line never shows through a tag; solid_tag_bg gives the
+    // colour the 70 % see-through tag used to show.
+    lv_obj_set_style_bg_opa(label, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_DEFAULT);
     return label;
+}
+
+namespace {
+
+// The colour obj's background shows on screen: its colour at its opacity
+// over what its parents show (the display's black under the screen).
+lv_color_t shown_bg(lv_obj_t *obj) {
+    if (!obj) return lv_color_black();
+    const lv_opa_t opa = lv_obj_get_style_bg_opa(obj, LV_PART_MAIN);
+    const lv_color_t colour = lv_obj_get_style_bg_color(obj, LV_PART_MAIN);
+    if (opa >= LV_OPA_COVER) return colour;
+    return lv_color_mix(colour, shown_bg(lv_obj_get_parent(obj)), opa);
+}
+
+} // namespace
+
+lv_color_t UiController::solid_tag_bg(lv_obj_t *chart, lv_color_t tint) {
+    return lv_color_mix(tint, shown_bg(chart), LV_OPA_70);
 }
 
 void UiController::ensure_graph_badge(lv_obj_t *chart,
@@ -976,7 +926,7 @@ void UiController::style_graph_stat_overlays(lv_obj_t *chart,
             continue;
         }
         lv_obj_set_style_text_color(label, text, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_color(label, badge_bg, LV_PART_MAIN | LV_STATE_DEFAULT);
+        lv_obj_set_style_bg_color(label, solid_tag_bg(chart, badge_bg), LV_PART_MAIN | LV_STATE_DEFAULT);
         lv_obj_set_style_border_color(label, border, LV_PART_MAIN | LV_STATE_DEFAULT);
     }
 }
