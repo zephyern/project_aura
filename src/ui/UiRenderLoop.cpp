@@ -128,6 +128,9 @@ void UiRenderLoop::process(UiController &owner, uint32_t now_ms) {
             owner.update_sensor_info_ui();
         } else if (owner.current_screen_id == SCREEN_ID_PAGE_MULTI_CHART) {
             owner.update_multi_chart();
+        } else if (owner.current_screen_id == SCREEN_ID_PAGE_SETTINGS_MORE) {
+            // Picks up a switch changed on the web page meanwhile.
+            owner.sync_settings_more();
         }
         owner.data_dirty = false;
         did_update = true;

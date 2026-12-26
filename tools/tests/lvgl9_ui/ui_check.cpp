@@ -462,6 +462,88 @@ static void draw_temp_chart(size_t line_count, double line_step, size_t band_cou
     lv_obj_align_to(indoor_chip, outdoor_chip, LV_ALIGN_OUT_LEFT_MID, -6, 0);
 }
 
+// ---- The MORE settings page (docs/SETTINGS_MORE.md) --------------------------
+
+static const lv_font_t *font18_for(const Language &language) {
+    // As UiLocalization::bodyFont18.
+    if (language.font14 == &ui_font_noto_sans_sc_reg_14) return &ui_font_noto_sans_sc_reg_18;
+    if (language.font14 == &ui_font_noto_sans_jp_reg_14) return &ui_font_noto_sans_jp_reg_18;
+    return &ui_font_jet_reg_18;
+}
+
+static void set_more_texts(const Language &language) {
+    const char *const *t = language.texts;
+    const lv_font_t *f14 = language.font14;
+    const lv_font_t *f18 = font18_for(language);
+    struct Text { lv_obj_t *label; Key key; const lv_font_t *font; };
+    const Text texts[] = {
+        {objects.label_btn_settings_more, K_LabelSettingsMore, f14},
+        {objects.label_more_title, K_LabelMoreTitle, f18},
+        {objects.label_btn_more_back, K_LabelDiagBack, f14},
+        {objects.label_more_history_caption, K_LabelMoreHistoryCaption, f18},
+        {objects.label_btn_more_history_log, K_LabelMoreHistoryLog, f18},
+        {objects.label_btn_more_card_full, K_LabelMoreCardFullDelete, f18},
+        {objects.label_more_restart, K_MsgMoreRestartLog, f14},
+        {objects.label_more_charts_caption, K_LabelMoreChartsCaption, f18},
+        {objects.label_btn_more_chart_band, K_LabelMoreChartBand, f18},
+        {objects.label_btn_more_month, K_LabelMoreMonth, f18},
+        {objects.label_btn_more_year, K_LabelMoreYear, f18},
+        {objects.label_btn_more_lifetime, K_LabelMoreLifetime, f18},
+        {objects.label_btn_more_weather, K_LabelMoreWeather, f18},
+        {objects.label_more_web_only, K_MsgMoreWebOnly, f14},
+    };
+    for (const Text &text : texts) {
+        lv_obj_set_style_text_font(text.label, text.font, LV_PART_MAIN);
+        lv_label_set_text(text.label, t[text.key]);
+    }
+}
+
+// Every language: the MORE pill is one line inside its pill and clear of the
+// title and LOG pill; each switch label (both card-full texts) is at most two
+// lines inside its button; the notes fit beside the buttons on two lines.
+static void check_more_page_texts() {
+    lv_obj_t *switches[] = {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
+                            objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime,
+                            objects.btn_more_weather};
+    for (const Language &language : kLanguages) {
+        assert(language.count == K_COUNT);
+        set_more_texts(language);
+        for (int pass = 0; pass < 2; ++pass) {
+            if (pass == 1) lv_label_set_text(objects.label_btn_more_card_full, language.texts[K_LabelMoreCardFullStop]);
+            lv_obj_update_layout(objects.page_settings_more);
+            for (lv_obj_t *button : switches) {
+                lv_obj_t *label = lv_obj_get_child(button, 0);
+                if (text_lines(label) > 2) fail(language.name, lv_label_get_text(label));
+                check_inside_card(button);
+            }
+        }
+        for (lv_obj_t *note : {objects.label_more_restart, objects.label_more_web_only})
+            if (text_lines(note) > 2) fail(language.name, lv_label_get_text(note));
+        lv_obj_update_layout(objects.page_settings);
+        if (text_lines(objects.label_btn_settings_more) != 1) fail(language.name, language.texts[K_LabelSettingsMore]);
+        check_inside_card(objects.btn_settings_more);
+        if (!left_of(objects.label_settings_title, objects.btn_settings_more) ||
+            !left_of(objects.btn_settings_more, objects.log_status))
+            fail(language.name, "MORE pill overlaps the header");
+    }
+}
+
+// One of each state for the picture: history log on (restart needed), the
+// band and weather on, the rest off.
+static void set_more_example() {
+    set_more_texts(kLanguages[0]);
+    for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
+                             objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime,
+                             objects.btn_more_weather}) {
+        // UiController::apply_toggle_style.
+        lv_obj_set_style_border_color(button, lv_color_hex(0x00c853), LV_PART_MAIN | LV_STATE_CHECKED);
+        lv_obj_set_style_shadow_color(button, lv_color_hex(0x00c853), LV_PART_MAIN | LV_STATE_CHECKED);
+    }
+    for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_chart_band, objects.btn_more_weather})
+        lv_obj_add_state(button, LV_STATE_CHECKED);
+    show(objects.label_more_restart, true);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     std::filesystem::create_directories(argv[1]);
@@ -497,7 +579,8 @@ int main(int argc, char **argv) {
         objects.page_sensors_info, objects.page_dac_settings,
         objects.page_fw_update, objects.page_diag, objects.page_main_pro,
         objects.page_main_pro, objects.page_main_pro, objects.page_main_pro,
-        objects.page_sensors_info, objects.page_sensors_info};
+        objects.page_sensors_info, objects.page_sensors_info, objects.page_settings,
+        objects.page_settings_more};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
         if (index == 15) {
@@ -520,6 +603,12 @@ int main(int argc, char **argv) {
         if (index == 18) set_split("21.6", "", WeatherApi::Status::ServiceError, kEn[K_MsgWeatherServiceError]);
         if (index == 19) draw_temp_chart(288, 5.0 / 60.0, 288, 5.0 / 60.0, objects.btn_temp_range_24h);  // 24h: five-minute points
         if (index == 20) draw_temp_chart(240, 3.0, 30, 24.0, objects.btn_temp_range_month);               // Month: 30 days
+        if (index == 21) {
+            // Settings with the MORE pill, then the MORE page itself.
+            check_more_page_texts();
+            set_more_texts(kLanguages[0]);
+        }
+        if (index == 22) set_more_example();
         lv_screen_load(screens[index]);
         lv_refr_now(display);
         assert(presented && flushed > 0);
@@ -537,5 +626,5 @@ int main(int argc, char **argv) {
     lv_display_delete(display);
     lv_deinit();
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
-              "two-line temperature chart rendered; all 65536 saved RGB565 colors round-trip.");
+              "two-line temperature chart, Settings with MORE and the MORE page in every language rendered; all 65536 saved RGB565 colors round-trip.");
 }

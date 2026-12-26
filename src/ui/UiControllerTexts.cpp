@@ -17,6 +17,7 @@
 void UiController::update_settings_texts() {
     if (objects.label_settings_title) safe_label_set_text(objects.label_settings_title, UiText::LabelSettingsTitle());
     sync_back_button_label(objects.label_btn_back, settings_has_unsaved_changes());
+    if (objects.label_btn_settings_more) safe_label_set_text(objects.label_btn_settings_more, UiText::LabelSettingsMore());
     if (objects.label_temp_offset_title) safe_label_set_text(objects.label_temp_offset_title, UiText::LabelTempOffsetTitle());
     if (objects.label_hum_offset_title) safe_label_set_text(objects.label_hum_offset_title, UiText::LabelHumOffsetTitle());
     if (objects.label_btn_night_mode) safe_label_set_text(objects.label_btn_night_mode, UiText::LabelNightMode());

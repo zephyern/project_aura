@@ -904,6 +904,9 @@ void UiController::init_theme_controls_if_available() {
 }
 
 void UiController::bind_screen_events_once(int screen_id) {
+    // A screen id past the last slot is never bound: its buttons take no taps.
+    static_assert(kScreenSlotCount == static_cast<size_t>(_SCREEN_ID_LAST) + 1,
+                  "kScreenSlotCount must cover every ScreensEnum id");
     if (screen_id <= 0 || screen_id >= static_cast<int>(kScreenSlotCount)) {
         return;
     }

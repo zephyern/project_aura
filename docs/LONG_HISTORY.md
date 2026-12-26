@@ -344,6 +344,9 @@ other field):
   change.
 - `full_action` (default `auto_delete`): what happens when the card is full (less than
   one day's data fits, or a write failed for lack of space). Applied at once.
+- Both also have switches on the device (Settings › MORE ›,
+  [SETTINGS_MORE.md](SETTINGS_MORE.md)), saved through the same `FeatureSettings`
+  function as the web page, and the device shows the same restart note.
   - `auto_delete` removes the oldest whole month of 15-minute files
     (`15min/YYYY/MM`), never the current UTC month and never a summary, so the month,
     year and lifetime charts keep their data. After a deletion nothing more is deleted

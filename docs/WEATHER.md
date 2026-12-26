@@ -75,7 +75,9 @@ owner put it. With the setting off the card is exactly the original one.
   in its line's colour (a line with no data shows `--`). The comfort zones
   describe the indoor line only.
 - Outdoor temperature is not in the multi-sensor chart yet.
-- The switch is on the web page only for now.
+- The on/off switch is on the web page and on the device (Settings › MORE ›,
+  [SETTINGS_MORE.md](SETTINGS_MORE.md)); both change the same stored setting.
+  The API key and the location are set on the web page only.
 
 ### On the web dashboard
 
