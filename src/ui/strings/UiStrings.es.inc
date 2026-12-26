@@ -427,6 +427,7 @@
     "VISTA\nAÑO",
     "VISTA\nTOTAL",
     "ESCALA +\nETIQUETAS",
+    "PANTALLA\nCOMPLETA",
     "SERVICIO\nMETEO",
     "Reinicie para iniciar o detener el historial.",
     "Clave y lugar del tiempo: en la página web.",

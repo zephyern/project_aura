@@ -427,6 +427,7 @@
     "JAHRES-\nANSICHT",
     "GESAMT-\nANSICHT",
     "SKALA +\nMARKEN",
+    "VOLLBILD",
     "WETTER-\nDIENST",
     "Neustart nötig, um den Verlauf zu starten oder zu stoppen.",
     "Wetter-Schlüssel und Ort: auf der Webseite einstellen.",

@@ -427,6 +427,7 @@
     "WIDOK\nROKU",
     "WIDOK\nCAŁOŚCI",
     "SKALA +\nETYKIETY",
+    "PEŁNY\nEKRAN",
     "SERWIS\nPOGODY",
     "Uruchom ponownie, aby włączyć lub wyłączyć historię.",
     "Klucz i miejsce pogody: na stronie WWW.",

@@ -22,6 +22,8 @@
 #include "ui/ChartPeriod.h"
 #include "ui/LongChartSeries.h"
 #include "ui/ChartHoldHint.h"
+#include "ui/ChartFullScreen.h"
+#include "ui/ChartFullScreenView.h"
 #include "ui/ChartAxisView.h"
 #include "ui/ChartStockAxis.h"
 #include "ui/ChartValueAxis.h"
@@ -372,6 +374,18 @@ private:
     void on_info_chart_tap(lv_event_t *e);
     void apply_chart_hold_hint(ChartHoldHint::Action action, lv_obj_t *chart);
     void tick_chart_hold_hint(uint32_t now_ms);
+    // Full-screen sensor chart (UiControllerChartFullScreen.cpp).
+    bool chart_fullscreen_enabled() const;
+    // The open sensor page's chart panel and chart; false on a page with none.
+    bool active_chart_panel(lv_obj_t *&panel, lv_obj_t *&chart) const;
+    // The page shows its chart and no overlay covers it.
+    bool chart_fullscreen_chart_shown() const;
+    // Shows or hides the arrow and ends full screen when it no longer applies.
+    void sync_chart_fullscreen();
+    void on_chart_fullscreen_event(lv_event_t *e);
+    static void on_chart_fullscreen_event_cb(lv_event_t *e);
+    // Ends full screen and deletes the arrow and host (page left or sensor changed).
+    void release_chart_fullscreen();
     void on_multi_chart_back(lv_event_t *e);
     void on_multi_chart_range(lv_event_t *e);
     void on_multi_chart_lines(lv_event_t *e);
@@ -1422,6 +1436,10 @@ private:
     lv_obj_t *chart_message_label_ = nullptr;
     ChartHoldHint::Hint chart_hold_hint_;
     lv_obj_t *chart_hold_hint_label_ = nullptr;
+    ChartFullScreen::State chart_full_;
+    ChartFullScreenView::Saved chart_full_saved_;
+    lv_obj_t *chart_full_arrow_ = nullptr;
+    lv_obj_t *chart_full_host_ = nullptr;
     // Single-sensor value axis: only the open chart has one, so one set.
     lv_obj_t *value_axis_labels_[ChartValueAxis::kLabels] = {};
     lv_obj_t *graph_tag_dots_[ChartTags::kMaxTags] = {};

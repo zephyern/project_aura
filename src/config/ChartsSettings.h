@@ -18,6 +18,7 @@ struct Values {
     bool lifetime_enabled = false; // Lifetime range on the device charts
     bool multi_enabled = false;    // multi-sensor chart on the device
     bool axis_enabled = false;     // value scale and MAX/MIN/NOW tags on their points
+    bool fullscreen_enabled = false; // full-screen arrow on the device charts
 };
 
 struct Field {
@@ -32,6 +33,7 @@ constexpr Field kFields[] = {
     {"lifetime_enabled", &Values::lifetime_enabled},
     {"multi_enabled", &Values::multi_enabled},
     {"axis_enabled", &Values::axis_enabled},
+    {"fullscreen_enabled", &Values::fullscreen_enabled},
 };
 constexpr size_t kFieldCount = sizeof(kFields) / sizeof(kFields[0]);
 

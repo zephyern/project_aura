@@ -435,6 +435,7 @@
     "VUOSI-\nNÄKYMÄ",
     "KOKO AJAN\nNÄKYMÄ",
     "ASTEIKKO +\nMERKIT",
+    "KOKO\nNÄYTTÖ",
     "SÄÄ-\nPALVELU",
     "Käynnistä uudelleen historian aloittamiseksi tai lopettamiseksi.",
     "Sääavain ja paikka: verkkosivulla.",

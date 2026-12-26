@@ -560,6 +560,7 @@ void UiController::update_sensor_info_ui() {
     sync_info_graph_button_state();
     sync_pressure_altitude_ui();
     sync_chart_period_header();
+    sync_chart_fullscreen();
 }
 
 void UiController::restore_sensor_info_selection() {

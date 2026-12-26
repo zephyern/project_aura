@@ -1112,6 +1112,8 @@ typedef struct _objects_t {
     lv_obj_t *label_btn_more_lifetime;
     lv_obj_t *btn_more_chart_axis;
     lv_obj_t *label_btn_more_chart_axis;
+    lv_obj_t *btn_more_chart_full;
+    lv_obj_t *label_btn_more_chart_full;
     lv_obj_t *btn_more_weather;
     lv_obj_t *label_btn_more_weather;
     lv_obj_t *label_more_web_only;
