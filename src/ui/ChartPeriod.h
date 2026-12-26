@@ -51,6 +51,22 @@ bool localYearBounds(int32_t year, uint32_t &start, uint32_t &end);
 bool localMonthIndexAt(time_t epoch, int32_t &month_index);
 bool localYearAt(time_t epoch, int32_t &year);
 
+// The Year chart's time labels: every second month from January (Jan, Mar,
+// May, Jul, Sep, Nov), each placed at the middle of its own local month, so
+// every label names the month under it and the steps are regular. Evenly
+// spaced ticks cannot do this: a year does not divide into equal steps that
+// land in alternate months (seven ticks over 2026 fall in Jan, Mar, May, Jul,
+// Sep, Oct, Dec). Two months per label is our pick; six names fit in the
+// seven time labels every chart already has.
+constexpr int32_t kYearTickMonthStep = 2;
+constexpr uint8_t kYearTickCount = 12 / kYearTickMonthStep;
+struct MonthTick {
+    int32_t month = 0; // 1..12
+    int64_t at = 0;    // UTC seconds, the middle of the local month
+};
+// False for a year whose months mktime cannot represent.
+bool yearMonthTicks(int32_t year, MonthTick (&out)[kYearTickCount]);
+
 // Fills a title template: "{month}" becomes `month_name` and "{year}" the
 // year, each exactly once (e.g. "{month} {year}" -> "Oct 2026",
 // "{year}年{month}" -> "2026年10月"). False if a token is missing or repeated

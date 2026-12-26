@@ -350,7 +350,7 @@ float localDayOfMonth(uint32_t epoch) {
 }
 
 // The Month view as the device and the web dashboard load it
-// (LongChartLoad::loadMonth): the hourly records feed the three-hour line and
+// (LongChartLoad::load): the hourly records feed the three-hour line and
 // the daily records feed the one-day band, each through its own read.
 // November 2026 in New York starts with the 25-hour day, so band slots would
 // mix two days if the band were cut from hourly records.
@@ -361,15 +361,16 @@ void test_month_line_reads_hourly_records_and_band_reads_daily_records() {
     const int32_t november = ChartPeriod::monthIndex(2026, 11);
     uint32_t start = 0;
     uint32_t end = 0;
-    TEST_ASSERT_TRUE(LongChartLoad::monthSpan(november, start, end));
+    TEST_ASSERT_TRUE(LongChartLoad::span(LongChartLoad::Range::Month, november, start, end));
     TEST_ASSERT_EQUAL_UINT32(kNov1Local, start);
     // Both callers read the same chart (the web one only waits longer for the lock).
     const LongHistory::ChartCaller callers[] = {LongHistory::ChartCaller::MainLoop, LongHistory::ChartCaller::Web};
     for (LongHistory::ChartCaller caller : callers) {
         LongChartLoad::Chart chart;
         TEST_ASSERT_EQUAL(static_cast<int>(LongChartLoad::Status::Ready),
-                          static_cast<int>(LongChartLoad::loadMonth(rig.history, caller, november,
-                                                                    LongChartLoad::Metric{TEMP, false, 0}, chart)));
+                          static_cast<int>(LongChartLoad::load(LongChartLoad::Range::Month, rig.history, caller,
+                                                               november, LongChartLoad::Metric{TEMP, false, 0},
+                                                               chart)));
         TEST_ASSERT_EQUAL_UINT32(start, chart.line_grid.first_start);
         TEST_ASSERT_EQUAL_UINT32(LongChartSeries::kMonthLineSlotSeconds, chart.line_grid.slot_seconds);
         TEST_ASSERT_EQUAL_UINT32(LongChartSeries::kMonthBandSlotSeconds, chart.band_grid.slot_seconds);
@@ -411,12 +412,12 @@ void test_month_navigator_runs_from_the_first_record_to_now() {
     rig.history.poll(static_cast<time_t>(kNov1Local + 6 * kH), true, LongHistory::Space{});
     ChartPeriod::Navigator nav;
     const time_t january = static_cast<time_t>(kNov1Local) + static_cast<time_t>(70) * 86400;
-    TEST_ASSERT_TRUE(LongChartLoad::monthNavigator(rig.history, january, nav));
+    TEST_ASSERT_TRUE(LongChartLoad::navigator(LongChartLoad::Range::Month, rig.history, january, nav));
     TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2026, 11), nav.oldest);
     TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2027, 1), nav.latest);
     TEST_ASSERT_EQUAL_INT32(nav.latest, nav.current);
     // Before the clock is set there is no month to show.
-    TEST_ASSERT_FALSE(LongChartLoad::monthNavigator(rig.history, 1000, nav));
+    TEST_ASSERT_FALSE(LongChartLoad::navigator(LongChartLoad::Range::Month, rig.history, 1000, nav));
 }
 
 void test_chart_reads_refused_when_off() {
@@ -454,8 +455,9 @@ void test_month_load_reports_off_and_no_card() {
         Rig rig;
         rig.history.setEnabled(false);
         TEST_ASSERT_EQUAL(static_cast<int>(LongChartLoad::Status::HistoryOff),
-                          static_cast<int>(LongChartLoad::loadMonth(rig.history, LongHistory::ChartCaller::Web, november,
-                                                                    LongChartLoad::Metric{TEMP, false, 0}, chart)));
+                          static_cast<int>(LongChartLoad::load(LongChartLoad::Range::Month, rig.history,
+                                                               LongHistory::ChartCaller::Web, november,
+                                                               LongChartLoad::Metric{TEMP, false, 0}, chart)));
     }
     SdCardManager missing; // never mounted
     ChartsHistory charts;
@@ -463,8 +465,9 @@ void test_month_load_reports_off_and_no_card() {
     TEST_ASSERT_TRUE(history.attach(charts));
     history.setEnabled(true);
     TEST_ASSERT_EQUAL(static_cast<int>(LongChartLoad::Status::NoCard),
-                      static_cast<int>(LongChartLoad::loadMonth(history, LongHistory::ChartCaller::Web, november,
-                                                                LongChartLoad::Metric{TEMP, false, 0}, chart)));
+                      static_cast<int>(LongChartLoad::load(LongChartLoad::Range::Month, history,
+                                                           LongHistory::ChartCaller::Web, november,
+                                                           LongChartLoad::Metric{TEMP, false, 0}, chart)));
     TEST_ASSERT_TRUE(chart.line.empty()); // unchanged unless Ready
 }
 

@@ -74,7 +74,7 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
     }
     const LongHistory &history = *context.long_history;
     ChartPeriod::Navigator nav;
-    if (!LongChartLoad::monthNavigator(history, time(nullptr), nav)) {
+    if (!LongChartLoad::navigator(LongChartLoad::Range::Month, history, time(nullptr), nav)) {
         send_failure(*server, WebLongChartsApiUtils::clockNotSet(), nullptr);
         return;
     }
@@ -89,8 +89,9 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
     const bool gas = spec.metric == ChartsHistory::METRIC_OPTIONAL_GAS;
     const uint8_t source = gas ? context.charts_runtime->optionalGasType() : 0;
     LongChartLoad::Chart chart;
-    const LongChartLoad::Status status = LongChartLoad::loadMonth(
-        history, LongHistory::ChartCaller::Web, period, LongChartLoad::Metric{spec.metric, gas, source}, chart);
+    const LongChartLoad::Status status =
+        LongChartLoad::load(LongChartLoad::Range::Month, history, LongHistory::ChartCaller::Web, period,
+                            LongChartLoad::Metric{spec.metric, gas, source}, chart);
     if (status != LongChartLoad::Status::Ready) {
         send_failure(*server, WebLongChartsApiUtils::loadFailure(status), &periods);
         return;

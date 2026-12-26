@@ -18,6 +18,7 @@ saver and the web API all walk that list, so a new setting is one new row there.
 | --- | --- | --- |
 | `band_enabled` | `false` | Faded min/max band on the 1h/3h/24h charts |
 | `month_enabled` | `false` | Month range on every sensor chart |
+| `year_enabled` | `false` | Year range on every sensor chart |
 
 - A key missing from the stored config keeps its default (off), like every other setting.
 - `StorageManager::saveChartsSettings` saves the whole section; when the save fails it puts
@@ -184,8 +185,8 @@ How it is built:
   hands the slots to `ChartPlot` as samples, so the line, band, unit conversion and axis
   code are the ones the short charts use. It names the Month slot sizes, and its `Feed`
   hands the records of one chart read to the line, the band or both.
-- `src/ui/LongChartLoad.{h,cpp}`: the one Month load, shared by the screen and the web
-  route: the month's two reads, the slot layout, the arrow limits and the outcome (ready,
+- `src/ui/LongChartLoad.{h,cpp}`: the one load of each long range, shared by the screen and
+  the web route: the period's reads, the slot layout, the arrow limits and the outcome (ready,
   history off, no card, busy, unreadable), logging a read error once. The screen calls it
   from the main loop, which never waits for the history lock; the web route calls it from
   the web server's task, which waits up to five seconds, like the other web reads of the
@@ -249,3 +250,47 @@ JSON with gaps and the ppb scale) and `test/test_long_history` (the screen's and
 load give the same month; the arrow limits; off and no card).
 
 Not verified on hardware: the look of the Month button, header and band on the real panels.
+
+## Year range (`year_enabled`)
+
+With the setting on, every range group gets a **Year** button after Month (each long range
+has its own setting, so either can be on alone). Year shows one local calendar year:
+
+- **Line and band:** one point per local day: the day's mean, and a band from its lowest to
+  its highest reading. Both come from the daily files (`/aura/history/days/YYYY.csv`, local
+  years) through `LongHistory::dailyChart`, which shares one reader with `hourlyChart`
+  (`LongHistory::chartRead`: the same lock, the same `Off`/`NoCard`/`Busy`/`Failed` answers,
+  records limited to the range, then the day still in progress). One read feeds both grids.
+- **Header:** the year ("2026") between ‹ and ›; ‹ stops at the year of the oldest record,
+  › at the current year.
+- **Time labels:** the short month name of every second month (Jan, Mar, May, Jul, Sep,
+  Nov), each centred on the middle of its own month, in the language's body font (the
+  Chinese and Japanese names are characters). Evenly spaced ticks were used first and
+  could not work: a year does not split into equal steps that land in alternate months,
+  so seven ticks over 2026 read Jan, Mar, May, Jul, Sep, Oct, Dec. The labels now come
+  from `ChartPeriod::yearMonthTicks` and sit at each month's middle on the time scale.
+  Two months per label is our pick; six names fit in the seven label slots every chart has.
+- The messages, the hourly re-read of the year in progress, the gas sensor check and the
+  return to 3h when the setting is turned off work as for Month.
+
+The grid has one 24-hour slot per day from local midnight on January 1st. A local day is
+23 to 25 hours long, but a daily record goes to the slot holding its middle, and an hour of
+daylight saving shift cannot move a middle out of its slot, so every day keeps its own point.
+
+How it is built: the Month code became two tables of long ranges, so Year is one new row
+in each and not a second copy: `LongChartLoad` (slot sizes, reader, an optional band reader,
+period bounds and the period of a day: what the screen and the web share) and
+`UiController::kLongRangeSpecs` (setting, button text, title, time labels and whether the
+band is drawn in steps). Month names `hourlyChart` as its reader and
+`dailyChart` as its band reader and draws its band in day steps; Year has no band reader,
+so its one `dailyChart` read feeds the line and the band, and its band joins one point per
+day like its line (both have one point per day, so the line stays inside it). `UiLocalization`
+now names the body fonts of each language in one place (`bodyFont14`/`bodyFont18`).
+New texts: the button and twelve short month names in all 11 languages (10 machine
+translations for review).
+
+Host tests: `test/test_long_chart_series` (every day of a year with both daylight saving
+changes gets its own slot); `dailyChart` itself is tested with Month in
+`test/test_long_history`.
+
+Not verified on hardware: the look of the Year button and month labels on the real panels.

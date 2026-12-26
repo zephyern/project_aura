@@ -81,6 +81,18 @@ bool localYearAt(time_t epoch, int32_t &year) {
     return true;
 }
 
+bool yearMonthTicks(int32_t year, MonthTick (&out)[kYearTickCount]) {
+    for (uint8_t i = 0; i < kYearTickCount; ++i) {
+        const int32_t month = 1 + static_cast<int32_t>(i) * kYearTickMonthStep;
+        uint32_t start = 0;
+        uint32_t end = 0;
+        if (!localMonthBounds(monthIndex(year, month), start, end)) return false;
+        out[i].month = month;
+        out[i].at = static_cast<int64_t>(start) + (static_cast<int64_t>(end) - static_cast<int64_t>(start)) / 2;
+    }
+    return true;
+}
+
 bool formatTitle(const char *title_template, const char *month_name, int32_t year, char *out, size_t len) {
     if (!title_template || !month_name || !out || len == 0) return false;
     const char *month_at = nullptr;

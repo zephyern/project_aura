@@ -182,6 +182,7 @@ test('history settings say when a restart is needed', () => {
 const CHART_KEYS = [
   ['band_enabled', 'chartsBand'],
   ['month_enabled', 'chartsMonth'],
+  ['year_enabled', 'chartsYear'],
 ];
 const chartReply = values => ({success:true, ...Object.fromEntries(CHART_KEYS.map(([key]) => [key, values(key)]))});
 

@@ -1,21 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Daniel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The long chart ranges (docs/CHARTS_HISTORY.md): the Month button of every
-// range group, the ‹ › period header and the charts read from the long-term
-// history files.
+// The long chart ranges (docs/CHARTS_HISTORY.md): the Month and Year buttons
+// of every range group, the ‹ › period header and the charts read from the
+// long-term history files.
 
 #include "ui/UiController.h"
 
+#include <stdio.h>
 #include <time.h>
 
 #include <utility>
 
+#include "config/ChartsSettings.h"
 #include "core/Logger.h"
 #include "modules/ChartsHistory.h"
 #include "modules/HourlySummary.h"
 #include "modules/LongHistory.h"
 #include "ui/LongChartLoad.h"
+#include "ui/UiLocalization.h"
 #include "ui/UiText.h"
 #include "ui/ui.h"
 
@@ -25,70 +28,133 @@ constexpr const char *kTag = "Charts";
 constexpr lv_coord_t kRangeButtonClickArea = 12;
 constexpr size_t kPeriodTitleCapacity = 48;
 
+bool monthTitle(int32_t month_index, char *out, size_t len) {
+    return ChartPeriod::formatTitle(UiText::LabelChartPeriodTitle(),
+                                    UiText::MonthName(ChartPeriod::monthOfYear(month_index)),
+                                    ChartPeriod::monthYear(month_index), out, len);
+}
+
+bool yearTitle(int32_t year, char *out, size_t len) {
+    const int written = snprintf(out, len, "%ld", static_cast<long>(year));
+    return written > 0 && static_cast<size_t>(written) < len;
+}
+
 } // namespace
 
+struct UiController::LongRangeSpec {
+    TempGraphRange graph_range;
+    bool ChartsSettings::Values::*enabled;
+    const char *(*button_text)();
+    // The reads, grids and periods, shared with the web (LongChartLoad).
+    LongChartLoad::Range load;
+    bool (*title)(int32_t period, char *out, size_t len);
+    ChartAxis::Kind ticks;
+    // true: the band is one flat step per band slot, over the time its
+    // records cover (Month: each local day, LongChartSeries::plotStepBand);
+    // false: one band point per slot middle, joined like the line.
+    bool step_band;
+};
+
+// Indexed by LongRange.
+const UiController::LongRangeSpec UiController::kLongRangeSpecs[kLongRangeCount] = {
+    {TEMP_GRAPH_RANGE_MONTH, &ChartsSettings::Values::month_enabled, &UiText::LabelChartRangeMonth,
+     LongChartLoad::Range::Month, &monthTitle, ChartAxis::Kind::Days, true},
+    {TEMP_GRAPH_RANGE_YEAR, &ChartsSettings::Values::year_enabled, &UiText::LabelChartRangeYear,
+     LongChartLoad::Range::Year, &yearTitle, ChartAxis::Kind::Months, false},
+};
+
+bool UiController::long_range_of(TempGraphRange graph_range, LongRange &range) {
+    for (size_t i = 0; i < kLongRangeCount; ++i) {
+        if (kLongRangeSpecs[i].graph_range == graph_range) {
+            range = static_cast<LongRange>(i);
+            return true;
+        }
+    }
+    return false;
+}
+
 const UiController::RangeGroup UiController::kRangeGroups[] = {
-    {&objects_t::btn_temp_range_month, &objects_t::label_btn_temp_range_month, &UiController::temp_graph_range_,
+    {{{&objects_t::btn_temp_range_month, &objects_t::label_btn_temp_range_month},
+      {&objects_t::btn_temp_range_year, &objects_t::label_btn_temp_range_year}},
+     &UiController::temp_graph_range_,
      &UiController::temp_graph_mode_, &UiController::set_temperature_info_mode,
      [](InfoSensor s) { return s == INFO_TEMP; },
      [](UiController &ui) {
          ui.info_sensor = INFO_TEMP;
          ui.restore_sensor_info_selection();
      }},
-    {&objects_t::btn_rh_range_month, &objects_t::label_btn_rh_range_month, &UiController::rh_graph_range_,
+    {{{&objects_t::btn_rh_range_month, &objects_t::label_btn_rh_range_month},
+      {&objects_t::btn_rh_range_year, &objects_t::label_btn_rh_range_year}},
+     &UiController::rh_graph_range_,
      &UiController::rh_graph_mode_, &UiController::set_rh_info_mode,
      [](InfoSensor s) { return s == INFO_RH; },
      [](UiController &ui) { ui.select_humidity_info(INFO_RH); }},
-    {&objects_t::btn_voc_range_month, &objects_t::label_btn_voc_range_month, &UiController::voc_graph_range_,
+    {{{&objects_t::btn_voc_range_month, &objects_t::label_btn_voc_range_month},
+      {&objects_t::btn_voc_range_year, &objects_t::label_btn_voc_range_year}},
+     &UiController::voc_graph_range_,
      &UiController::voc_graph_mode_, &UiController::set_voc_info_mode,
      [](InfoSensor s) { return s == INFO_VOC; },
      [](UiController &ui) {
          ui.info_sensor = INFO_VOC;
          ui.restore_sensor_info_selection();
      }},
-    {&objects_t::btn_nox_range_month, &objects_t::label_btn_nox_range_month, &UiController::nox_graph_range_,
+    {{{&objects_t::btn_nox_range_month, &objects_t::label_btn_nox_range_month},
+      {&objects_t::btn_nox_range_year, &objects_t::label_btn_nox_range_year}},
+     &UiController::nox_graph_range_,
      &UiController::nox_graph_mode_, &UiController::set_nox_info_mode,
      [](InfoSensor s) { return s == INFO_NOX; },
      [](UiController &ui) {
          ui.info_sensor = INFO_NOX;
          ui.restore_sensor_info_selection();
      }},
-    {&objects_t::btn_optional_gas_range_month, &objects_t::label_btn_optional_gas_range_month,
+    {{{&objects_t::btn_optional_gas_range_month, &objects_t::label_btn_optional_gas_range_month},
+      {&objects_t::btn_optional_gas_range_year, &objects_t::label_btn_optional_gas_range_year}},
      &UiController::optional_gas_graph_range_, &UiController::optional_gas_graph_mode_,
      &UiController::set_optional_gas_info_mode,
      [](InfoSensor s) { return s == INFO_OPTIONAL_GAS; },
      [](UiController &ui) { ui.select_optional_gas_info(); }},
-    {&objects_t::btn_hcho_range_month, &objects_t::label_btn_hcho_range_month, &UiController::hcho_graph_range_,
+    {{{&objects_t::btn_hcho_range_month, &objects_t::label_btn_hcho_range_month},
+      {&objects_t::btn_hcho_range_year, &objects_t::label_btn_hcho_range_year}},
+     &UiController::hcho_graph_range_,
      &UiController::hcho_graph_mode_, &UiController::set_hcho_info_mode,
      [](InfoSensor s) { return s == INFO_HCHO; },
      [](UiController &ui) {
          ui.info_sensor = INFO_HCHO;
          ui.restore_sensor_info_selection();
      }},
-    {&objects_t::btn_co2_range_month, &objects_t::label_btn_co2_range_month, &UiController::co2_graph_range_,
+    {{{&objects_t::btn_co2_range_month, &objects_t::label_btn_co2_range_month},
+      {&objects_t::btn_co2_range_year, &objects_t::label_btn_co2_range_year}},
+     &UiController::co2_graph_range_,
      &UiController::co2_graph_mode_, &UiController::set_co2_info_mode,
      [](InfoSensor s) { return s == INFO_CO2; },
      [](UiController &ui) {
          ui.info_sensor = INFO_CO2;
          ui.restore_sensor_info_selection();
      }},
-    {&objects_t::btn_pm05_range_month, &objects_t::label_btn_pm05_range_month, &UiController::pm05_graph_range_,
+    {{{&objects_t::btn_pm05_range_month, &objects_t::label_btn_pm05_range_month},
+      {&objects_t::btn_pm05_range_year, &objects_t::label_btn_pm05_range_year}},
+     &UiController::pm05_graph_range_,
      &UiController::pm05_graph_mode_, &UiController::set_pm05_info_mode,
      [](InfoSensor s) { return s == INFO_PM05; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM05); }},
-    {&objects_t::btn_pm25_4_range_month, &objects_t::label_btn_pm25_4_range_month,
+    {{{&objects_t::btn_pm25_4_range_month, &objects_t::label_btn_pm25_4_range_month},
+      {&objects_t::btn_pm25_4_range_year, &objects_t::label_btn_pm25_4_range_year}},
      &UiController::pm25_4_graph_range_, &UiController::pm25_4_graph_mode_, &UiController::set_pm25_4_info_mode,
      [](InfoSensor s) { return s == INFO_PM25 || s == INFO_PM4; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM25); }},
-    {&objects_t::btn_pm1_10_range_month, &objects_t::label_btn_pm1_10_range_month,
+    {{{&objects_t::btn_pm1_10_range_month, &objects_t::label_btn_pm1_10_range_month},
+      {&objects_t::btn_pm1_10_range_year, &objects_t::label_btn_pm1_10_range_year}},
      &UiController::pm1_10_graph_range_, &UiController::pm1_10_graph_mode_, &UiController::set_pm1_10_info_mode,
      [](InfoSensor s) { return s == INFO_PM1 || s == INFO_PM10; },
      [](UiController &ui) { ui.select_pm_info(INFO_PM10); }},
-    {&objects_t::btn_co_range_month, &objects_t::label_btn_co_range_month, &UiController::co_graph_range_,
+    {{{&objects_t::btn_co_range_month, &objects_t::label_btn_co_range_month},
+      {&objects_t::btn_co_range_year, &objects_t::label_btn_co_range_year}},
+     &UiController::co_graph_range_,
      &UiController::co_graph_mode_, &UiController::set_co_info_mode,
      [](InfoSensor s) { return s == INFO_CO; },
      [](UiController &ui) { ui.select_pm_info(INFO_CO); }},
-    {&objects_t::btn_pressure_range_month, &objects_t::label_btn_pressure_range_month,
+    {{{&objects_t::btn_pressure_range_month, &objects_t::label_btn_pressure_range_month},
+      {&objects_t::btn_pressure_range_year, &objects_t::label_btn_pressure_range_year}},
      &UiController::pressure_graph_range_, &UiController::pressure_graph_mode_,
      &UiController::set_pressure_info_mode,
      [](InfoSensor s) { return s == INFO_PRESSURE_3H || s == INFO_PRESSURE_24H; },
@@ -96,8 +162,8 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
 };
 const size_t UiController::kRangeGroupCount = sizeof(kRangeGroups) / sizeof(kRangeGroups[0]);
 
-void UiController::on_range_month_event_cb(lv_event_t *e) {
-    if (instance_) instance_->on_long_range_event(e, TEMP_GRAPH_RANGE_MONTH);
+void UiController::on_long_range_event_cb(lv_event_t *e) {
+    if (instance_) instance_->on_long_range_event(e);
 }
 
 void UiController::on_chart_period_prev_event_cb(lv_event_t *e) {
@@ -110,8 +176,8 @@ void UiController::on_chart_period_next_event_cb(lv_event_t *e) {
     }
 }
 
-bool UiController::chart_month_enabled() const {
-    return storage.config().charts.month_enabled;
+bool UiController::long_range_enabled(LongRange range) const {
+    return storage.config().charts.*kLongRangeSpecs[static_cast<size_t>(range)].enabled;
 }
 
 const UiController::RangeGroup *UiController::active_range_group() const {
@@ -121,74 +187,85 @@ const UiController::RangeGroup *UiController::active_range_group() const {
     return nullptr;
 }
 
-bool UiController::period_chart_active() const {
+bool UiController::active_long_range(LongRange &range) const {
     const RangeGroup *group = active_range_group();
-    return group && this->*group->graph_mode && this->*group->range == TEMP_GRAPH_RANGE_MONTH;
+    return group && this->*group->graph_mode && long_range_of(this->*group->range, range);
 }
 
-void UiController::on_long_range_event(lv_event_t *e, TempGraphRange range) {
+void UiController::on_long_range_event(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_VALUE_CHANGED) return;
+    // User data: group index * kLongRangeCount + long range (UiEventBinder).
     const size_t index = reinterpret_cast<uintptr_t>(lv_event_get_user_data(e));
-    if (index >= kRangeGroupCount) {
-        LOGE(kTag, "range button with unknown group %u", static_cast<unsigned>(index));
+    if (index >= kRangeGroupCount * kLongRangeCount) {
+        LOGE(kTag, "range button with unknown index %u", static_cast<unsigned>(index));
         return;
     }
-    const RangeGroup &group = kRangeGroups[index];
+    const RangeGroup &group = kRangeGroups[index / kLongRangeCount];
+    const LongRange range = static_cast<LongRange>(index % kLongRangeCount);
     if (!group.shows(info_sensor)) group.select(*this);
-    this->*group.range = range;
-    open_month_navigator();
+    this->*group.range = kLongRangeSpecs[static_cast<size_t>(range)].graph_range;
+    open_period_navigator(range);
     (this->*group.set_mode)(true);
     update_sensor_info_ui();
 }
 
-void UiController::open_month_navigator() {
-    chart_month_nav_valid_ = LongChartLoad::monthNavigator(longHistory, time(nullptr), chart_month_nav_);
-    if (!chart_month_nav_valid_) return;
+void UiController::open_period_navigator(LongRange range) {
+    const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
+    PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+    nav.valid = LongChartLoad::navigator(spec.load, longHistory, time(nullptr), nav.nav);
     invalidate_active_graph_refresh_cache();
 }
 
 void UiController::step_chart_period(ChartPeriod::Step step) {
-    if (!chart_month_nav_valid_ || !ChartPeriod::step(chart_month_nav_, step)) return;
+    LongRange range = LongRange::Month;
+    if (!active_long_range(range)) return;
+    PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+    if (!nav.valid || !ChartPeriod::step(nav.nav, step)) return;
     invalidate_active_graph_refresh_cache();
     update_sensor_info_ui();
 }
 
-bool UiController::month_bounds(uint32_t &start, uint32_t &end) const {
-    return chart_month_nav_valid_ && LongChartLoad::monthSpan(chart_month_nav_.current, start, end);
+bool UiController::period_bounds(LongRange range, uint32_t &start, uint32_t &end) const {
+    const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+    return nav.valid &&
+           LongChartLoad::span(kLongRangeSpecs[static_cast<size_t>(range)].load, nav.nav.current, start, end);
 }
 
-uint16_t UiController::month_line_points() const {
+uint16_t UiController::period_line_points(LongRange range) const {
     uint32_t start = 0;
     uint32_t end = 0;
-    if (!month_bounds(start, end)) return 0;
-    return static_cast<uint16_t>(LongChartSeries::slotsCovering(start, end, LongChartSeries::kMonthLineSlotSeconds));
+    if (!period_bounds(range, start, end)) return 0;
+    const uint32_t slot = LongChartLoad::lineSlotSeconds(kLongRangeSpecs[static_cast<size_t>(range)].load);
+    return static_cast<uint16_t>(LongChartSeries::slotsCovering(start, end, slot));
 }
 
-UiController::PeriodChartStatus UiController::load_month_chart(int metric_id) {
+UiController::PeriodChartStatus UiController::load_period_chart(LongRange range, int metric_id) {
+    const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
+    const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
     uint32_t start = 0;
     uint32_t end = 0;
-    if (!chart_month_nav_valid_) return PeriodChartStatus::ClockNotSet;
-    if (!month_bounds(start, end)) {
-        LOGE(kTag, "no local bounds for month %ld", static_cast<long>(chart_month_nav_.current));
+    if (!nav.valid) return PeriodChartStatus::ClockNotSet;
+    if (!period_bounds(range, start, end)) {
+        LOGE(kTag, "no local bounds for %s %ld", LongChartLoad::name(spec.load), static_cast<long>(nav.nav.current));
         return PeriodChartStatus::Unreadable;
     }
     const bool gas = metric_id == ChartsHistory::METRIC_OPTIONAL_GAS;
     const uint8_t source = gas ? chartsHistory.optionalGasType() : 0;
-    // The month in progress gains a record every hour; a past month never changes.
+    // The period in progress is read again each hour; a past one never changes.
     const time_t now = time(nullptr);
     const uint32_t hour = (now >= static_cast<time_t>(start) && now < static_cast<time_t>(end))
         ? static_cast<uint32_t>(now / HourlySummary::kHourSeconds)
         : 0U;
     PeriodChartCache &cache = period_chart_;
-    if (cache.loaded && cache.metric == metric_id && cache.source == source &&
-        cache.period == chart_month_nav_.current && cache.hour == hour) {
+    if (cache.loaded && cache.range == range && cache.metric == metric_id && cache.source == source &&
+        cache.period == nav.nav.current && cache.hour == hour) {
         return PeriodChartStatus::Ready;
     }
 
-    // The same read as the web dashboard's Month chart (LongChartLoad).
+    // The same read as the web dashboard's long charts (LongChartLoad).
     LongChartLoad::Chart chart;
-    switch (LongChartLoad::loadMonth(longHistory, LongHistory::ChartCaller::MainLoop, chart_month_nav_.current,
-                                     LongChartLoad::Metric{metric_id, gas, source}, chart)) {
+    switch (LongChartLoad::load(spec.load, longHistory, LongHistory::ChartCaller::MainLoop, nav.nav.current,
+                                LongChartLoad::Metric{metric_id, gas, source}, chart)) {
         case LongChartLoad::Status::Ready:
             break;
         case LongChartLoad::Status::HistoryOff:
@@ -208,9 +285,10 @@ UiController::PeriodChartStatus UiController::load_month_chart(int metric_id) {
     cache.band_spans = std::move(chart.band_spans);
     cache.line_grid = chart.line_grid;
     cache.band_grid = chart.band_grid;
+    cache.range = range;
     cache.metric = metric_id;
     cache.source = source;
-    cache.period = chart_month_nav_.current;
+    cache.period = nav.nav.current;
     cache.hour = hour;
     cache.loaded = true;
     return PeriodChartStatus::Ready;
@@ -219,12 +297,13 @@ UiController::PeriodChartStatus UiController::load_month_chart(int metric_id) {
 UiController::GraphSeriesStats UiController::populate_period_chart_series(lv_obj_t *chart,
                                                                           lv_chart_series_t *series,
                                                                           uint16_t points,
+                                                                          LongRange range,
                                                                           int metric_id,
                                                                           const ChartPlot::Options &options) {
     GraphSeriesStats stats{};
     chart_axis_ = ChartAxis{};
-    chart_axis_.kind = ChartAxis::Kind::Days;
-    const PeriodChartStatus status = load_month_chart(metric_id);
+    chart_axis_.kind = kLongRangeSpecs[static_cast<size_t>(range)].ticks;
+    const PeriodChartStatus status = load_period_chart(range, metric_id);
     switch (status) {
         case PeriodChartStatus::Ready:
             hide_chart_message();
@@ -243,14 +322,14 @@ UiController::GraphSeriesStats UiController::populate_period_chart_series(lv_obj
             break;
         case PeriodChartStatus::Busy:
             // A web operation holds the history for a moment: keep what was
-            // loaded for this month, otherwise try again on the next refresh.
+            // loaded for this period, otherwise try again on the next refresh.
             hide_chart_message();
             break;
     }
     const PeriodChartCache &cache = period_chart_;
-    const bool usable = cache.loaded && cache.metric == metric_id &&
+    const bool usable = cache.loaded && cache.range == range && cache.metric == metric_id &&
                         cache.source == (metric_id == ChartsHistory::METRIC_OPTIONAL_GAS ? chartsHistory.optionalGasType() : 0) &&
-                        cache.period == chart_month_nav_.current &&
+                        cache.period == period_navs_[static_cast<size_t>(range)].nav.current &&
                         (status == PeriodChartStatus::Ready || status == PeriodChartStatus::Busy);
     if (!usable || cache.line.size() != points || points < 2U) {
         hide_chart_band();
@@ -265,9 +344,16 @@ UiController::GraphSeriesStats UiController::populate_period_chart_series(lv_obj
     chart_axis_.valid = true;
     chart_axis_.first = LongChartSeries::slotMiddle(cache.line_grid, 0);
     chart_axis_.last = LongChartSeries::slotMiddle(cache.line_grid, points - 1U);
-    // The band in day-wide steps, flat over each local day.
-    LongChartSeries::plotStepBand(cache.band.data(), cache.band_spans.data(), cache.band.size(), options,
-                                  chart_band_points_, plot);
+    const size_t band_count = cache.band.size();
+    if (kLongRangeSpecs[static_cast<size_t>(range)].step_band) {
+        // Month: the band in day-wide steps, flat over each local day.
+        LongChartSeries::plotStepBand(cache.band.data(), cache.band_spans.data(), band_count, options,
+                                      chart_band_points_, plot);
+    } else {
+        chart_band_points_.resize(band_count);
+        ChartPlot::plotBand(cache.band.data(), band_count, LongChartSeries::slotMiddle(cache.band_grid, 0),
+                            cache.band_grid.slot_seconds, options, chart_band_points_.data(), plot);
+    }
     show_chart_band(chart, chart_axis_.first, chart_axis_.last);
 
     stats.has_values = plot.has_values;
@@ -308,23 +394,27 @@ void UiController::hide_chart_message() {
 }
 
 void UiController::sync_long_range_buttons() {
-    const bool month_enabled = chart_month_enabled();
-    for (size_t i = 0; i < kRangeGroupCount; ++i) {
-        const RangeGroup &group = kRangeGroups[i];
-        if (!month_enabled && this->*group.range == TEMP_GRAPH_RANGE_MONTH) {
-            // Turned off while on show: back to the default range.
-            this->*group.range = TEMP_GRAPH_RANGE_3H;
-            invalidate_active_graph_refresh_cache();
-        }
-        lv_obj_t *button = objects.*group.month_button;
-        if (!button) continue;
-        lv_obj_add_flag(button, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CHECKABLE));
-        lv_obj_set_ext_click_area(button, kRangeButtonClickArea);
-        set_visible(button, month_enabled);
-        if (this->*group.range == TEMP_GRAPH_RANGE_MONTH) {
-            lv_obj_add_state(button, LV_STATE_CHECKED);
-        } else {
-            lv_obj_clear_state(button, LV_STATE_CHECKED);
+    for (size_t r = 0; r < kLongRangeCount; ++r) {
+        const LongRange range = static_cast<LongRange>(r);
+        const TempGraphRange graph_range = kLongRangeSpecs[r].graph_range;
+        const bool enabled = long_range_enabled(range);
+        for (size_t i = 0; i < kRangeGroupCount; ++i) {
+            const RangeGroup &group = kRangeGroups[i];
+            if (!enabled && this->*group.range == graph_range) {
+                // Turned off while on show: back to the default range.
+                this->*group.range = TEMP_GRAPH_RANGE_3H;
+                invalidate_active_graph_refresh_cache();
+            }
+            lv_obj_t *button = objects.*group.long_buttons[r].button;
+            if (!button) continue;
+            lv_obj_add_flag(button, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CHECKABLE));
+            lv_obj_set_ext_click_area(button, kRangeButtonClickArea);
+            set_visible(button, enabled);
+            if (this->*group.range == graph_range) {
+                lv_obj_add_state(button, LV_STATE_CHECKED);
+            } else {
+                lv_obj_clear_state(button, LV_STATE_CHECKED);
+            }
         }
     }
 }
@@ -332,7 +422,8 @@ void UiController::sync_long_range_buttons() {
 void UiController::sync_chart_period_header() {
     const bool pressure_overlay = (info_sensor == INFO_PRESSURE_3H || info_sensor == INFO_PRESSURE_24H) &&
                                   pressure_altitude_overlay_open_;
-    const bool show = period_chart_active() && !pressure_overlay;
+    LongRange range = LongRange::Month;
+    const bool show = active_long_range(range) && !pressure_overlay;
     if (!show) {
         hide_chart_message();
         set_visible(objects.btn_chart_period_prev, false);
@@ -367,36 +458,42 @@ void UiController::sync_chart_period_header() {
     lv_obj_set_pos(chart_period_title_, left, lv_obj_get_y(title));
     lv_obj_set_width(chart_period_title_, lv_obj_get_x(next) - left);
 
-    const bool clock_set = chart_month_nav_valid_;
+    const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
+    const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+    const bool clock_set = nav.valid;
     char text[kPeriodTitleCapacity];
     if (!clock_set) {
-        safe_label_set_text(chart_period_title_, UiText::LabelChartRangeMonth());
-    } else if (ChartPeriod::formatTitle(UiText::LabelChartPeriodTitle(),
-                                        UiText::MonthName(ChartPeriod::monthOfYear(chart_month_nav_.current)),
-                                        ChartPeriod::monthYear(chart_month_nav_.current), text, sizeof(text))) {
+        safe_label_set_text(chart_period_title_, spec.button_text());
+    } else if (spec.title(nav.nav.current, text, sizeof(text))) {
         safe_label_set_text(chart_period_title_, text);
     } else {
-        LOGE(kTag, "chart period title template is invalid for this language");
+        LOGE(kTag, "%s title does not fit or its template is invalid for this language",
+             LongChartLoad::name(spec.load));
         safe_label_set_text(chart_period_title_, "");
     }
     set_visible(title, false);
     lv_obj_clear_flag(chart_period_title_, LV_OBJ_FLAG_HIDDEN);
-    set_visible(prev, clock_set && ChartPeriod::canStep(chart_month_nav_, ChartPeriod::Step::Back));
-    set_visible(next, clock_set && ChartPeriod::canStep(chart_month_nav_, ChartPeriod::Step::Forward));
+    set_visible(prev, clock_set && ChartPeriod::canStep(nav.nav, ChartPeriod::Step::Back));
+    set_visible(next, clock_set && ChartPeriod::canStep(nav.nav, ChartPeriod::Step::Forward));
     lv_obj_move_foreground(prev);
     lv_obj_move_foreground(next);
 }
 
 void UiController::update_long_range_texts() {
-    for (size_t i = 0; i < kRangeGroupCount; ++i) {
-        lv_obj_t *label = objects.*kRangeGroups[i].month_label;
-        if (label) safe_label_set_text_static(label, UiText::LabelChartRangeMonth());
+    for (size_t r = 0; r < kLongRangeCount; ++r) {
+        for (size_t i = 0; i < kRangeGroupCount; ++i) {
+            lv_obj_t *label = objects.*kRangeGroups[i].long_buttons[r].label;
+            if (label) safe_label_set_text_static(label, kLongRangeSpecs[r].button_text());
+        }
     }
 }
 
-bool UiController::format_day_tick(int64_t epoch, char *buf, size_t len) const {
+bool UiController::format_period_tick(int64_t epoch, char *buf, size_t len) const {
     const time_t t = static_cast<time_t>(epoch);
     struct tm local {};
     if (!localtime_r(&t, &local)) return false;
-    return snprintf(buf, len, "%d", local.tm_mday) > 0;
+    const int written = (chart_axis_.kind == ChartAxis::Kind::Months)
+        ? snprintf(buf, len, "%s", UiText::MonthShortName(local.tm_mon + 1))
+        : snprintf(buf, len, "%d", local.tm_mday);
+    return written > 0 && static_cast<size_t>(written) < len;
 }
