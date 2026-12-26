@@ -6,12 +6,17 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include "config/AppConfig.h"
 
 namespace UiStrings {
 
 using Language = Config::Language;
+
+// Buffer for LabelAboutTextFormat with the version filled in. UiStrings.cpp
+// fails to compile if any language's text with the longest version won't fit.
+constexpr size_t kAboutTextSize = 256;
 
 enum class TextId : uint16_t {
 #define UI_STR_ID(name) name,

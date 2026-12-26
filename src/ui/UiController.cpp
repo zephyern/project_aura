@@ -7,6 +7,7 @@
 #include "ui/UiController.h"
 #include "ui/BootDiagPolicy.h"
 #include "ui/UiLocalization.h"
+#include "ui/VersionLabelLayout.h"
 #include "ui/UiRenderLoop.h"
 #include "ui/UiScreenFlow.h"
 #include "ui/UiText.h"
@@ -943,6 +944,7 @@ bool UiController::begin() {
         return false;
     }
     ui_init();
+    VersionLabelLayout::apply();
     themeManager.initAfterUi(storage, night_mode, datetime_ui_dirty);
     if (night_mode) {
         night_mode_on_enter();
@@ -951,7 +953,7 @@ bool UiController::begin() {
     display_thresholds_revision_ = displayThresholds.revision();
     sync_display_threshold_labels();
     if (objects.label_boot_ver) {
-        char version_text[32];
+        char version_text[AppVersion::kVersionLabelSize];
         snprintf(version_text, sizeof(version_text), "v%s", AppVersion::displayVersion());
         safe_label_set_text(objects.label_boot_ver, version_text);
     }
