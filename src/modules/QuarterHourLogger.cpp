@@ -3,6 +3,8 @@
 
 #include "modules/QuarterHourLogger.h"
 
+#include <Arduino.h>
+
 #include "config/AppConfig.h"
 #include "core/LocalDate.h"
 #include "core/Logger.h"
@@ -25,6 +27,9 @@ void QuarterHourLogger::setEnabled(bool enabled) {
     enabled_ = enabled;
     open_ = false;
     prepared_ = false;
+    retry_pending_ = false;
+    waiting_head_ = 0;
+    waiting_count_ = 0;
     closed_start_ = 0;
     status_ = Status{};
     status_.state = enabled ? State::NoCard : State::Off;
@@ -44,6 +49,8 @@ void QuarterHourLogger::fail(DailyStorageFailureKind kind) {
     status_.failure_kind = kind;
     // A failed append may have left part of a row: repair before the next one.
     prepared_ = false;
+    retry_pending_ = true;
+    failed_at_ms_ = millis();
 }
 
 bool QuarterHourLogger::prepare() {
@@ -83,25 +90,30 @@ bool QuarterHourLogger::prepare() {
     status_.failure_kind = DailyStorageFailureKind::None;
     status_.state = State::Recording;
     prepared_ = true;
+    retry_pending_ = false;
     return true;
 }
 
 void QuarterHourLogger::poll(time_t now, bool time_trusted) {
     if (!enabled_) return;
     if (!storage_.isReady()) {
-        // Another card may be inserted: prepare it from scratch.
+        // Another card may be inserted: prepare it from scratch, at once. The
+        // waiting rows stay and go to it.
         prepared_ = false;
+        retry_pending_ = false;
         open_ = false;
         closed_start_ = 0;
         status_.state = State::NoCard;
         return;
     }
-    if (!prepared_ && !prepare()) return;
     if (open_ && time_trusted && now > Config::TIME_VALID_EPOCH &&
         static_cast<uint64_t>(now) >=
             static_cast<uint64_t>(quarter_.start_epoch) + kQuarter + kCloseGraceSeconds) {
         closeQuarter();
     }
+    if (retry_pending_ && static_cast<uint32_t>(millis() - failed_at_ms_) < kRetryMs) return;
+    if (!prepared_ && !prepare()) return;
+    writeWaiting();
 }
 
 void QuarterHourLogger::openQuarter(uint32_t start) {
@@ -111,7 +123,8 @@ void QuarterHourLogger::openQuarter(uint32_t start) {
 }
 
 void QuarterHourLogger::onInterval(const ChartsHistory::CompletedInterval &interval) {
-    if (!enabled_ || !prepared_) return;
+    // While a failed write waits for its retry, quarters keep being collected.
+    if (!enabled_ || (!prepared_ && !retry_pending_)) return;
     const ChartsHistory::Entry &e = interval.entry;
     const uint32_t start = e.start_epoch - e.start_epoch % kQuarter;
     // A late interval of a quarter already written (or closed by poll()).
@@ -173,52 +186,104 @@ void QuarterHourLogger::closeQuarter() {
     bool any = false;
     for (const HistoryAggregate &a : quarter_.metrics) any = any || !a.empty();
     if (!any) return; // a quarter without data gets no row
+    enqueue(quarter_);
+    // While a retry is pending the row waits for it (poll()).
+    if (prepared_ && !retry_pending_) writeWaiting();
+}
 
-    const ForwardOnlyGuard::Decision d =
-        ForwardOnlyGuard::accept(status_.last_epoch, quarter_.start_epoch);
+void QuarterHourLogger::recordLost(uint32_t start) {
+    ++status_.rows_lost;
+    if (status_.lost_first_epoch == 0 || start < status_.lost_first_epoch) status_.lost_first_epoch = start;
+    if (start > status_.lost_last_epoch) status_.lost_last_epoch = start;
+}
+
+void QuarterHourLogger::dropWaitingHead() {
+    waiting_head_ = static_cast<uint8_t>((waiting_head_ + 1) % kMaxWaitingRows);
+    --waiting_count_;
+}
+
+void QuarterHourLogger::enqueue(const QuarterHourRow::Row &row) {
+    if (waiting_count_ == kMaxWaitingRows) {
+        const uint32_t lost = waiting_[waiting_head_].start_epoch;
+        recordLost(lost);
+        dropWaitingHead();
+        LOGE(kTag, "SD card error: %u quarters waiting to be written; quarter %u lost",
+             static_cast<unsigned>(kMaxWaitingRows), static_cast<unsigned>(lost));
+    }
+    waiting_[(waiting_head_ + waiting_count_) % kMaxWaitingRows] = row;
+    ++waiting_count_;
+}
+
+void QuarterHourLogger::writeWaiting() {
+    while (waiting_count_ != 0 && prepared_) {
+        const QuarterHourRow::Row &row = waiting_[waiting_head_];
+        switch (writeRow(row)) {
+            case WriteOutcome::Written:
+                for (const RowListenerSlot &slot : row_listeners_) {
+                    if (slot.fn) slot.fn(row, slot.context);
+                }
+                dropWaitingHead();
+                break;
+            case WriteOutcome::Refused:
+                dropWaitingHead();
+                break;
+            case WriteOutcome::Unwritable:
+                recordLost(row.start_epoch);
+                dropWaitingHead();
+                break;
+            case WriteOutcome::Failed:
+                LOGW(kTag, "quarter %u not written; %u quarters wait for the retry in %u s",
+                     static_cast<unsigned>(row.start_epoch), static_cast<unsigned>(waiting_count_),
+                     static_cast<unsigned>(kRetryMs / 1000));
+                return;
+        }
+    }
+}
+
+QuarterHourLogger::WriteOutcome QuarterHourLogger::writeRow(const QuarterHourRow::Row &row) {
+    const ForwardOnlyGuard::Decision d = ForwardOnlyGuard::accept(status_.last_epoch, row.start_epoch);
     if (d.verdict == ForwardOnlyGuard::Verdict::ClockBehind) {
         ++status_.quarters_refused;
         status_.state = State::ClockBehind;
         LOGW(kTag, "quarter %u not after the last row %u: clock behind, not recorded",
-             static_cast<unsigned>(quarter_.start_epoch), static_cast<unsigned>(d.last_epoch));
-        return;
+             static_cast<unsigned>(row.start_epoch), static_cast<unsigned>(d.last_epoch));
+        return WriteOutcome::Refused;
     }
     uint32_t day = 0;
     char path[LongHistoryFiles::kPathCapacity];
-    if (!LocalDate::utcDayKey(quarter_.start_epoch, day) || !LongHistoryFiles::quarterFilePath(day, path)) {
-        LOGE(kTag, "quarter %u has no valid UTC date; not recorded",
-             static_cast<unsigned>(quarter_.start_epoch));
-        fail(DailyStorageFailureKind::Invalid);
-        return;
+    if (!LocalDate::utcDayKey(row.start_epoch, day) || !LongHistoryFiles::quarterFilePath(day, path)) {
+        LOGE(kTag, "quarter %u has no valid UTC date; lost", static_cast<unsigned>(row.start_epoch));
+        status_.state = State::WriteError;
+        status_.failure_kind = DailyStorageFailureKind::Invalid;
+        return WriteOutcome::Unwritable;
     }
     String text;
     bool exists = false;
     size_t size = 0;
     if (!storage_.fileInfo(path, exists, size)) {
         fail(storage_.lastFailureKind());
-        return;
+        return WriteOutcome::Failed;
     }
     if (!exists || size == 0) QuarterHourRow::appendHeader(text);
-    const QuarterHourRow::EncodeResult encoded = QuarterHourRow::appendRow(quarter_, text);
+    const QuarterHourRow::EncodeResult encoded = QuarterHourRow::appendRow(row, text);
     if (encoded != QuarterHourRow::EncodeResult::Ok) {
-        LOGE(kTag, "quarter %u could not be encoded (%u); not recorded",
-             static_cast<unsigned>(quarter_.start_epoch), static_cast<unsigned>(encoded));
-        fail(DailyStorageFailureKind::Invalid);
-        return;
+        LOGE(kTag, "quarter %u could not be encoded (%u); lost", static_cast<unsigned>(row.start_epoch),
+             static_cast<unsigned>(encoded));
+        status_.state = State::WriteError;
+        status_.failure_kind = DailyStorageFailureKind::Invalid;
+        return WriteOutcome::Unwritable;
     }
     if (!storage_.appendText(path, text.c_str())) {
-        LOGW(kTag, "append to %s failed; quarter %u lost", path,
-             static_cast<unsigned>(quarter_.start_epoch));
+        LOGW(kTag, "append to %s failed; quarter %u kept for the retry", path,
+             static_cast<unsigned>(row.start_epoch));
         fail(storage_.lastFailureKind());
-        return;
+        return WriteOutcome::Failed;
     }
-    status_.last_epoch = quarter_.start_epoch;
+    status_.last_epoch = row.start_epoch;
     status_.failure_kind = DailyStorageFailureKind::None;
     status_.state = State::Recording;
     ++status_.rows_written;
-    for (const RowListenerSlot &slot : row_listeners_) {
-        if (slot.fn) slot.fn(quarter_, slot.context);
-    }
+    return WriteOutcome::Written;
 }
 
 bool QuarterHourLogger::addRowListener(RowListener listener, void *context) {

@@ -340,12 +340,27 @@ void LongHistory::enforceSpace(time_t now, const Space &space) {
         }
         stopped_.store(stop);
     }
-    publishHealth(status);
+    // Lost 15-minute rows are shown after the card-full action has acted on
+    // the verdict above.
+    const QuarterHourLogger::Status q = logger_.status();
+    publishHealth(StorageHealth::withLostRows(status, q.lost_first_epoch, q.lost_last_epoch));
 }
 
-void LongHistory::publishHealth(const StorageHealth::Status &status) { health_.store(packHealth(status)); }
+void LongHistory::publishHealth(const StorageHealth::Status &status) {
+    // The lost span first: a reader that sees RowsLost finds its span.
+    lost_first_.store(status.lost_first_epoch);
+    lost_last_.store(status.lost_last_epoch);
+    health_.store(packHealth(status));
+}
 
-StorageHealth::Status LongHistory::health() const { return unpackHealth(health_.load()); }
+StorageHealth::Status LongHistory::health() const {
+    StorageHealth::Status s = unpackHealth(health_.load());
+    if (s.kind == StorageHealth::Kind::RowsLost) {
+        s.lost_first_epoch = lost_first_.load();
+        s.lost_last_epoch = lost_last_.load();
+    }
+    return s;
+}
 
 bool LongHistory::firstDailyRecord(QuarterHourRow::SpanRow &row) const {
     std::vector<uint32_t> years;

@@ -516,6 +516,7 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .info-val { color: #f9fafb; text-align: right; font-weight: 500; }
     .info-val.ok { color: #4ade80; }
     .info-val.err { color: #f87171; }
+    .info-val.warn { color: #fcd34d; }
     .sys-btn-row { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
     .sys-btn-row .btn,
     .sys-btn-row .link-btn { width: 100%; justify-content: center; }
@@ -759,6 +760,7 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
           <div class="sg-title">SD History</div>
           <div class="info-rows">
             <div class="info-row"><span class="info-key">Card</span><span class="info-val" id="sd-status">--</span></div>
+            <div class="info-row" id="sd-history-log-row" hidden><span class="info-key">History log</span><span class="info-val" id="sd-history-log">--</span></div>
             <div class="info-row"><span class="info-key">Card size</span><span class="info-val" id="sd-capacity">--</span></div>
             <div class="info-row"><span class="info-key">Free space</span><span class="info-val" id="sd-free-space">--</span></div>
             <div class="info-row"><span class="info-key">Current day</span><span class="info-val" id="sd-day">--</span></div>
@@ -2406,6 +2408,17 @@ function formatSdRuntimeError(sd) {
   return [where, cause].filter(Boolean).join(' - ') || 'Unknown SD error';
 }
 
+// The long-term history log's storage line, worded as on the device's alert
+// bar; shown only while the log runs (payload.long_history present).
+function renderSdHistoryLog(payload) {
+  const row = document.getElementById('sd-history-log-row');
+  const storage = payload && payload.long_history && payload.long_history.storage;
+  if (row) row.hidden = !storage;
+  if (!storage) return;
+  const level = storage.level === 'error' ? 'err' : (storage.level === 'warn' ? 'warn' : 'ok');
+  setInfoValue('sd-history-log', String(storage.text || ''), level);
+}
+
 function renderSdHistoryStatus(payload) {
   const sd = (payload && payload.sd) || {};
   const daily = (payload && payload.daily) || {};
@@ -2454,6 +2467,7 @@ function renderSdHistoryStatus(payload) {
   }
 
   setInfoValue('sd-status', statusText, statusClass);
+  renderSdHistoryLog(payload);
   setInfoValue('sd-capacity', mounted ? formatBytes(Number(sd.card_size_bytes || 0)) : '--');
   setInfoValue('sd-free-space', mounted ? formatBytes(Number(sd.filesystem_free_bytes || 0)) : '--');
   setInfoValue('sd-day', formatDayKey(Number(daily.current_day || 0)));

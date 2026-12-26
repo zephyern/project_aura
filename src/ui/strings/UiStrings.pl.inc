@@ -433,3 +433,4 @@
     "Klucz i miejsce pogody: na stronie WWW.",
     "Najpierw potrzebna jest karta SD. Włóż ją i spróbuj ponownie.",
     "Historia jest zajęta. Spróbuj ponownie za chwilę.",
+    "Błąd karty SD – historia %s–%s utracona",

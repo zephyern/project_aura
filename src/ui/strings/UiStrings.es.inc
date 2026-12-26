@@ -433,3 +433,4 @@
     "Clave y lugar del tiempo: en la página web.",
     "Primero se necesita una tarjeta SD. Insértela y vuelva a intentarlo.",
     "El historial está ocupado. Inténtelo de nuevo en un momento.",
+    "Error tarjeta SD – historial %s–%s perdido",
