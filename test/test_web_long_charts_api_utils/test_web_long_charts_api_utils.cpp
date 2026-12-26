@@ -43,10 +43,15 @@ void test_parse_accepts_month_metric_and_period() {
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_TRUE(r.request.latest);
     TEST_ASSERT_EQUAL_INT(ChartsHistory::METRIC_PM4, r.request.metric->metric);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Month), static_cast<int>(r.request.range));
+    r = WebLongChartsApiUtils::parseRequest("year", "temperature", "2026");
+    TEST_ASSERT_TRUE(r.ok);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Year), static_cast<int>(r.request.range));
+    TEST_ASSERT_EQUAL_INT32(2026, r.request.period);
 }
 
 void test_parse_refuses_bad_arguments() {
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("year", "co2", "1").ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("week", "co2", "1").ok);
     TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "dust", "1").ok);
     TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "").ok);
     TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "-3").ok);
@@ -70,7 +75,11 @@ void test_failures_carry_the_device_messages() {
     TEST_ASSERT_EQUAL_STRING("History could not be read", bad.message);
     TEST_ASSERT_EQUAL_STRING("busy", WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::Busy).status);
     TEST_ASSERT_EQUAL_STRING("Clock not set", WebLongChartsApiUtils::clockNotSet().message);
-    TEST_ASSERT_EQUAL_INT(404, WebLongChartsApiUtils::monthOff().http_status);
+    TEST_ASSERT_EQUAL_INT(404, WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Month).http_status);
+    TEST_ASSERT_EQUAL_STRING("month_off", WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Month).status);
+    TEST_ASSERT_EQUAL_STRING("year_off", WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Year).status);
+    TEST_ASSERT_EQUAL_STRING("No such year in the long-term history",
+                             WebLongChartsApiUtils::noSuchPeriod(LongChartLoad::Range::Year).message);
     UiStrings::setLanguage(UiStrings::Language::EN);
 
     ArduinoJson::JsonDocument doc;
@@ -89,8 +98,9 @@ void test_month_json_has_line_band_and_gaps() {
     TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("optional_gas", spec));
     const int32_t period = ChartPeriod::monthIndex(2026, 12);
     ArduinoJson::JsonDocument doc;
-    WebLongChartsApiUtils::fillMonthJson(doc.to<ArduinoJson::JsonObject>(), *spec, "ppb", 1000.0f, period,
-                                         WebLongChartsApiUtils::Periods{period - 1, period}, twoSlotChart());
+    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Month, *spec,
+                                         "ppb", 1000.0f, period, WebLongChartsApiUtils::Periods{period - 1, period},
+                                         twoSlotChart());
     TEST_ASSERT_TRUE(doc["success"].as<bool>());
     TEST_ASSERT_EQUAL_STRING("month", doc["range"].as<const char *>());
     TEST_ASSERT_EQUAL_STRING("optional_gas", doc["metric"].as<const char *>());
@@ -109,11 +119,26 @@ void test_month_json_has_line_band_and_gaps() {
     TEST_ASSERT_TRUE(doc["band"]["span_start"][1].isNull());
 }
 
+void test_year_json_names_the_year() {
+    const WebChartsUtils::ChartMetricSpec *spec = nullptr;
+    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("temperature", spec));
+    ArduinoJson::JsonDocument doc;
+    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Year, *spec,
+                                         "C", 1.0f, 2026, WebLongChartsApiUtils::Periods{2025, 2026},
+                                         twoSlotChart());
+    TEST_ASSERT_EQUAL_STRING("year", doc["range"].as<const char *>());
+    TEST_ASSERT_EQUAL_INT32(2026, doc["period"].as<int32_t>());
+    TEST_ASSERT_EQUAL_INT32(2026, doc["year"].as<int32_t>());
+    TEST_ASSERT_TRUE(doc["month"].isNull());
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, doc["line"]["mean"][0].as<float>());
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_parse_accepts_month_metric_and_period);
     RUN_TEST(test_parse_refuses_bad_arguments);
     RUN_TEST(test_failures_carry_the_device_messages);
     RUN_TEST(test_month_json_has_line_band_and_gaps);
+    RUN_TEST(test_year_json_names_the_year);
     return UNITY_END();
 }

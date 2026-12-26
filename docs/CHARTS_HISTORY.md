@@ -293,4 +293,20 @@ Host tests: `test/test_long_chart_series` (every day of a year with both dayligh
 changes gets its own slot); `dailyChart` itself is tested with Month in
 `test/test_long_history`.
 
+### Year on the web dashboard
+
+The Charts tab follows `year_enabled` the same way: while it is on, a **Year** button
+follows Month (or 24h when Month is off); with it off the page is what it was before.
+The route is the Month one with `range=year` and `period` a year (`2026`) or `latest`; the
+answer has the same fields, with `year` and without `month`, a line and band of one slot
+per day, and `year_off` (404, "The Year chart is off (Device Charts settings)") and
+`no_period` ("No such year in the long-term history") for its own failures. The page
+draws one point per day with the band joined like the line, as on the device, the year
+between ‹ and ›, and day names like "Mar 5" in the tooltip. Keeping, re-reading and the
+messages work as for Month.
+
+Tests: `scripts/tests/dashboard-chart-month.test.mjs` (the Year button and its order, a
+year's points and band, the header), `test/test_web_long_charts_api_utils` (the year
+request and JSON) and `test/test_long_history` (a year read for both callers).
+
 Not verified on hardware: the look of the Year button and month labels on the real panels.

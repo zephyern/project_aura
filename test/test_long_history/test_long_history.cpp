@@ -420,6 +420,37 @@ void test_month_navigator_runs_from_the_first_record_to_now() {
     TEST_ASSERT_FALSE(LongChartLoad::navigator(LongChartLoad::Range::Month, rig.history, 1000, nav));
 }
 
+// The Year view as the device and the web dashboard load it: one daily read
+// feeds a line and a band of one point per local day.
+void test_year_reads_one_point_per_day_from_the_daily_records() {
+    writeQuarters(kNov1Local, kNov1Local + 49 * kH + 6 * kH, &localDayOfMonth);
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(kNov1Local + 49 * kH + 6 * kH), true, LongHistory::Space{});
+    ChartPeriod::Navigator nav;
+    const time_t january = static_cast<time_t>(kNov1Local) + static_cast<time_t>(70) * 86400;
+    TEST_ASSERT_TRUE(LongChartLoad::navigator(LongChartLoad::Range::Year, rig.history, january, nav));
+    TEST_ASSERT_EQUAL_INT32(2026, nav.oldest);
+    TEST_ASSERT_EQUAL_INT32(2027, nav.latest);
+    const LongHistory::ChartCaller callers[] = {LongHistory::ChartCaller::MainLoop, LongHistory::ChartCaller::Web};
+    for (LongHistory::ChartCaller caller : callers) {
+        LongChartLoad::Chart chart;
+        TEST_ASSERT_EQUAL(static_cast<int>(LongChartLoad::Status::Ready),
+                          static_cast<int>(LongChartLoad::load(LongChartLoad::Range::Year, rig.history, caller, 2026,
+                                                               LongChartLoad::Metric{TEMP, false, 0}, chart)));
+        TEST_ASSERT_EQUAL_UINT32(86400, chart.line_grid.slot_seconds);
+        TEST_ASSERT_EQUAL_UINT32(365, chart.line.size());
+        TEST_ASSERT_EQUAL_UINT32(365, chart.band.size());
+        // Nov 1 is day 305 of 2026 (slot 304); Nov 3 is the day in progress.
+        for (uint32_t day = 0; day < 3; ++day) {
+            TEST_ASSERT_TRUE(chart.line[304 + day].valid);
+            TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(day + 1), chart.line[304 + day].mean);
+            TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(day + 1), chart.band[304 + day].low);
+        }
+        TEST_ASSERT_FALSE(chart.line[303].valid);
+        TEST_ASSERT_FALSE(chart.line[307].valid);
+    }
+}
+
 void test_chart_reads_refused_when_off() {
     Rig rig;
     rig.history.setEnabled(false);
@@ -568,6 +599,7 @@ int main(int, char **) {
     RUN_TEST(test_daily_chart_reads_the_local_days_and_the_day_in_progress);
     RUN_TEST(test_month_line_reads_hourly_records_and_band_reads_daily_records);
     RUN_TEST(test_month_navigator_runs_from_the_first_record_to_now);
+    RUN_TEST(test_year_reads_one_point_per_day_from_the_daily_records);
     RUN_TEST(test_month_load_reports_off_and_no_card);
     RUN_TEST(test_chart_reads_refused_when_off);
     RUN_TEST(test_chart_reads_without_a_card_say_no_card);
