@@ -5,6 +5,7 @@
 
 #include <ArduinoJson.h>
 
+#include "modules/FeatureSettings.h"
 #include "modules/StorageManager.h"
 #include "web/WebChartsSettingsApiUtils.h"
 #include "web/WebResponseUtils.h"
@@ -65,7 +66,7 @@ void handlePost(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         send_error(*server, 400, parsed.error_message.c_str());
         return;
     }
-    if (!context.storage->saveChartsSettings(parsed.values)) {
+    if (!FeatureSettings::saveCharts(*context.storage, parsed.values)) {
         send_error(*server, 500, "Failed to save chart settings");
         return;
     }

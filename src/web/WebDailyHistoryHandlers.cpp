@@ -13,6 +13,7 @@
 #include "core/Logger.h"
 #include "core/LocalDate.h"
 #include "modules/DailyExtremaHistory.h"
+#include "modules/FeatureSettings.h"
 #include "modules/LongHistory.h"
 #include "modules/LongHistoryFiles.h"
 #include "modules/SdCardManager.h"
@@ -639,7 +640,7 @@ void fill_history_settings(ArduinoJson::JsonObject root, const WebHandlerContext
     root["full_action"] = StorageHealth::fullActionName(cfg.history_full_action);
     // The log is started or stopped only at boot.
     root["log_running"] = long_history_on(context);
-    root["restart_required"] = cfg.history_log_enabled != long_history_on(context);
+    root["restart_required"] = FeatureSettings::historyRestartRequired(cfg, long_history_on(context));
 }
 
 } // namespace
@@ -695,11 +696,11 @@ void handleSettingsPost(WebHandlerContext &context, bool ota_busy, const char *o
         send_error(*server, 400, "full_action must be auto_delete or stop_recording");
         return;
     }
-    if (!context.storage->saveHistorySettings(obj["log_enabled"].as<bool>(), action)) {
+    if (!FeatureSettings::saveHistory(*context.storage, context.long_history, obj["log_enabled"].as<bool>(),
+                                      action)) {
         send_error(*server, 500, "Failed to save history settings");
         return;
     }
-    if (long_history_on(context)) context.long_history->setFullAction(action); // live
     ArduinoJson::JsonDocument doc;
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
     root["success"] = true;

@@ -6,6 +6,7 @@
 #include <ArduinoJson.h>
 #include <string.h>
 
+#include "modules/FeatureSettings.h"
 #include "modules/StorageManager.h"
 #include "modules/WeatherApi.h"
 #include "modules/WeatherManager.h"
@@ -74,12 +75,6 @@ const char *status_text(WeatherApi::Status status) {
         case WeatherApi::Status::MissingField: return "Weather service error";
     }
     return "Weather service error";
-}
-
-void apply_to_manager(WebHandlerContext &context) {
-    const Config::StoredConfig &cfg = context.storage->config();
-    context.weather->configure(cfg.weather_enabled, cfg.weather_api_key, cfg.weather_location_set,
-                               cfg.weather_lat, cfg.weather_lon);
 }
 
 void fill_settings(ArduinoJson::JsonObject root, const WebHandlerContext &context) {
@@ -176,12 +171,11 @@ void handleSettingsPost(WebHandlerContext &context, bool ota_busy, const char *o
             return;
         }
     }
-    if (!context.storage->saveWeatherSettings(obj["enabled"].as<bool>(), replace_key ? &new_key : nullptr,
-                                              set_location ? &location : nullptr)) {
+    if (!FeatureSettings::saveWeather(*context.storage, *context.weather, obj["enabled"].as<bool>(),
+                                      replace_key ? &new_key : nullptr, set_location ? &location : nullptr)) {
         send_error(server, 500, "Failed to save weather settings");
         return;
     }
-    apply_to_manager(context);
     ArduinoJson::JsonDocument doc;
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
     root["success"] = true;
