@@ -20,6 +20,8 @@
 #include "modules/LongHistory.h"
 #include "modules/LongHistoryFiles.h"
 #include "modules/SdCardManager.h"
+#include "ui/ChartPeriod.h"
+#include "ui/LongChartSeries.h"
 
 namespace {
 
@@ -40,26 +42,28 @@ constexpr int PRESSURE = ChartsHistory::METRIC_PRESSURE;
 
 SdTempRoot *g_root = nullptr;
 
-QuarterHourRow::Row quarter(uint32_t start) {
+QuarterHourRow::Row quarter(uint32_t start, float value = 20.0f) {
     QuarterHourRow::Row r;
     r.start_epoch = start;
     HistoryAggregate &a = r.metrics[TEMP];
     a.count = 3;
-    a.sum = 60.0;
-    a.min = 20.0f;
-    a.max = 20.0f;
+    a.sum = 3.0 * value;
+    a.min = value;
+    a.max = value;
     a.min_epoch = start;
     a.max_epoch = start;
     return r;
 }
 
-// 15-minute files with a row every quarter in [from, to).
-void writeQuarters(uint32_t from, uint32_t to) {
+// 15-minute files with a row every quarter in [from, to), each reading
+// `value_at(start)` (20 when null).
+void writeQuarters(uint32_t from, uint32_t to, float (*value_at)(uint32_t) = nullptr) {
     for (uint32_t day = from - from % 86400; day < to; day += 86400) {
         String text;
         QuarterHourRow::appendHeader(text);
         for (uint32_t t = std::max(day, from); t < std::min(day + 86400, to); t += kQ) {
-            TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::appendRow(quarter(t), text)));
+            const float value = value_at ? value_at(t) : 20.0f;
+            TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::appendRow(quarter(t, value), text)));
         }
         uint32_t key = 0;
         char path[LongHistoryFiles::kPathCapacity];
@@ -277,6 +281,152 @@ void test_clear_today_cuts_only_today_across_two_utc_files() {
     TEST_ASSERT_FALSE(rig.history.currentDay(key, samples)); // today is empty again
 }
 
+std::vector<QuarterHourRow::SpanRow> g_chart;
+void collectChart(const QuarterHourRow::SpanRow &row, void *) { g_chart.push_back(row); }
+
+void test_hourly_chart_reads_the_range_and_the_hour_in_progress() {
+    writeQuarters(kNov8, kNov10 + 6 * kH);
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(kNov10 + 6 * kH), true, LongHistory::Space{});
+    g_chart.clear();
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::Read),
+                      static_cast<int>(rig.history.hourlyChart(kNov9, kNov10, &collectChart, nullptr)));
+    TEST_ASSERT_EQUAL_UINT32(24, g_chart.size());
+    for (size_t i = 0; i < g_chart.size(); ++i) {
+        TEST_ASSERT_EQUAL_UINT32(kNov9 + i * kH, g_chart[i].start_epoch);
+        TEST_ASSERT_EQUAL_UINT32(12, g_chart[i].metrics[TEMP].count);
+    }
+    // Today: the closed hours plus the one still open, each exactly once.
+    g_chart.clear();
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::Read),
+                      static_cast<int>(rig.history.hourlyChart(kNov10, kNov10 + 24 * kH, &collectChart, nullptr)));
+    TEST_ASSERT_EQUAL_UINT32(6, g_chart.size());
+    TEST_ASSERT_EQUAL_UINT32(kNov10 + 5 * kH, g_chart.back().start_epoch);
+    uint32_t first = 0;
+    TEST_ASSERT_TRUE(rig.history.firstDayKey(first));
+    TEST_ASSERT_EQUAL_UINT32(20261107, first);
+}
+
+void test_daily_chart_reads_the_local_days_and_the_day_in_progress() {
+    writeQuarters(kNov8, kNov10 + 6 * kH);
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(kNov10 + 6 * kH), true, LongHistory::Space{});
+    // New York local days start at 05:00 UTC in November.
+    constexpr uint32_t kLocalMidnight = 5 * kH;
+    constexpr uint32_t kYear2026 = 1767243600; // 2026-01-01 00:00 EST
+    constexpr uint32_t kYear2027 = 1798779600; // 2027-01-01 00:00 EST
+    g_chart.clear();
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::Read),
+                      static_cast<int>(rig.history.dailyChart(kYear2026, kYear2027, &collectChart, nullptr)));
+    // Nov 7 (from 19:00), Nov 8, Nov 9 from the year file, then Nov 10 still open.
+    TEST_ASSERT_EQUAL_UINT32(4, g_chart.size());
+    TEST_ASSERT_EQUAL_UINT32(kNov8 - 24 * kH + kLocalMidnight, g_chart[0].start_epoch);
+    TEST_ASSERT_EQUAL_UINT32(kNov9 + kLocalMidnight, g_chart[2].start_epoch);
+    TEST_ASSERT_EQUAL_UINT32(24 * 12, g_chart[2].metrics[TEMP].count);
+    TEST_ASSERT_EQUAL_UINT32(kNov10 + kLocalMidnight, g_chart[3].start_epoch);
+    // Only records starting inside the range.
+    g_chart.clear();
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::Read),
+                      static_cast<int>(rig.history.dailyChart(kNov9 + kLocalMidnight, kNov10 + kLocalMidnight,
+                                                              &collectChart, nullptr)));
+    TEST_ASSERT_EQUAL_UINT32(1, g_chart.size());
+    TEST_ASSERT_EQUAL_UINT32(kNov9 + kLocalMidnight, g_chart[0].start_epoch);
+}
+
+// 2026-11-01 00:00 EDT: the 25-hour day of the fall-back change.
+constexpr uint32_t kNov1Local = kNov8 - 7 * 24 * kH + 4 * kH;
+
+// Every reading of a local day is that day of the month.
+float localDayOfMonth(uint32_t epoch) {
+    const time_t t = static_cast<time_t>(epoch);
+    tm local{};
+    TEST_ASSERT_NOT_NULL(localtime_r(&t, &local));
+    return static_cast<float>(local.tm_mday);
+}
+
+// The Month view as the chart loads it: the hourly records feed the
+// three-hour line and the daily records feed the one-day band, each through
+// its own read. November 2026 in New York starts with the 25-hour day, so
+// band slots would mix two days if the band were cut from hourly records.
+void test_month_line_reads_hourly_records_and_band_reads_daily_records() {
+    writeQuarters(kNov1Local, kNov1Local + 49 * kH + 6 * kH, &localDayOfMonth);
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(kNov1Local + 49 * kH + 6 * kH), true, LongHistory::Space{});
+    uint32_t start = 0;
+    uint32_t end = 0;
+    TEST_ASSERT_TRUE(ChartPeriod::localMonthBounds(ChartPeriod::monthIndex(2026, 11), start, end));
+    TEST_ASSERT_EQUAL_UINT32(kNov1Local, start);
+    using LongChartSeries::Grid;
+    const Grid line_grid{start, LongChartSeries::kMonthLineSlotSeconds,
+                         LongChartSeries::slotsCovering(start, end, LongChartSeries::kMonthLineSlotSeconds)};
+    const Grid band_grid{start, LongChartSeries::kMonthBandSlotSeconds,
+                         LongChartSeries::slotsCovering(start, end, LongChartSeries::kMonthBandSlotSeconds)};
+    LongChartSeries::Builder line;
+    LongChartSeries::Builder band;
+    TEST_ASSERT_TRUE(line.reset(line_grid, false, 0));
+    TEST_ASSERT_TRUE(band.reset(band_grid, false, 0));
+    LongChartSeries::Feed line_feed;
+    line_feed.line = &line;
+    line_feed.metric = TEMP;
+    LongChartSeries::Feed band_feed;
+    band_feed.band = &band;
+    band_feed.metric = TEMP;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::Read),
+                      static_cast<int>(rig.history.hourlyChart(start, end, &LongChartSeries::feedRecord, &line_feed)));
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::Read),
+                      static_cast<int>(rig.history.dailyChart(start, end, &LongChartSeries::feedRecord, &band_feed)));
+    TEST_ASSERT_EQUAL_UINT32(0, line_feed.refused);
+    TEST_ASSERT_EQUAL_UINT32(0, band_feed.refused);
+
+    std::vector<ChartPlot::Sample> band_samples;
+    band.samples(band_samples);
+    // 721 hours: 30 days and the extra hour, which leaves one empty last slot.
+    TEST_ASSERT_EQUAL_UINT32(31, band_samples.size());
+    // Nov 1 and Nov 2 from the daily file, Nov 3 still in progress: one
+    // day each, never a neighbour's hour.
+    for (uint32_t day = 0; day < 3; ++day) {
+        TEST_ASSERT_TRUE(band_samples[day].valid);
+        TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(day + 1), band_samples[day].low);
+        TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(day + 1), band_samples[day].high);
+    }
+    for (uint32_t day = 3; day < band_samples.size(); ++day) TEST_ASSERT_FALSE(band_samples[day].valid);
+
+    std::vector<ChartPlot::Sample> line_samples;
+    line.samples(line_samples);
+    TEST_ASSERT_EQUAL_UINT32(241, line_samples.size());
+    // The line keeps its three-hour points from the hourly records: after
+    // the 25-hour day its slots run one hour ahead of local time, so slot 8
+    // holds 23:00 on Nov 1 and the first two hours of Nov 2.
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, line_samples[0].mean);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, line_samples[8].low);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, line_samples[8].high);
+    TEST_ASSERT_TRUE(line_samples[18].valid); // the hour in progress on Nov 3
+    TEST_ASSERT_FALSE(line_samples[19].valid);
+}
+
+void test_chart_reads_refused_when_off() {
+    Rig rig;
+    rig.history.setEnabled(false);
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::Off),
+                      static_cast<int>(rig.history.hourlyChart(kNov9, kNov10, &collectChart, nullptr)));
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::Off),
+                      static_cast<int>(rig.history.dailyChart(kNov9, kNov10, &collectChart, nullptr)));
+}
+
+// The history log is on but no card is ready: the chart reads say so
+// instead of reporting a failed read.
+void test_chart_reads_without_a_card_say_no_card() {
+    SdCardManager missing; // never mounted
+    ChartsHistory charts;
+    LongHistory history{missing};
+    TEST_ASSERT_TRUE(history.attach(charts));
+    history.setEnabled(true);
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::NoCard),
+                      static_cast<int>(history.hourlyChart(kNov9, kNov10, &collectChart, nullptr)));
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::ChartRead::NoCard),
+                      static_cast<int>(history.dailyChart(kNov9, kNov10, &collectChart, nullptr)));
+}
+
 void test_operations_refused_when_off() {
     Rig rig;
     rig.history.setEnabled(false);
@@ -370,6 +520,11 @@ int main(int, char **) {
     RUN_TEST(test_failed_removal_is_reported);
     RUN_TEST(test_clear_today_cuts_only_today_across_two_utc_files);
     RUN_TEST(test_operations_refused_when_off);
+    RUN_TEST(test_hourly_chart_reads_the_range_and_the_hour_in_progress);
+    RUN_TEST(test_daily_chart_reads_the_local_days_and_the_day_in_progress);
+    RUN_TEST(test_month_line_reads_hourly_records_and_band_reads_daily_records);
+    RUN_TEST(test_chart_reads_refused_when_off);
+    RUN_TEST(test_chart_reads_without_a_card_say_no_card);
     RUN_TEST(test_card_full_auto_delete_removes_the_oldest_month_only);
     RUN_TEST(test_card_full_stop_recording_deletes_nothing);
     RUN_TEST(test_low_space_uses_the_measured_rate);
