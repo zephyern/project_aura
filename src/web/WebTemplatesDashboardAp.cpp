@@ -3843,19 +3843,22 @@ async function refreshSensorHistory() {
   if (stateCache) renderHeroMetric(stateCache.sensors, historyCache);
 }
 
-// ── Month and Year (charts.month_enabled, charts.year_enabled; docs/CHARTS_HISTORY.md) ──
-// As on the device: a Month and a Year button after 24h, each only while its
-// setting is on, one local calendar month or year read from the long-term
-// history on the SD card (/api/charts/long, the device's own reader), a
-// header with the period between ‹ and ›, and the device's messages when it
+// ── Month, Year and All (charts.month_enabled, year_enabled, lifetime_enabled; docs/CHARTS_HISTORY.md) ──
+// As on the device: Month, Year and All buttons after 24h, each only while
+// its setting is on, one local calendar month or year, or everything
+// recorded, read from the long-term history on the SD card
+// (/api/charts/long, the device's own reader), a header with the month or
+// year between ‹ and › (none for All), and the device's messages when it
 // cannot be read.
 const MONTH_NAMES = ['January','February','March','April','May','June','July','August',
   'September','October','November','December'];
 const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 // In button order.
 const LONG_RANGES = [
-  { range: 'month', setting: 'month_enabled', label: 'Month' },
-  { range: 'year', setting: 'year_enabled', label: 'Year' },
+  { range: 'month', setting: 'month_enabled', label: 'Month', periods: true },
+  { range: 'year', setting: 'year_enabled', label: 'Year', periods: true },
+  // The device's button text for its Lifetime range.
+  { range: 'lifetime', setting: 'lifetime_enabled', label: 'All', periods: false },
 ];
 let chartPeriod = null;   // month index or year on show; null: the device's current one
 let chartPeriods = null;  // { oldest, latest } from the device's last answer
@@ -3865,6 +3868,10 @@ let monthChartCache = null;
 
 function isLongRange(range) {
   return LONG_RANGES.some(r => r.range === range);
+}
+
+function hasChartPeriods(range) {
+  return LONG_RANGES.some(r => r.range === range && r.periods);
 }
 
 function monthTitle(period) {
@@ -3906,7 +3913,7 @@ function syncLongRangeButtons() {
 function syncChartPeriodBar() {
   const grid = document.getElementById('chartGrid');
   let bar = document.getElementById('chartPeriodBar');
-  if (!isLongRange(chartRange)) {
+  if (!hasChartPeriods(chartRange)) {
     if (bar) bar.remove();
     return;
   }
@@ -4012,6 +4019,51 @@ function formatYearDay(ts) {
   return MONTH_SHORT[d.getMonth()] + ' ' + d.getDate();
 }
 
+function formatLifetimeDay(ts) {
+  const d = new Date(ts * 1000);
+  return MONTH_SHORT[d.getMonth()] + ' ' + d.getDate() + ', ' + d.getFullYear();
+}
+
+// The line's value at time `ts`: straight between the middles of its slots,
+// as the device draws it; null outside them or next to a gap.
+function lineValueAt(line, ts) {
+  const pos = (ts - line.start) / line.slot_seconds - 0.5;
+  const i = Math.floor(pos);
+  const frac = pos - i;
+  const at = k => (k >= 0 && k < line.mean.length && isNum(line.mean[k])) ? line.mean[k] : null;
+  if (frac === 0) return at(i);
+  const a = at(i);
+  const b = at(i + 1);
+  return a === null || b === null ? null : a + (b - a) * frac;
+}
+
+// All: everything recorded, from the week ladder. The band keeps its finer
+// ladder level (one point per band slot, joined like the line, as on the
+// device); the line runs between its own slot middles.
+function renderLifetimeCharts(answers) {
+  const el = document.getElementById('chartGrid');
+  if (!el) return;
+  const keys = Object.keys(answers);
+  if (!keys.length) { el.innerHTML = '<div class="no-data">No chart data</div>'; return; }
+  const band0 = answers[keys[0]].band;
+  const rows = [];
+  for (let i = 0; i < band0.min.length; ++i) {
+    const ts = band0.start + i * band0.slot_seconds + band0.slot_seconds / 2;
+    const row = { _ts: ts, _time: formatLifetimeDay(ts) };
+    keys.forEach(key => {
+      const { line, band } = answers[key];
+      const value = v => convertChartValueByKey(key, isNum(v) ? v : null, settings.tempUnit);
+      row[key] = value(lineValueAt(line, ts));
+      row[key + '__min'] = value(band.min[i]);
+      row[key + '__max'] = value(band.max[i]);
+    });
+    rows.push(row);
+  }
+  const seriesByKey = {};
+  keys.forEach(key => { seriesByKey[key] = { key, latest: null }; });
+  renderChartCards(el, rows, seriesByKey, { band: true });
+}
+
 // Year: one point per local day for the line, and the band from each day's
 // lowest to highest reading joined like the line, as on the device.
 function renderYearCharts(answers) {
@@ -4043,6 +4095,7 @@ function renderYearCharts(answers) {
 // midnight and are cut at the first and last point, as on the device.
 function renderMonthCharts(answers) {
   if (chartRange === 'year') { renderYearCharts(answers); return; }
+  if (chartRange === 'lifetime') { renderLifetimeCharts(answers); return; }
   const el = document.getElementById('chartGrid');
   if (!el) return;
   const keys = Object.keys(answers);

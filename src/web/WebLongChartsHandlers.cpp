@@ -67,7 +67,10 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
     // Each web chart follows its device switch.
     const LongChartLoad::Range range = parsed.request.range;
     const ChartsSettings::Values &charts = context.storage->config().charts;
-    if (!(range == LongChartLoad::Range::Year ? charts.year_enabled : charts.month_enabled)) {
+    const bool enabled = range == LongChartLoad::Range::Month  ? charts.month_enabled
+                         : range == LongChartLoad::Range::Year ? charts.year_enabled
+                                                               : charts.lifetime_enabled;
+    if (!enabled) {
         send_failure(*server, WebLongChartsApiUtils::rangeOff(range), nullptr);
         return;
     }

@@ -58,12 +58,13 @@ let byId;
 
 const code = [...consts,
   'var chartPeriod = null; var chartPeriods = null; var monthChartCache = null;',
-  ...['isLongRange', 'monthTitle', 'periodTitle', 'syncLongRangeButtons', 'syncChartPeriodBar', 'stepChartPeriod', 'readLongChart',
-    'chartGroupKeys', 'refreshMonthCharts', 'formatMonthTime', 'formatYearDay', 'renderYearCharts',
+  ...['isLongRange', 'hasChartPeriods', 'monthTitle', 'periodTitle', 'syncLongRangeButtons', 'syncChartPeriodBar', 'stepChartPeriod', 'readLongChart',
+    'chartGroupKeys', 'refreshMonthCharts', 'formatMonthTime', 'formatYearDay', 'renderYearCharts', 'formatLifetimeDay', 'lineValueAt',
+    'renderLifetimeCharts',
     'renderMonthCharts', 'buildChartStepBandPaths',
     'selectChartRange', 'bindChartRangeButton'].map(fn)].join('\n');
 
-function harness({ values = { month_enabled: true, year_enabled: true }, replies = new Map(), range = '24h' } = {}) {
+function harness({ values = { month_enabled: true, year_enabled: true, lifetime_enabled: true }, replies = new Map(), range = '24h' } = {}) {
   byId = new Map();
   const panel = makeElement('tab-charts');
   const seg = makeElement('crangeSeg');
@@ -251,4 +252,43 @@ test('a year is drawn one point per day with the band joined like the line', asy
   assert.equal(byId.get('chartPeriodTitle').textContent, '2026');
   h.context.stepChartPeriod(-1);
   assert.equal(h.context.chartPeriod, 2025);
+});
+
+test('All follows its own setting, sits after Year and has no period header', () => {
+  const h = harness({ values: { lifetime_enabled: true } });
+  h.context.syncLongRangeButtons();
+  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'lifetime']);
+  assert.equal(h.seg.children[3].textContent, 'All');
+  h.context.deviceChartValues = { month_enabled: true, year_enabled: true, lifetime_enabled: true };
+  h.context.syncLongRangeButtons();
+  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'month', 'year', 'lifetime']);
+  h.seg.children[5].click();
+  assert.equal(h.context.chartRange, 'lifetime');
+  h.context.syncChartPeriodBar();
+  assert.equal(byId.get('chartPeriodBar'), undefined);
+  h.context.deviceChartValues = { month_enabled: true, year_enabled: true, lifetime_enabled: false };
+  h.context.syncLongRangeButtons();
+  assert.equal(h.context.chartRange, '3h');
+});
+
+test('the All line runs between its slot middles over the finer band', async () => {
+  const week = 7 * 86400;
+  const life = key => ({
+    success: true, status: 'ok', range: 'lifetime', metric: key, period: 0, oldest: 0, latest: 0,
+    line: { start: 1000, slot_seconds: 2 * week, mean: [10, 20], min: [8, 18], max: [12, 22] },
+    band: { start: 1000, slot_seconds: week, min: [8, 9, 18, null], max: [11, 12, 21, null],
+            span_start: [1000, 1000 + week, 1000 + 2 * week, null], span_end: [1000 + week, 1000 + 2 * week, 1000 + 3 * week, null] },
+  });
+  const replies = new Map([[url('co2', 'latest', 'lifetime'), life('co2')],
+                           [url('temperature', 'latest', 'lifetime'), life('temperature')]]);
+  const h = harness({ replies, range: 'lifetime' });
+  await h.context.refreshMonthCharts(1, undefined);
+  const cards = h.calls.find(c => c[0] === 'cards');
+  const rows = JSON.parse(JSON.stringify(cards[1]));
+  assert.equal(rows.length, 4);
+  // Band middles at 0.5, 1.5, 2.5, 3.5 weeks; line middles at 1 and 3 weeks.
+  assert.deepEqual(rows.map(r => r.co2), [null, 12.5, 17.5, null]);
+  assert.deepEqual(rows.map(r => r.co2__min), [8, 9, 18, null]);
+  assert.deepEqual(JSON.parse(JSON.stringify(cards[2])), { band: true });
+  assert.equal(byId.get('chartPeriodBar'), undefined);
 });

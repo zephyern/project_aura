@@ -88,7 +88,7 @@ function refreshContext(values, error) {
     deviceChartValues: null, deviceChartError: '',
     esc: String,
     syncChartPeriodBar: () => {},
-    isLongRange: range => range === 'month' || range === 'year',
+    isLongRange: range => range === 'month' || range === 'year' || range === 'lifetime',
     document: { getElementById: id => (id === 'chartGrid' ? grid : null) },
     loadChartSettings: async () => {
       calls.push(['settings']);

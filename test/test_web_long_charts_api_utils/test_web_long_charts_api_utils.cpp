@@ -48,6 +48,10 @@ void test_parse_accepts_month_metric_and_period() {
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Year), static_cast<int>(r.request.range));
     TEST_ASSERT_EQUAL_INT32(2026, r.request.period);
+    r = WebLongChartsApiUtils::parseRequest("lifetime", "co2", "latest");
+    TEST_ASSERT_TRUE(r.ok);
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Lifetime), static_cast<int>(r.request.range));
+    TEST_ASSERT_TRUE(r.request.latest);
 }
 
 void test_parse_refuses_bad_arguments() {
@@ -78,6 +82,9 @@ void test_failures_carry_the_device_messages() {
     TEST_ASSERT_EQUAL_INT(404, WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Month).http_status);
     TEST_ASSERT_EQUAL_STRING("month_off", WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Month).status);
     TEST_ASSERT_EQUAL_STRING("year_off", WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Year).status);
+    TEST_ASSERT_EQUAL_STRING("lifetime_off", WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Lifetime).status);
+    TEST_ASSERT_EQUAL_STRING("The Lifetime chart is off (Device Charts settings)",
+                             WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Lifetime).message);
     TEST_ASSERT_EQUAL_STRING("No such year in the long-term history",
                              WebLongChartsApiUtils::noSuchPeriod(LongChartLoad::Range::Year).message);
     UiStrings::setLanguage(UiStrings::Language::EN);
@@ -133,6 +140,19 @@ void test_year_json_names_the_year() {
     TEST_ASSERT_EQUAL_FLOAT(2.0f, doc["line"]["mean"][0].as<float>());
 }
 
+void test_lifetime_json_has_no_year_or_month() {
+    const WebChartsUtils::ChartMetricSpec *spec = nullptr;
+    TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("co2", spec));
+    ArduinoJson::JsonDocument doc;
+    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Lifetime, *spec,
+                                         "ppm", 1.0f, 0, WebLongChartsApiUtils::Periods{0, 0}, twoSlotChart());
+    TEST_ASSERT_EQUAL_STRING("lifetime", doc["range"].as<const char *>());
+    TEST_ASSERT_EQUAL_INT32(0, doc["period"].as<int32_t>());
+    TEST_ASSERT_TRUE(doc["year"].isNull());
+    TEST_ASSERT_TRUE(doc["month"].isNull());
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, doc["line"]["mean"][0].as<float>());
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_parse_accepts_month_metric_and_period);
@@ -140,5 +160,6 @@ int main(int, char **) {
     RUN_TEST(test_failures_carry_the_device_messages);
     RUN_TEST(test_month_json_has_line_band_and_gaps);
     RUN_TEST(test_year_json_names_the_year);
+    RUN_TEST(test_lifetime_json_has_no_year_or_month);
     return UNITY_END();
 }
