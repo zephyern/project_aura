@@ -42,6 +42,10 @@ public:
     // Seconds after a bucket ends before poll() writes it without a final row
     // (the 15-minute logger writes the last quarter up to 5 minutes after it ends).
     static constexpr uint32_t kCloseDelaySeconds = 600;
+    // After a failed write or preparation, the next preparation (which
+    // rebuilds the records not written from the 15-minute rows) waits this
+    // long, as ChartsHistory retries its own failed saves.
+    static constexpr uint32_t kRetryMs = 10000;
 
     SummaryWriter(DailyHistoryStorage &storage, const SummaryLevel &level);
 
@@ -69,6 +73,8 @@ private:
     const SummaryLevel &level_;
     bool enabled_ = false;
     bool prepared_ = false;
+    bool retry_pending_ = false; // a write or preparation failed; retry after kRetryMs
+    uint32_t failed_at_ms_ = 0;  // millis() of that failure
     bool open_ = false;
     SummaryLevel::Bucket bucket_{};
     HistoryBucket::Builder builder_;

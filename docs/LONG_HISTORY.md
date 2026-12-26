@@ -164,17 +164,34 @@ be set in `/config.json`.
   that quarter are dropped and logged (gases are never mixed, as in ChartsHistory).
 - Rows go to the UTC day file through the forward-only rule; a new file starts with the
   header. A power cut loses at most the unwritten quarter (up to 15 minutes).
+- A row whose write fails is not dropped: it stays in memory and is retried by the first
+  `poll()` at least 10 seconds after the failure (`kRetryMs`), as ChartsHistory retries its
+  own saves. Quarters keep being collected meanwhile and wait behind it; once a write
+  works, every waiting row is written oldest first and recording goes on as before. The
+  state stays `WriteError` until then, so the alert bar keeps saying "SD card error –
+  history not saved".
+- At most 4 rows wait (`kMaxWaitingRows`, one hour, about 1.8 KB of RAM). One more loses
+  the oldest waiting row; the loss is logged, counted (`rows_lost`) and its quarters
+  kept (`lost_first_epoch`, `lost_last_epoch`), and the storage health says which
+  quarters were lost (below). A row that can never be written (no valid date, cannot be
+  encoded) counts as lost too. Waiting rows survive a card swap and go to the new card
+  (forward-only rule); switching the log off drops them with the open quarter.
 - When the card becomes ready it is prepared once: torn-tail repair of the newest file,
   then the newest row's time for the forward-only rule. A newest file that cannot be read
   stops recording with a write error rather than being overtaken.
 
 `status()` is typed for the storage status and the alert bar that come later in the stack:
 `Off`, `NoCard`, `Recording`, `ClockBehind` (with the last row's time) or `WriteError`
-(with the storage failure kind), plus counters of rows written and quarters refused.
+(with the storage failure kind), plus counters of rows written and quarters refused,
+the number of rows waiting for a retry, and the lost rows with their first and last
+quarter.
 
 Host tests: `test/test_quarter_hour_logger` (default off, exact row from three intervals,
 gaps and the poll close, restart mid-quarter with torn tail, clock behind, UTC midnight
-file switch, no card and write failure, optional gas change, single listener).
+file switch, no card and write failure, optional gas change, single listener, a failed
+row retried after 10 seconds and not sooner, rows collected while failing written in
+order, a full waiting list losing the oldest and naming it, switching off drops the
+waiting rows).
 
 ## One derivation for every summary
 
@@ -215,7 +232,9 @@ exclusive `end_utc` after the start, and low/high seconds counted from the recor
 - When the card becomes ready it is prepared once, after the 15-minute logger: the newest
   hourly file is repaired and read, and every hour missing after its last record is rebuilt
   from the 15-minute files, so a reboot or power cut leaves no hole the 15-minute rows can
-  fill. Rebuilt records are identical to live ones (same code path).
+  fill. Rebuilt records are identical to live ones (same code path). After a failed write
+  or preparation the next try waits 10 seconds (as the 15-minute logger); nothing is lost
+  meanwhile, since the missing records are rebuilt from the 15-minute files.
 - A newest hourly file whose header is not a summary header is removed and rebuilt from
   the 15-minute rows of that month. Bad lines elsewhere are skipped and logged by the
   shared reader.
@@ -304,7 +323,7 @@ Web routes:
 | Route | Behaviour |
 |---|---|
 | `GET /api/history/daily.csv`, `GET /api/history/current-day.csv` | The upstream files, as upstream, log on or off. |
-| `GET /api/history/daily/status` | As upstream; while the log runs it also has `long_history.first_day`, the earliest local day of any long-term record. |
+| `GET /api/history/daily/status` | As upstream; while the log runs it also has `long_history.first_day`, the earliest local day of any long-term record, and `long_history.storage`, the storage status ("On the web page", below). |
 | `POST /api/history/clear` | As upstream (deletes `daily.csv` and `current_day.*.bin`). While the log runs it first deletes `/aura/history/15min/`, `hourly/`, `days/`, `weeks/` and starts the long-term history again from nothing. |
 | `POST /api/history/current-day/clear` | As upstream (today's state). While the log runs it first deletes everything long-term from today's local midnight on: today's 15-minute rows (in up to two UTC-named files) and every summary record that contains any of them; the summaries are then rebuilt from the 15-minute rows that remain. Earlier days are untouched. |
 | `POST /api/history/future/clear` | Long-term only; 409 "The long-term history log is off" when it is not running. |
@@ -352,6 +371,12 @@ verdict (pure), in this order: `Off` (log off), `NoCard`, `RecordingStopped` (ca
 and either the full action is "stop recording" or there is nothing left to delete),
 `WriteError` (with its failure kind), `ClockBehind`, `Full` (deleting the oldest detail),
 `LowSpace` (fewer than 30 days left), `Ok`.
+
+When 15-minute rows were lost (above), the verdict becomes `RowsLost` with the first and
+last lost quarter, replacing `Ok`, `WriteError`, `ClockBehind`, `Full` and `LowSpace` (but
+not `Off`, `NoCard` or `RecordingStopped`). It stays until the log is switched off, the
+history is cleared or the device restarts, so a loss is never hidden by a later recovery.
+Card-full deletion still acts on the verdict without it.
 
 - The card is full when less than one day's data fits, or a write failed for lack of
   space.
@@ -417,6 +442,10 @@ bar on the main screen, rotated with the sensor messages every 5 seconds
 | `RecordingStopped` | SD card full – recording stopped |
 | `ClockBehind` | Clock behind – recording paused |
 | `WriteError` | SD card error – history not saved |
+| `RowsLost` | SD card error – history 09:00–10:00 lost |
+
+The `RowsLost` times run from the start of the first lost quarter to the end of the last,
+in local time; a time not on today's local date carries its date (`MM-DD HH:MM`).
 
 `Off` and `Ok` show nothing. When deleting the oldest detail fails, the verdict is
 `WriteError`, never "deleting oldest detail". The line has no severity: it does not
@@ -432,3 +461,13 @@ passes. Noto Sans JP is not in the repo: the Regular instance (`wght=400`) of Go
 Fonts' `NotoSansJP[wght].ttf` reproduces the committed subsets' glyph data exactly.
 
 Host tests: `test/test_storage_status_message`.
+
+### On the web page
+
+While the log runs, `GET /api/history/daily/status` also carries `long_history.storage`:
+`state` (the verdict, snake case), `text` (the alert-bar line in English, or `OK`) and
+`level` (`error` for `NoCard`, `WriteError`, `RecordingStopped`, `ClockBehind` and
+`RowsLost`; `warn` for `Full` and `LowSpace`; else `ok`). The System tab's SD History
+panel shows it as "History log", in red for errors and amber for warnings; the row is
+hidden while the log is off, so the page is as upstream. Host tests:
+`scripts/tests/dashboard-sd-recovery.test.mjs`.

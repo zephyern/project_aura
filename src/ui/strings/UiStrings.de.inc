@@ -433,3 +433,4 @@
     "Wetter-Schlüssel und Ort: auf der Webseite einstellen.",
     "Zuerst ist eine SD-Karte nötig. Einlegen und erneut versuchen.",
     "Der Verlauf ist beschäftigt. Gleich erneut versuchen.",
+    "SD-Fehler – Verlauf %s–%s verloren",

@@ -433,3 +433,4 @@
     "Chave e local do clima: na página web.",
     "Primeiro é preciso um cartão SD. Insira um e tente de novo.",
     "O histórico está ocupado. Tente de novo em instantes.",
+    "Erro no cartão SD – histórico %s–%s perdido",
