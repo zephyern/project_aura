@@ -236,6 +236,26 @@ test('chart settings: a refusal is shown in red and a load failure is shown, nev
     ['save-btn error','Save Failed']);
 });
 
+test('weather save sends the key and place only when given', () => {
+  const h=harness();
+  assert.deepEqual(JSON.parse(JSON.stringify(h.context.weatherSettingsPayload(false, '', null))), {enabled:false});
+  assert.deepEqual(JSON.parse(JSON.stringify(h.context.weatherSettingsPayload(true, 'abc123',
+    {lat:39.74, lon:-104.99, label:'Denver, Colorado, US', extra:1}))),
+    {enabled:true, api_key:'abc123', location:{lat:39.74, lon:-104.99, label:'Denver, Colorado, US'}});
+});
+
+test('weather state shows key presence, place and status, never a key', () => {
+  const h=harness();
+  assert.equal(h.context.weatherStateText({key_saved:false, location_set:false, status:'off', status_text:'Off'}),
+    'No API key saved. No place picked. Status: Off.');
+  assert.equal(h.context.weatherStateText({key_saved:true, location_set:true, place_label:'Denver, Colorado, US',
+    status:'ok', status_text:'OK', temp_c:7.46}),
+    'API key saved. Place: Denver, Colorado, US. Status: OK (7.5 \u00b0C).');
+  assert.equal(h.context.weatherStateText({key_saved:true, location_set:true, place_label:'X',
+    status:'key_rejected', status_text:'Bad API key', temp_c:3}),
+    'API key saved. Place: X. Status: Bad API key.');
+});
+
 test('history log switch: a click flips it, the save sends it and the button walks idle, dirty, saved, idle', async () => {
   const h=harness();
   h.replies.set('/api/history/settings', {success:true, log_enabled:false, full_action:'auto_delete', restart_required:false});
@@ -307,4 +327,121 @@ test('history settings: an edit made while a save is in flight stays unsaved', a
   await pending;
   assert.equal(h.get('historyLogSw').classes.has('on'),false);
   assert.equal(h.get('historySettingsSaveBtn').className,'save-btn dirty');
+});
+
+function weatherHarness() {
+  const h=harness();
+  h.context.document.createElement=() => ({value:'', textContent:''});
+  const select=h.get('weatherMatch');
+  select.options=[];
+  select.appendChild=option => { select.options.push(option); };
+  Object.defineProperty(select, 'innerHTML', {set(){ select.options=[]; }});
+  for (const [id, value] of [['weatherLookupKind','city'], ['weatherQuery',''], ['weatherCountry',''], ['weatherApiKey','']]) {
+    h.get(id).value=value;
+  }
+  h.replies.set('/api/weather/settings', {body:{success:true, enabled:false, key_saved:true, location_set:false,
+    status:'off', status_text:'Off'}});
+  h.context.postJson=async (url, body) => {
+    h.calls.push(['POST',url,plain(body)]);
+    if (url === '/api/weather/geocode') return {success:true, matches:[{label:'Denver, Colorado, US', lat:39.74, lon:-104.99}]};
+    return {success:true, enabled:body.enabled, key_saved:true, location_set:!!body.location,
+      place_label:body.location && body.location.label, status:'ok', status_text:'OK', temp_c:3};
+  };
+  return h;
+}
+
+test('weather loads its settings without a place lookup and without field messages', async () => {
+  const h=weatherHarness();
+  h.context.initWeatherSettingsUI();
+  await settle();
+  assert.deepEqual(h.calls.filter(c => c[1] === '/api/weather/geocode'), []);
+  assert.equal(h.get('weatherCountryMsg').textContent,'');
+  assert.equal(h.get('weatherQueryMsg').textContent,'');
+  assert.equal(h.get('weatherNote').textContent,'');
+  assert.equal(h.get('weatherState').textContent,'API key saved. No place picked. Status: Off.');
+  assert.deepEqual([h.get('weatherSaveBtn').className, h.get('weatherSaveBtn').textContent], ['save-btn idle','No changes']);
+});
+
+test('weather Find checks the place fields first and sends nothing when one is wrong', async () => {
+  const cases=[
+    ['', 'US', 'Enter a city name or a ZIP / postal code.', ''],
+    ['Denver', '', '', 'Enter the 2-letter country code, for example US.'],
+    ['Denver', 'U', '', 'The country code must be 2 letters, for example US.'],
+    ['Denver', 'U1', '', 'The country code must be 2 letters, for example US.'],
+    ['  ', ' ', 'Enter a city name or a ZIP / postal code.', 'Enter the 2-letter country code, for example US.'],
+  ];
+  for (const [query, country, queryMsg, countryMsg] of cases) {
+    const h=weatherHarness();
+    h.context.initWeatherSettingsUI();
+    await settle();
+    h.get('weatherQuery').value=query;
+    h.get('weatherCountry').value=country;
+    h.get('weatherFindBtn').fire('click');
+    await settle();
+    assert.equal(h.get('weatherQueryMsg').textContent, queryMsg);
+    assert.equal(h.get('weatherCountryMsg').textContent, countryMsg);
+    assert.deepEqual(h.calls.filter(c => c[0] === 'POST'), []);
+  }
+});
+
+test('weather Find with good fields looks the place up, offers the match and arms the save', async () => {
+  const h=weatherHarness();
+  h.context.initWeatherSettingsUI();
+  await settle();
+  h.get('weatherCountry').value='U';
+  h.get('weatherFindBtn').fire('click');
+  await settle();
+  h.get('weatherQuery').value=' Denver ';
+  h.get('weatherCountry').value='us';
+  h.get('weatherFindBtn').fire('click');
+  await settle();
+  assert.equal(h.get('weatherCountryMsg').textContent,'');
+  assert.deepEqual(h.calls.at(-1), ['POST','/api/weather/geocode',{kind:'city', query:'Denver', country:'US'}]);
+  assert.equal(h.get('weatherMatch').options.length,1);
+  assert.equal(h.get('weatherMatch').value,'0');
+  assert.equal(h.get('weatherMatch').disabled,false);
+  assert.equal(h.get('weatherNote').textContent,'Pick the right match, then save.');
+  assert.deepEqual([h.get('weatherSaveBtn').className, h.get('weatherSaveBtn').textContent], ['save-btn dirty','Save Weather']);
+  h.get('weatherSaveBtn').fire('click');
+  await settle();
+  assert.deepEqual(h.calls.at(-1), ['POST','/api/weather/settings',
+    {enabled:false, location:{lat:39.74, lon:-104.99, label:'Denver, Colorado, US'}}]);
+  assert.equal(h.get('weatherSaveBtn').className,'save-btn saved');
+  assert.equal(h.get('weatherMatch').disabled,true);
+});
+
+test('weather switch and key box arm the save, and the save sends the switch and the key', async () => {
+  const h=weatherHarness();
+  h.context.initWeatherSettingsUI();
+  await settle();
+  h.get('weatherEnabledToggle').fire('click');
+  assert.equal(h.get('weatherEnabledSw').classes.has('on'),true);
+  assert.deepEqual([h.get('weatherSaveBtn').className, h.get('weatherSaveBtn').textContent], ['save-btn dirty','Save Weather']);
+  h.get('weatherApiKey').value='abc123';
+  h.get('weatherApiKey').fire('input');
+  h.get('weatherSaveBtn').fire('click');
+  await settle();
+  assert.deepEqual(h.calls.at(-1), ['POST','/api/weather/settings',{enabled:true, api_key:'abc123'}]);
+  assert.equal(h.get('weatherApiKey').value,'');
+  assert.equal(h.get('weatherState').textContent,'API key saved. No place picked. Status: OK (3.0 \u00b0C).');
+});
+
+test('weather errors from the device are shown in red, never thrown', async () => {
+  const h=weatherHarness();
+  h.replies.set('/api/weather/settings', new Error('Failed to fetch'));
+  h.context.postJson=async () => { throw new Error('Country must be a 2-letter code (for example US)'); };
+  h.context.initWeatherSettingsUI();
+  await settle();
+  assert.equal(h.get('weatherNote').textContent,
+    'Weather settings did not load: Could not reach /api/weather/settings: Failed to fetch');
+  assert.equal(h.get('weatherNote').className,'sd-note err');
+  h.get('weatherQuery').value='Denver';
+  h.get('weatherCountry').value='US';
+  await h.context.findWeatherPlace();
+  assert.equal(h.get('weatherNote').textContent,'Place lookup failed: Country must be a 2-letter code (for example US)');
+  assert.equal(h.get('weatherNote').className,'sd-note err');
+  h.get('weatherEnabledToggle').fire('click');
+  await h.context.saveWeatherSettings();
+  assert.deepEqual([h.get('weatherSaveBtn').className, h.get('weatherSaveBtn').textContent], ['save-btn error','Save Failed']);
+  assert.equal(h.get('weatherNote').className,'sd-note err');
 });
