@@ -235,8 +235,11 @@ void test_older_format_hourly_file_is_refused_and_kept() {
     TEST_ASSERT_EQUAL_STRING(kNovFile, path);
     // The append path refuses it too.
     uint32_t last_start = 0;
+    QuarterHourRow::SpanRow next;
+    next.start_epoch = kNov1 + kH;
+    next.end_epoch = kNov1 + 2 * kH;
     TEST_ASSERT_EQUAL(static_cast<int>(SummaryAppender::Result::OldFormat),
-                      static_cast<int>(SummaryAppender::append(sd, kNovFile, QuarterHourRow::SpanRow{}, last_start)));
+                      static_cast<int>(SummaryAppender::append(sd, kNovFile, next, last_start)));
     TEST_ASSERT_TRUE(old == g_root->read(kNovFile));
 }
 
