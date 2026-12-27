@@ -48,14 +48,35 @@ gaps, untrusted time, backward clock, single listener).
 ## Quarter-hour row format
 
 `src/modules/QuarterHourRow.{h,cpp}` encodes and decodes one CSV row per UTC quarter hour
-(start a multiple of 900 seconds). The first header column, `start_utc_v1`, also carries
+(start a multiple of 900 seconds). The first header column, `start_utc_v2`, also carries
 the format version. Then, for each metric in ChartsHistory order with the keys
 DailyExtremaHistory already uses (`co2`, `temperature`, ... `optional_gas`), six columns:
 `<key>_sum,<key>_count,<key>_min,<key>_min_s,<key>_max,<key>_max_s` (the last metric is
 `outdoor_temp`). Then `optional_gas_type` names which optional gas sensor produced
-`optional_gas_*` (0 = none), so a reader can show the right unit, and the last column,
-`outdoor_temp_source`, is the word `api` when `outdoor_temp_*` has data and empty when it
-has none (any other word, or a mismatch, is refused).
+`optional_gas_*` (0 = none), so a reader can show the right unit, and
+`outdoor_temp_source` is the word `api` when `outdoor_temp_*` has data and empty when it
+has none (any other word, or a mismatch, is refused). Last come the four derived readings,
+six columns each in the same form: `dew_point`, `abs_humidity`, `mold_risk`, `aqi`
+(metric ids 15-18, `DerivedMetrics` in `src/core/DerivedMetrics.h`). They are not in
+ChartsHistory: `QuarterHourLogger` works each one out from every completed five-minute
+interval's averages with `DerivedMetrics::fromEntry` (the formula the device page shows)
+and adds it as one sample (count 1 per interval), so a quarter's mean, low and high are
+over those five-minute values, the same points the 1h/3h/24h charts draw. An interval
+missing an input adds nothing. They are written whenever the log is on, whatever
+`charts.derived_enabled` says, so the history is there when the charts are turned on.
+Summary files (hourly, daily, week ladder) carry the same columns after `end_utc`.
+
+**Version 1 files.** Cards written before the derived columns have `start_utc_v1` headers
+and rows without the last 24 columns. They are still read: a v1 row decodes with the four
+derived readings empty (count 0). The first time a new row is appended to a v1 file, the
+file is upgraded in place, never truncated: it is copied in 4 KB pieces to `<file>.up`
+with six empty derived fields (`,,0,,,,` per reading) added to every row and the v2 header,
+then swapped in with the card's atomic replace, and one log line names the file. The old
+rows keep every value; their derived readings stay empty. A file with a NUL byte or a last
+line with no newline is refused (`BadFile`, logged, the `.up` copy removed) and nothing is
+appended to it; a failed copy or swap leaves the original as it was.
+(`LongHistoryFiles::upgradeToCurrent`; host tests in `test/test_long_history_files` and
+`test/test_quarter_hour_logger`.)
 
 - `_sum` is the exact double sum (`%.17g`); low and high are floats (`%.9g`); both round
   trip bit for bit. `_min_s`/`_max_s` are the seconds into the quarter (0-899) at which the
@@ -63,7 +84,7 @@ has none (any other word, or a mismatch, is refused).
 - A metric without samples has `_count` 0 and its other five fields empty.
 - Only plain numbers appear, so there is no quoting or escaping, and `.` is always the
   decimal separator.
-- Decoding is strict and typed: `UnsupportedVersion` (another `start_utc_vN`), `BadHeader`,
+- Decoding is strict and typed: `UnsupportedVersion` (a `start_utc_vN` other than 1 or 2), `BadHeader`,
   `UnknownColumn`, `Malformed` (wrong field count, which is what a row torn by a power cut
   looks like, or a field that is not a plain number), `NonFinite`, `BadValue`. Encoding
   refuses a bad row with a typed result and leaves the output untouched.

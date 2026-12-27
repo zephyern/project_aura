@@ -35,7 +35,7 @@ bool Builder::setEnd(uint32_t end) {
 }
 
 AddResult Builder::add(uint32_t start, uint32_t end,
-                       const HistoryAggregate (&metrics)[ChartsHistory::kMetricCount]) {
+                       const HistoryAggregate (&metrics)[QuarterHourRow::kMetricCount]) {
     AddResult result = AddResult::Added;
     if (!begun_ || end <= start) {
         result = AddResult::Invalid;
@@ -55,7 +55,7 @@ AddResult Builder::add(uint32_t start, uint32_t end,
              result == AddResult::OutOfOrder ? "out of order" : "invalid");
         return result;
     }
-    for (int m = 0; m < ChartsHistory::kMetricCount; ++m) {
+    for (int m = 0; m < QuarterHourRow::kMetricCount; ++m) {
         HistoryAggregate &into = record_.metrics[m];
         const uint8_t previous_source = into.source;
         switch (HistoryAggregates::mergeNewer(into, metrics[m])) {

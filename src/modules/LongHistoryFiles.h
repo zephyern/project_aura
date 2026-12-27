@@ -21,7 +21,8 @@ constexpr const char *kDailyRoot = "/aura/history/days";
 // /aura/history/weeks/wN.csv, N-week UTC buckets (N = 1, 2, 4, ...).
 constexpr const char *kWeeklyRoot = "/aura/history/weeks";
 constexpr size_t kPathCapacity = 48;
-// A row is about 1 KB with every metric present; the header is a little longer.
+// A row is at most about 1.5 KB with every metric present; the version 2
+// header is about 1.45 KB (both checked in test_quarter_hour_row).
 constexpr size_t kMaxLineBytes = 2048;
 
 // False if `utc_day_key` is not a valid YYYYMMDD from 2020 on.
@@ -49,6 +50,22 @@ enum class RepairResult : uint8_t {
 // its '\n'. Must run before anything appends to the file.
 RepairResult repairTail(DailyHistoryStorage &storage, const char *path, const char *header,
                         size_t &removed_bytes);
+
+enum class UpgradeResult : uint8_t {
+    Current,  // absent, empty, or already the current version: unchanged
+    Upgraded, // a version 1 file, rewritten as the current version
+    BadFile,  // the header is no long-term history header of this layout; unchanged (logged)
+    Failed,   // storage failure or out of memory; the file is unchanged
+};
+// Makes an existing file the version every append writes
+// (QuarterHourRow::kStartColumn): a version 1 file is rewritten line by line
+// through a temporary file `<path>.up` and then replaces the old one
+// atomically, so a power cut leaves either. Each row keeps every byte and
+// gets the derived readings' empty columns, so no row changes its values and
+// none is lost. `span` picks the summary layout. Logs one line per upgrade.
+// Appenders call it before appending to an existing file; the file must end
+// with '\n' (repairTail runs first).
+UpgradeResult upgradeToCurrent(DailyHistoryStorage &storage, const char *path, bool span);
 
 enum class ReadResult : uint8_t {
     Read,      // header valid; every good row delivered

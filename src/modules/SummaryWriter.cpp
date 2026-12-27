@@ -247,6 +247,7 @@ void SummaryWriter::close(bool rebuilding) {
             ++status_.refused;
             return;
         case SummaryAppender::Result::BadRecord:
+        case SummaryAppender::Result::BadFile: // a version 1 file that could not be upgraded (logged)
             fail(DailyStorageFailureKind::Invalid);
             return;
         default:

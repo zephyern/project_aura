@@ -47,7 +47,21 @@ Result append(DailyHistoryStorage &storage, const char *path, const QuarterHourR
     size_t size = 0;
     if (!storage.fileInfo(path, exists, size)) return Result::Failed;
     String text;
-    if (!exists || size == 0) QuarterHourRow::appendSpanHeader(text);
+    if (!exists || size == 0) {
+        QuarterHourRow::appendSpanHeader(text);
+    } else {
+        // A file started by an earlier firmware is upgraded first, so it is
+        // never a mix of versions (docs/LONG_HISTORY.md).
+        switch (LongHistoryFiles::upgradeToCurrent(storage, path, true)) {
+            case LongHistoryFiles::UpgradeResult::Current:
+            case LongHistoryFiles::UpgradeResult::Upgraded:
+                break;
+            case LongHistoryFiles::UpgradeResult::BadFile:
+                return Result::BadFile;
+            case LongHistoryFiles::UpgradeResult::Failed:
+                return Result::Failed;
+        }
+    }
     const QuarterHourRow::EncodeResult encoded = QuarterHourRow::appendSpanRow(row, text);
     if (encoded != QuarterHourRow::EncodeResult::Ok) {
         LOGE(kTag, "%s: record %u could not be encoded (%u)", path,

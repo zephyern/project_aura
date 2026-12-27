@@ -1540,6 +1540,36 @@ bool SdCardManager::truncateAtomic(const char *path, size_t keep_len) {
     return true;
 }
 
+bool SdCardManager::replaceWithFileAtomic(const char *path, const char *source_path) {
+    constexpr const char *kOperation = "replace";
+    if (!path || !source_path) {
+        recordFailure(kOperation, "validate", EINVAL, DailyStorageFailureKind::Invalid, true);
+        return false;
+    }
+    if (!lock()) {
+        recordFailure(kOperation, "lock", EBUSY, DailyStorageFailureKind::Busy, false);
+        return false;
+    }
+    const String final_path = fullPath(path);
+    const String source = fullPath(source_path);
+    struct stat st = {};
+    errno = 0;
+    if (stat(source.c_str(), &st) != 0) {
+        const int error_code = current_errno_or_io();
+        recordFailure(kOperation, "stat_source", error_code, classifyErrno(error_code), true);
+        unlock();
+        return false;
+    }
+    if (!replaceWithTempLocked(final_path, source, kOperation)) {
+        unlock();
+        return false;
+    }
+    updateSpaceInfoLocked();
+    recordSuccess(kOperation, true);
+    unlock();
+    return true;
+}
+
 bool SdCardManager::writeBinaryAtomic(const char *path, const void *data, size_t len) {
     if (!path || !data) {
         recordFailure("state_write", "validate", EINVAL, DailyStorageFailureKind::Invalid, true);

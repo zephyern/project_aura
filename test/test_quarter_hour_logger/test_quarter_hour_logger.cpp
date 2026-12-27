@@ -437,10 +437,75 @@ void test_switching_off_drops_the_waiting_rows() {
     TEST_ASSERT_FALSE(g_root->exists(kToday));
 }
 
+// Temperature and humidity of one five-minute interval, for the derived readings.
+ChartsHistory::CompletedInterval climate(uint32_t start, float temp_c, float rh) {
+    ChartsHistory::CompletedInterval iv = simple(start, temp_c);
+    const int RH = ChartsHistory::METRIC_HUMIDITY;
+    iv.entry.valid_mask |= ChartsHistory::metricBit(ChartsHistory::METRIC_HUMIDITY);
+    iv.entry.samples[RH] = 10;
+    iv.entry.minimum[RH] = iv.entry.maximum[RH] = rh;
+    iv.entry.values[RH] = rh;
+    iv.sums[RH] = rh * 10.0;
+    return iv;
+}
+
+void test_derived_readings_get_one_value_per_interval() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    QuarterHourLogger logger(sd);
+    startLogger(logger, kDay);
+    const uint32_t q = kDay + 4 * kQ;
+    logger.onInterval(climate(q, 20.0f, 50.0f));
+    logger.onInterval(simple(q + kStep, 21.0f));  // no humidity: no derived value
+    logger.onInterval(climate(q + 2 * kStep, 20.0f, 60.0f));
+    const Rows got = readRows(sd, kToday);
+    TEST_ASSERT_EQUAL_UINT32(1, got.rows.size());
+    const QuarterHourRow::Row &r = got.rows[0];
+    const HistoryAggregate &dew = r.metrics[DerivedMetrics::metricId(DerivedMetrics::DEW_POINT)];
+    // The same numbers the 1h/3h/24h charts calculate from each interval.
+    ChartsHistory::CompletedInterval a = climate(q, 20.0f, 50.0f);
+    ChartsHistory::CompletedInterval b = climate(q + 2 * kStep, 20.0f, 60.0f);
+    const float first = DerivedMetrics::fromEntry(a.entry, DerivedMetrics::DEW_POINT).value;
+    const float third = DerivedMetrics::fromEntry(b.entry, DerivedMetrics::DEW_POINT).value;
+    TEST_ASSERT_EQUAL_UINT32(2, dew.count);
+    TEST_ASSERT_TRUE(dew.sum == static_cast<double>(first) + static_cast<double>(third));
+    TEST_ASSERT_TRUE(dew.min == first);
+    TEST_ASSERT_EQUAL_UINT32(q, dew.min_epoch);
+    TEST_ASSERT_TRUE(dew.max == third);
+    TEST_ASSERT_EQUAL_UINT32(q + 2 * kStep, dew.max_epoch);
+    TEST_ASSERT_EQUAL_UINT32(2, r.metrics[DerivedMetrics::metricId(DerivedMetrics::ABS_HUMIDITY)].count);
+    TEST_ASSERT_EQUAL_UINT32(2, r.metrics[DerivedMetrics::metricId(DerivedMetrics::MOLD_RISK)].count);
+    // Nothing for the AQI to score: its columns stay empty.
+    TEST_ASSERT_TRUE(r.metrics[DerivedMetrics::metricId(DerivedMetrics::AQI)].empty());
+}
+
+void test_version_1_day_file_is_upgraded_before_the_next_row() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    const std::string empty_derived = ",,0,,,,,,0,,,,,,0,,,,,,0,,,,";
+    std::string v1_header = header();
+    v1_header.replace(0, strlen("start_utc_v2"), "start_utc_v1");
+    v1_header = v1_header.substr(0, v1_header.find(",dew_point_sum")) + "\n";
+    std::string v1_row = row(kDay);
+    v1_row = v1_row.substr(0, v1_row.size() - 1 - empty_derived.size()) + "\n";
+    g_root->write(kToday, v1_header + v1_row);
+    QuarterHourLogger logger(sd);
+    startLogger(logger, kDay + kQ);
+    TEST_ASSERT_EQUAL_UINT32(kDay, logger.status().last_epoch);  // read as version 1
+    fillQuarter(logger, kDay + kQ);
+    const std::string text = g_root->read(kToday);
+    TEST_ASSERT_EQUAL(0, text.find(header() + row(kDay)));
+    const Rows got = readRows(sd, kToday);
+    TEST_ASSERT_EQUAL_UINT32(2, got.rows.size());
+    TEST_ASSERT_EQUAL_UINT32(kDay + kQ, got.rows[1].start_epoch);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_setting_defaults_off_and_off_writes_nothing);
     RUN_TEST(test_three_intervals_make_one_exact_row);
+    RUN_TEST(test_derived_readings_get_one_value_per_interval);
+    RUN_TEST(test_version_1_day_file_is_upgraded_before_the_next_row);
     RUN_TEST(test_gap_quarters_get_no_row_and_partial_quarter_closes_on_later_interval);
     RUN_TEST(test_restart_mid_quarter_repairs_tail_and_continues);
     RUN_TEST(test_clock_behind_is_refused_with_status);

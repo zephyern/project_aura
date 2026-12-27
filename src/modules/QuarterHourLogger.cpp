@@ -7,6 +7,7 @@
 
 #include "config/AppConfig.h"
 #include "core/LocalDate.h"
+#include "core/DerivedMetrics.h"
 #include "core/Logger.h"
 #include "modules/ForwardOnlyGuard.h"
 #include "modules/HistoryAggregate.h"
@@ -177,6 +178,25 @@ void QuarterHourLogger::onInterval(const ChartsHistory::CompletedInterval &inter
                  static_cast<unsigned>(quarter_.start_epoch));
         }
     }
+    // The derived readings: one value per 5-minute interval, calculated from
+    // its averages exactly as the 1h/3h/24h charts calculate them, so every
+    // period shows the same numbers (docs/LONG_HISTORY.md).
+    for (int d = 0; d < DerivedMetrics::kCount; ++d) {
+        const DerivedMetrics::Value v = DerivedMetrics::fromEntry(e, static_cast<DerivedMetrics::Id>(d));
+        if (v.status != DerivedMetrics::Status::Ok) continue; // missing input: a gap
+        HistoryAggregate add;
+        add.sum = v.value;
+        add.count = 1;
+        add.min = v.value;
+        add.max = v.value;
+        add.min_epoch = e.start_epoch;
+        add.max_epoch = e.start_epoch;
+        if (HistoryAggregates::mergeNewer(quarter_.metrics[ChartsHistory::kMetricCount + d], add) ==
+            HistoryMergeResult::CountOverflow) {
+            LOGE(kTag, "derived count overflow in quarter %u; interval dropped",
+                 static_cast<unsigned>(quarter_.start_epoch));
+        }
+    }
     if (e.start_epoch == quarter_.start_epoch + kLastSlotOffset) closeQuarter();
 }
 
@@ -264,7 +284,25 @@ QuarterHourLogger::WriteOutcome QuarterHourLogger::writeRow(const QuarterHourRow
         fail(storage_.lastFailureKind());
         return WriteOutcome::Failed;
     }
-    if (!exists || size == 0) QuarterHourRow::appendHeader(text);
+    if (!exists || size == 0) {
+        QuarterHourRow::appendHeader(text);
+    } else {
+        // A file started by an earlier firmware is upgraded first, so it is
+        // never a mix of versions (docs/LONG_HISTORY.md).
+        switch (LongHistoryFiles::upgradeToCurrent(storage_, path, false)) {
+            case LongHistoryFiles::UpgradeResult::Current:
+            case LongHistoryFiles::UpgradeResult::Upgraded:
+                break;
+            case LongHistoryFiles::UpgradeResult::BadFile:
+                LOGE(kTag, "%s cannot be upgraded; quarter %u kept for the retry", path,
+                     static_cast<unsigned>(row.start_epoch));
+                fail(DailyStorageFailureKind::Invalid);
+                return WriteOutcome::Failed;
+            case LongHistoryFiles::UpgradeResult::Failed:
+                fail(storage_.lastFailureKind());
+                return WriteOutcome::Failed;
+        }
+    }
     const QuarterHourRow::EncodeResult encoded = QuarterHourRow::appendRow(row, text);
     if (encoded != QuarterHourRow::EncodeResult::Ok) {
         LOGE(kTag, "quarter %u could not be encoded (%u); lost", static_cast<unsigned>(row.start_epoch),

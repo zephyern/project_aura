@@ -208,6 +208,93 @@ RepairResult repairTail(DailyHistoryStorage &storage, const char *path, const ch
 }
 
 namespace {
+// Bytes of the version 2 copy collected before each append to the temporary file.
+constexpr size_t kUpgradeBatch = 4096;
+}  // namespace
+
+UpgradeResult upgradeToCurrent(DailyHistoryStorage &storage, const char *path, bool span) {
+    if (!path) return UpgradeResult::Failed;
+    bool exists = false;
+    size_t size = 0;
+    if (!storage.fileInfo(path, exists, size)) return UpgradeResult::Failed;
+    if (!exists || size == 0) return UpgradeResult::Current;
+
+    // Every append asks: read only the first column until a rewrite is due.
+    char start[16];
+    size_t got = 0;
+    const size_t head = size < sizeof(start) ? size : sizeof(start);
+    if (!storage.readRange(path, 0, start, head, got) || got != head) return UpgradeResult::Failed;
+    QuarterHourRow::Version version = QuarterHourRow::Version::V2;
+    if (!QuarterHourRow::versionOf(start, got, version)) {
+        LOGE(kTag, "%s: not a long-term history file; not upgraded", path);
+        return UpgradeResult::BadFile;
+    }
+    if (version == QuarterHourRow::Version::V2) return UpgradeResult::Current;
+
+    std::unique_ptr<char[]> chunk(new (std::nothrow) char[kReadChunk]);
+    if (!chunk) {
+        LOGE(kTag, "no memory to upgrade %s", path);
+        return UpgradeResult::Failed;
+    }
+    // The header: the first line, which a supported file always completes.
+    const size_t first = size < kReadChunk ? size : kReadChunk;
+    if (!storage.readRange(path, 0, chunk.get(), first, got) || got != first) return UpgradeResult::Failed;
+    const char *newline = static_cast<const char *>(memchr(chunk.get(), '\n', got));
+    String text;
+    if (!newline || !QuarterHourRow::upgradeHeaderV1(chunk.get(), static_cast<size_t>(newline - chunk.get()),
+                                                     span, text)) {
+        LOGE(kTag, "%s: version 1 header not readable; not upgraded", path);
+        return UpgradeResult::BadFile;
+    }
+    text += '\n';
+
+    const String temp = String(path) + ".up";
+    if (!storage.removeFile(temp.c_str())) return UpgradeResult::Failed; // an earlier attempt's leftover
+    size_t offset = static_cast<size_t>(newline - chunk.get()) + 1;
+    bool at_line_start = true;
+    while (offset < size) {
+        const size_t want = size - offset < kReadChunk ? size - offset : kReadChunk;
+        if (!storage.readRange(path, offset, chunk.get(), want, got) || got != want) {
+            storage.removeFile(temp.c_str());
+            return UpgradeResult::Failed;
+        }
+        for (size_t i = 0; i < got; ++i) {
+            const char ch = chunk[i];
+            if (ch == '\0') {
+                // appendText takes C strings: a NUL byte cannot be copied.
+                LOGE(kTag, "%s: NUL byte at offset %u; not upgraded", path, static_cast<unsigned>(offset + i));
+                storage.removeFile(temp.c_str());
+                return UpgradeResult::BadFile;
+            }
+            if (ch == '\n' && !at_line_start) QuarterHourRow::appendEmptyDerivedColumns(text);
+            text += ch;
+            at_line_start = ch == '\n';
+        }
+        offset += got;
+        if (text.length() >= kUpgradeBatch) {
+            if (!storage.appendText(temp.c_str(), text.c_str())) {
+                storage.removeFile(temp.c_str());
+                return UpgradeResult::Failed;
+            }
+            text = String();
+        }
+    }
+    if (!at_line_start) {
+        LOGE(kTag, "%s: last line unterminated; not upgraded", path);
+        storage.removeFile(temp.c_str());
+        return UpgradeResult::BadFile;
+    }
+    if ((text.length() != 0 && !storage.appendText(temp.c_str(), text.c_str())) ||
+        !storage.replaceWithFileAtomic(path, temp.c_str())) {
+        storage.removeFile(temp.c_str());
+        return UpgradeResult::Failed;
+    }
+    LOGW(kTag, "upgraded %s to %s (derived readings empty in its earlier rows)", path,
+         QuarterHourRow::kStartColumn);
+    return UpgradeResult::Upgraded;
+}
+
+namespace {
 
 // The one line reader behind every long-term file: header check, then each
 // decodable row in order; bad lines skipped and logged.
@@ -234,6 +321,7 @@ ReadResult readFile(const DailyHistoryStorage &storage, const char *path, ReadSt
     uint32_t line_no = 0;
     bool header_done = false;
     bool stop = false;
+    QuarterHourRow::Version version = QuarterHourRow::Version::V2;
 
     // Returns false if reading must end (bad header or caller stop).
     const auto finish_line = [&](bool terminated) -> bool {
@@ -241,7 +329,7 @@ ReadResult readFile(const DailyHistoryStorage &storage, const char *path, ReadSt
         if (!header_done) {
             header_done = true;
             if (overlong || !terminated ||
-                decode_header(line.get(), line_len) != QuarterHourRow::DecodeResult::Ok) {
+                decode_header(line.get(), line_len, version) != QuarterHourRow::DecodeResult::Ok) {
                 LOGW(kTag, "%s: unsupported header, file not read", path);
                 return false;
             }
@@ -249,7 +337,7 @@ ReadResult readFile(const DailyHistoryStorage &storage, const char *path, ReadSt
         }
         RowT row;
         QuarterHourRow::DecodeResult decoded = QuarterHourRow::DecodeResult::Malformed;
-        if (!overlong) decoded = decode_row(line.get(), line_len, row);
+        if (!overlong) decoded = decode_row(line.get(), line_len, version, row);
         if (!terminated || decoded != QuarterHourRow::DecodeResult::Ok) {
             ++stats.skipped;
             LOGW(kTag, "%s: skipped line %u (%s)", path, static_cast<unsigned>(line_no),

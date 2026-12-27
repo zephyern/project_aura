@@ -101,15 +101,16 @@ void test_span_rows_round_trip_and_layouts_do_not_mix() {
     String text;
     TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::appendSpanRow(span, text)));
     QuarterHourRow::SpanRow back;
-    TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::decodeSpanRow(text.c_str(), text.length() - 1, back)));
+    TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::decodeSpanRow(text.c_str(), text.length() - 1, QuarterHourRow::Version::V2, back)));
     assertSameRecord(span, back);
     String qh, sh;
     QuarterHourRow::appendHeader(qh);
     QuarterHourRow::appendSpanHeader(sh);
+    QuarterHourRow::Version version = QuarterHourRow::Version::V2;
     TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourRow::DecodeResult::BadHeader),
-                      static_cast<int>(QuarterHourRow::decodeHeader(sh.c_str(), sh.length() - 1)));
+                      static_cast<int>(QuarterHourRow::decodeHeader(sh.c_str(), sh.length() - 1, version)));
     TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourRow::DecodeResult::BadHeader),
-                      static_cast<int>(QuarterHourRow::decodeSpanHeader(qh.c_str(), qh.length() - 1)));
+                      static_cast<int>(QuarterHourRow::decodeSpanHeader(qh.c_str(), qh.length() - 1, version)));
     QuarterHourRow::SpanRow reversed = span;
     reversed.end_epoch = span.start_epoch;
     String unchanged;
