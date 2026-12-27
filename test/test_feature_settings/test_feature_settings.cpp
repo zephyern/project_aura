@@ -271,7 +271,7 @@ void test_log_off_turns_the_ranges_off_on_both() {
     {
         Harness h;
         h.post("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true,\"lifetime_enabled\":true,"
-               "\"multi_enabled\":true,\"axis_enabled\":false,\"fullscreen_enabled\":false}",
+               "\"multi_enabled\":true,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
                WebChartsSettingsHandlers::handlePost);
         TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
                           static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, false)));
@@ -315,9 +315,9 @@ void test_no_card_web_refuses_the_log_and_each_range() {
     const char *ranges[] = {
         kChartsMonth,
         "{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":true,\"lifetime_enabled\":false,"
-        "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false}",
+        "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
         "{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":true,"
-        "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false}",
+        "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
     };
     for (const char *body : ranges) {
         StorageManager::resetTestPersistence();
@@ -353,7 +353,7 @@ void test_no_card_keeps_an_existing_range_saveable() {
     Harness h(false);
     TEST_ASSERT_TRUE(h.storage.config().charts.month_enabled);
     h.post("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":false,\"lifetime_enabled\":false,"
-           "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false}",
+           "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
            WebChartsSettingsHandlers::handlePost);
     TEST_ASSERT_TRUE(h.storage.config().charts.band_enabled);
     TEST_ASSERT_EQUAL(static_cast<int>(Result::CardRequired),
@@ -393,7 +393,7 @@ void test_device_weather_switch_keeps_the_key_and_place_and_reconfigures() {
 void test_device_chart_switch_keeps_the_multi_chart_setting() {
     Harness h;
     h.post("{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":false,"
-           "\"multi_enabled\":true,\"axis_enabled\":false,\"fullscreen_enabled\":false}",
+           "\"multi_enabled\":true,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
            WebChartsSettingsHandlers::handlePost);
     TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
                       static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartMonth, true)));
