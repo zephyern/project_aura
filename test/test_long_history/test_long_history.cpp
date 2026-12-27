@@ -38,7 +38,6 @@ constexpr const char *kQ8 = "/aura/history/15min/2026/11/2026-11-08.csv";
 constexpr const char *kQ9 = "/aura/history/15min/2026/11/2026-11-09.csv";
 constexpr const char *kQ10 = "/aura/history/15min/2026/11/2026-11-10.csv";
 constexpr const char *kHourly = "/aura/history/hourly/2026-11.csv";
-constexpr const char *kHeader = "date,metric,unit,min,min_time,max,max_time,sample_count\n";
 constexpr int TEMP = ChartsHistory::METRIC_TEMPERATURE;
 
 SdTempRoot *g_root = nullptr;
@@ -151,12 +150,9 @@ void tearDown() {
     WakePowerGuard::resetForTest();
 }
 
-// The upstream daily history runs beside the long-term one and owns its
-// files: clear all leaves them.
-void test_clear_all_removes_every_group_and_keeps_the_upstream_files() {
+// The first day is the earliest local day of any long-term record.
+void test_first_day_is_the_earliest_local_day() {
     writeQuarters(kNov8, kNov10 + 6 * kH);
-    g_root->write("/aura/history/daily.csv", kHeader);
-    g_root->write("/aura/history/current_day.a.bin", "x");
     Rig rig;
     rig.history.poll(static_cast<time_t>(kNov10 + 6 * kH), true, LongHistory::Space{});
     TEST_ASSERT_TRUE(g_root->exists(kHourly));
@@ -164,33 +160,6 @@ void test_clear_all_removes_every_group_and_keeps_the_upstream_files() {
     char first[16] = {};
     TEST_ASSERT_TRUE(rig.history.firstDay(first, sizeof(first)));
     TEST_ASSERT_EQUAL_STRING("2026-11-07", first);
-
-    LongHistory::OpResults r;
-    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Done), static_cast<int>(rig.history.clearAll(r)));
-    TEST_ASSERT_TRUE(r.ok());
-    const char *groups[] = {"/aura/history/15min", "/aura/history/hourly", "/aura/history/days",
-                            "/aura/history/weeks"};
-    for (const char *g : groups) {
-        const LongHistory::OpResult *item = find(r, g);
-        TEST_ASSERT_NOT_NULL(item);
-        TEST_ASSERT_TRUE(item->ok);
-        TEST_ASSERT_FALSE(g_root->exists(g));
-    }
-    TEST_ASSERT_NULL(find(r, "/aura/history/daily.csv"));
-    TEST_ASSERT_NULL(find(r, "/aura/history/current_day.a.bin"));
-    TEST_ASSERT_EQUAL_STRING(kHeader, g_root->read("/aura/history/daily.csv").c_str());
-    TEST_ASSERT_EQUAL_STRING("x", g_root->read("/aura/history/current_day.a.bin").c_str());
-    TEST_ASSERT_FALSE(rig.history.firstDay(first, sizeof(first)));
-}
-
-void test_failed_removal_is_reported() {
-    g_root->write("/aura/history/15min", "x"); // a file where the directory is expected
-    Rig rig;
-    LongHistory::OpResults r;
-    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Done), static_cast<int>(rig.history.clearAll(r)));
-    TEST_ASSERT_FALSE(r.ok());
-    TEST_ASSERT_FALSE(find(r, "/aura/history/15min")->ok);
-    TEST_ASSERT_TRUE(find(r, "/aura/history/hourly")->ok); // the other groups are still attempted
 }
 
 void test_clear_today_cuts_only_today_across_two_utc_files() {
@@ -525,10 +494,16 @@ void test_month_load_reports_off_and_no_card() {
 }
 
 void test_operations_refused_when_off() {
+    // Polled with a trusted clock first, so a refusal is Off and not NoTime.
+    writeQuarters(kNov8, kNov10 + 6 * kH);
     Rig rig;
+    const time_t now = static_cast<time_t>(kNov10 + 6 * kH);
+    rig.history.poll(now, true, LongHistory::Space{});
     rig.history.setEnabled(false);
     LongHistory::OpResults r;
-    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Off), static_cast<int>(rig.history.clearAll(r)));
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Off), static_cast<int>(rig.history.clearToday(now, r)));
+    TEST_ASSERT_TRUE(r.items.empty());
+    TEST_ASSERT_EQUAL(static_cast<int>(LongHistory::OpStatus::Off), static_cast<int>(rig.history.clearFuture(now, r)));
     TEST_ASSERT_TRUE(r.items.empty());
 }
 
@@ -653,8 +628,7 @@ void test_lost_rows_reach_the_health() {
 
 int main(int, char **) {
     UNITY_BEGIN();
-    RUN_TEST(test_clear_all_removes_every_group_and_keeps_the_upstream_files);
-    RUN_TEST(test_failed_removal_is_reported);
+    RUN_TEST(test_first_day_is_the_earliest_local_day);
     RUN_TEST(test_clear_today_cuts_only_today_across_two_utc_files);
     RUN_TEST(test_operations_refused_when_off);
     RUN_TEST(test_hourly_chart_reads_the_range_and_the_hour_in_progress);

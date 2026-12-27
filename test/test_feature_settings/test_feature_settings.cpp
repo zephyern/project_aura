@@ -511,44 +511,51 @@ void test_log_that_cannot_start_is_refused_and_shown() {
     TEST_ASSERT_FALSE(h.get(WebDailyHistoryHandlers::handleSettingsGet)["log_failed"].as<bool>());
 }
 
-// Clear history on the web page clears the upstream daily history always and,
-// while the log runs, the long-term files too (long-term first: a refusal
-// deletes nothing). With the log off the long-term files are left alone.
-void test_web_clear_history_follows_the_log() {
+// Clear history on the web page clears only the upstream daily history, exactly
+// as upstream, with the log on or off: the long-term log is never cleared by it
+// (Daniel's decision), and a busy long-term history does not hold it up.
+void test_web_clear_history_keeps_the_log() {
     Harness h;
     const char *upstream = DailyExtremaHistory::kDailyCsvPath;
+    const char *quarter = "/aura/history/15min/2026/11/2026-11-08.csv";
     const char *hourly = "/aura/history/hourly/2026-11.csv";
+    const char *days = "/aura/history/days/2026.csv";
+    const char *weeks = "/aura/history/weeks/2026.csv";
+    const char *ours[] = {quarter, hourly, days, weeks};
+    auto checkKept = [&](const ArduinoJson::JsonDocument &reply) {
+        TEST_ASSERT_TRUE(reply["success"].as<bool>());
+        TEST_ASSERT_EQUAL(200, h.request.response_status);
+        TEST_ASSERT_FALSE(h.root.exists(upstream));
+        for (const char *path : ours) {
+            TEST_ASSERT_TRUE(h.root.exists(path));
+            TEST_ASSERT_EQUAL_STRING("kept", h.root.read(path).c_str());
+        }
+        bool listed_upstream = false;
+        for (ArduinoJson::JsonObjectConst item : reply["files"].as<ArduinoJson::JsonArrayConst>()) {
+            const String path = item["path"].as<const char *>();
+            listed_upstream = listed_upstream || path == upstream;
+            TEST_ASSERT_FALSE(path.startsWith("/aura/history/15min") || path.startsWith("/aura/history/hourly") ||
+                              path.startsWith("/aura/history/days") || path.startsWith("/aura/history/weeks"));
+        }
+        TEST_ASSERT_TRUE(listed_upstream);
+    };
+    auto writeAll = [&]() {
+        h.root.write(upstream, "x");
+        for (const char *path : ours) h.root.write(path, "kept");
+    };
+
     h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
-    h.root.write(upstream, "x");
-    h.root.write(hourly, "x");
+    writeAll();
+    checkKept(h.post("{}", WebDailyHistoryHandlers::handleClearHistory));
+
+    writeAll();
     h.history.setOperationRunningForTest(true);
-    ArduinoJson::JsonDocument refused = h.send("{}", WebDailyHistoryHandlers::handleClearHistory);
-    TEST_ASSERT_EQUAL(503, h.request.response_status);
-    TEST_ASSERT_EQUAL_STRING("Long-term history is busy; try again", refused["error"].as<const char *>());
-    TEST_ASSERT_TRUE(h.root.exists(upstream));
-    TEST_ASSERT_TRUE(h.root.exists(hourly));
+    checkKept(h.post("{}", WebDailyHistoryHandlers::handleClearHistory));
     h.history.setOperationRunningForTest(false);
 
-    ArduinoJson::JsonDocument both = h.post("{}", WebDailyHistoryHandlers::handleClearHistory);
-    TEST_ASSERT_TRUE(both["success"].as<bool>());
-    TEST_ASSERT_FALSE(h.root.exists(upstream));
-    TEST_ASSERT_FALSE(h.root.exists(hourly));
-    bool listed_upstream = false, listed_hourly = false;
-    for (ArduinoJson::JsonObject item : both["files"].as<ArduinoJson::JsonArray>()) {
-        const String path = item["path"].as<const char *>();
-        listed_upstream = listed_upstream || path == upstream;
-        listed_hourly = listed_hourly || path == "/aura/history/hourly";
-    }
-    TEST_ASSERT_TRUE(listed_upstream);
-    TEST_ASSERT_TRUE(listed_hourly);
-
     h.post(kLogOff, WebDailyHistoryHandlers::handleSettingsPost);
-    h.root.write(upstream, "x");
-    h.root.write(hourly, "x");
-    ArduinoJson::JsonDocument off = h.post("{}", WebDailyHistoryHandlers::handleClearHistory);
-    TEST_ASSERT_TRUE(off["success"].as<bool>());
-    TEST_ASSERT_FALSE(h.root.exists(upstream));
-    TEST_ASSERT_TRUE(h.root.exists(hourly));
+    writeAll();
+    checkKept(h.post("{}", WebDailyHistoryHandlers::handleClearHistory));
 }
 
 void test_saved_switches_survive_a_restart() {
@@ -586,7 +593,7 @@ int main(int, char **) {
     RUN_TEST(test_history_log_saved_on_runs_from_the_start);
     RUN_TEST(test_busy_history_changes_nothing_on_both);
     RUN_TEST(test_log_that_cannot_start_is_refused_and_shown);
-    RUN_TEST(test_web_clear_history_follows_the_log);
+    RUN_TEST(test_web_clear_history_keeps_the_log);
     RUN_TEST(test_saved_switches_survive_a_restart);
     return UNITY_END();
 }

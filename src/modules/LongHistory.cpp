@@ -80,13 +80,6 @@ bool firstRecord(const QuarterHourRow::SpanRow &row, size_t, void *context) {
     return false;
 }
 
-const char *treeGroups[] = {
-    LongHistoryFiles::kQuarterRoot,
-    LongHistoryFiles::kHourlyRoot,
-    LongHistoryFiles::kDailyRoot,
-    LongHistoryFiles::kWeeklyRoot,
-};
-
 } // namespace
 
 LongHistory::Lock::Lock(const LongHistory &owner, uint32_t timeout_ms) : owner_(owner), locked_(false) {
@@ -551,21 +544,6 @@ void LongHistory::endOp() {
         setWritersEnabled(enabled_); // prepares and rebuilds from the files left
         return;
     }
-}
-
-LongHistory::OpStatus LongHistory::clearAll(OpResults &results) {
-    results = OpResults{};
-    const OpStatus begun = beginOp();
-    if (begun != OpStatus::Done) return begun;
-    for (const char *root : treeGroups) {
-        const LongHistoryFiles::TreeRemoveResult r = LongHistoryFiles::removeTree(storage_, root);
-        results.add(root, r != LongHistoryFiles::TreeRemoveResult::Absent,
-                    r == LongHistoryFiles::TreeRemoveResult::Removed,
-                    r != LongHistoryFiles::TreeRemoveResult::Failed);
-    }
-    endOp();
-    if (!results.ok()) LOGE(kTag, "clear history: some files could not be removed");
-    return OpStatus::Done;
 }
 
 LongHistory::OpStatus LongHistory::clearToday(time_t now, OpResults &results) {

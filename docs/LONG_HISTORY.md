@@ -324,21 +324,22 @@ Web routes:
 |---|---|
 | `GET /api/history/daily.csv`, `GET /api/history/current-day.csv` | The upstream files, as upstream, log on or off. |
 | `GET /api/history/daily/status` | As upstream; while the log runs it also has `long_history.first_day`, the earliest local day of any long-term record, and `long_history.storage`, the storage status ("On the web page", below). |
-| `POST /api/history/clear` | As upstream (deletes `daily.csv` and `current_day.*.bin`). While the log runs it first deletes `/aura/history/15min/`, `hourly/`, `days/`, `weeks/` and starts the long-term history again from nothing. |
+| `POST /api/history/clear` | Exactly as upstream (deletes `daily.csv` and `current_day.*.bin`), log on or off. It never touches the long-term log: `/aura/history/15min/`, `hourly/`, `days/` and `weeks/` are kept. |
 | `POST /api/history/current-day/clear` | As upstream (today's state). While the log runs it first deletes everything long-term from today's local midnight on: today's 15-minute rows (in up to two UTC-named files) and every summary record that contains any of them; the summaries are then rebuilt from the 15-minute rows that remain. Earlier days are untouched. |
 | `POST /api/history/future/clear` | Long-term only; 409 "The long-term history log is off" when it is not running. |
 
-The long-term part of a clear runs first: when it refuses ("Long-term history is busy;
-try again", 503; "Device time is not set; today is unknown", 409) nothing is deleted,
-the upstream part included. Both clear routes answer `{success, files:[{path, existed,
-removed, ok}]}` listing the upstream files and, with the log on, each long-term group or
-cut file; any failure gives `success: false` and HTTP 500. The dashboard confirms:
+Nothing on the device or the web page deletes the whole long-term log: "Clear history"
+leaves it alone (Daniel's decision, Dec 26, 2026: it would throw away months or years of
+data). In the current-day clear the long-term part runs first: when it refuses
+("Long-term history is busy; try again", 503; "Device time is not set; today is
+unknown", 409) nothing is deleted, the upstream part included. Both clear routes answer
+`{success, files:[{path, existed, removed, ok}]}` listing the upstream files and, for the
+current-day clear with the log on, each long-term cut file; any failure gives
+`success: false` and HTTP 500. The dashboard confirms:
 
-- Log off: "Delete daily CSV and current day history?" and "Delete current day history
-  snapshot?" (upstream).
-- Log on: "Delete daily CSV and current day history, and ALL long-term history on the SD
-  card? Every 15-minute, hourly, daily and weekly file since <first day> will be deleted.
-  This cannot be undone." and "Delete current day history snapshot and today's long-term
+- Clear history, log on or off: "Delete daily CSV and current day history?" (upstream).
+- Clear current day, log off: "Delete current day history snapshot?" (upstream).
+- Clear current day, log on: "Delete current day history snapshot and today's long-term
   history? Earlier days are kept."
 
 A long-term clear stops its writers (dropping the quarter, hour, day and week in
@@ -348,11 +349,10 @@ history work meanwhile.
 Host tests: `test/test_daily_histories_together` (both histories on two threads leave
 byte for byte the files they leave one after the other; a held card lock holds both;
 the log off and on again never stops the upstream history; no card, no writes),
-`test/test_long_history` (clear all removes every group and keeps the upstream files, a
-failed removal is reported, clear today across two UTC files with summaries rebuilt,
-operations refused when off), `test/test_feature_settings` (clear history with the log
-on, busy and off), `scripts/tests/dashboard-sd-recovery.test.mjs` (both confirm texts
-with the log on and off).
+`test/test_long_history` (the first day is the earliest local day, clear today across two UTC files with summaries rebuilt,
+operations refused when off), `test/test_feature_settings` (clear history keeps every
+long-term file with the log on, busy and off), `scripts/tests/dashboard-sd-recovery.test.mjs` (the clear history confirm is
+upstream's; the current-day confirm with the log on and off).
 
 ## Glyphs
 
@@ -374,8 +374,8 @@ and either the full action is "stop recording" or there is nothing left to delet
 
 When 15-minute rows were lost (above), the verdict becomes `RowsLost` with the first and
 last lost quarter, replacing `Ok`, `WriteError`, `ClockBehind`, `Full` and `LowSpace` (but
-not `Off`, `NoCard` or `RecordingStopped`). It stays until the log is switched off, the
-history is cleared or the device restarts, so a loss is never hidden by a later recovery.
+not `Off`, `NoCard` or `RecordingStopped`). It stays until the log is switched off, a long-term clear runs
+(current day or future-dated) or the device restarts, so a loss is never hidden by a later recovery.
 Card-full deletion still acts on the verdict without it.
 
 - The card is full when less than one day's data fits, or a write failed for lack of
