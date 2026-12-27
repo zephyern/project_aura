@@ -130,6 +130,8 @@ void chartGroupMetrics(const String &group_arg,
     metric_count = sizeof(kChartCoreMetrics) / sizeof(kChartCoreMetrics[0]);
 }
 
+bool chartGroupIsDerived(const String &group_arg) { return normalize_token(group_arg) == "derived"; }
+
 const ChartMetricSpec kChartOutdoorMetric = {"outdoor_temp", "C", ChartsHistory::METRIC_OUTDOOR_TEMP};
 
 bool chartMetricForKey(const String &key, bool outdoor, const ChartMetricSpec *&spec) {

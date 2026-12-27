@@ -3,6 +3,7 @@
 #include <ArduinoJson.h>
 
 #include "ui/ChartPeriod.h"
+#include "ui/DerivedChart.h"
 #include "ui/UiStrings.h"
 #include "web/WebLongChartsApiUtils.h"
 
@@ -34,46 +35,46 @@ void setUp() {}
 void tearDown() {}
 
 void test_parse_accepts_month_metric_and_period() {
-    WebLongChartsApiUtils::ParseResult r = WebLongChartsApiUtils::parseRequest("month", "co2", "24323", false);
+    WebLongChartsApiUtils::ParseResult r = WebLongChartsApiUtils::parseRequest("month", "co2", "24323", false, false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_EQUAL_STRING("co2", r.request.metric->key);
     TEST_ASSERT_FALSE(r.request.latest);
     TEST_ASSERT_EQUAL_INT32(24323, r.request.period);
-    r = WebLongChartsApiUtils::parseRequest("month", "pm4", "latest", false);
+    r = WebLongChartsApiUtils::parseRequest("month", "pm4", "latest", false, false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_TRUE(r.request.latest);
     TEST_ASSERT_EQUAL_INT(ChartsHistory::METRIC_PM4, r.request.metric->metric);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Month), static_cast<int>(r.request.range));
-    r = WebLongChartsApiUtils::parseRequest("year", "temperature", "2026", false);
+    r = WebLongChartsApiUtils::parseRequest("year", "temperature", "2026", false, false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Year), static_cast<int>(r.request.range));
     TEST_ASSERT_EQUAL_INT32(2026, r.request.period);
-    r = WebLongChartsApiUtils::parseRequest("lifetime", "co2", "latest", false);
+    r = WebLongChartsApiUtils::parseRequest("lifetime", "co2", "latest", false, false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_EQUAL_INT(static_cast<int>(LongChartLoad::Range::Lifetime), static_cast<int>(r.request.range));
     TEST_ASSERT_TRUE(r.request.latest);
 }
 
 void test_parse_refuses_bad_arguments() {
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("week", "co2", "1", false).ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "dust", "1", false).ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "", false).ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "-3", false).ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "12a", false).ok);
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "1234567890", false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("week", "co2", "1", false, false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "dust", "1", false, false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "", false, false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "-3", false, false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "12a", false, false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "co2", "1234567890", false, false).ok);
 }
 
 // "outdoor_temp" is a metric only while weather is on (docs/WEATHER.md);
 // off, it is refused like any unknown key, as before.
 void test_parse_knows_outdoor_temperature_only_while_weather_is_on() {
-    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "outdoor_temp", "latest", false).ok);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "outdoor_temp", "latest", false, false).ok);
     TEST_ASSERT_EQUAL_STRING("Unknown metric",
-                             WebLongChartsApiUtils::parseRequest("month", "outdoor_temp", "latest", false).error);
-    WebLongChartsApiUtils::ParseResult r = WebLongChartsApiUtils::parseRequest("year", "outdoor_temp", "2026", true);
+                             WebLongChartsApiUtils::parseRequest("month", "outdoor_temp", "latest", false, false).error);
+    WebLongChartsApiUtils::ParseResult r = WebLongChartsApiUtils::parseRequest("year", "outdoor_temp", "2026", true, false);
     TEST_ASSERT_TRUE(r.ok);
     TEST_ASSERT_EQUAL_INT(ChartsHistory::METRIC_OUTDOOR_TEMP, r.request.metric->metric);
     TEST_ASSERT_EQUAL_STRING("C", r.request.metric->unit);
-    TEST_ASSERT_TRUE(WebLongChartsApiUtils::parseRequest("month", "co2", "latest", true).ok);
+    TEST_ASSERT_TRUE(WebLongChartsApiUtils::parseRequest("month", "co2", "latest", true, false).ok);
     // The source rule the device uses for its own charts.
     TEST_ASSERT_TRUE(ChartsHistory::metricHasSource(ChartsHistory::METRIC_OUTDOOR_TEMP));
     TEST_ASSERT_TRUE(ChartsHistory::metricHasSource(ChartsHistory::METRIC_OPTIONAL_GAS));
@@ -126,7 +127,7 @@ void test_month_json_has_line_band_and_gaps() {
     TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("optional_gas", false, spec));
     const int32_t period = ChartPeriod::monthIndex(2026, 12);
     ArduinoJson::JsonDocument doc;
-    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Month, *spec,
+    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Month, spec->key,
                                          "ppb", 1000.0f, period, WebLongChartsApiUtils::Periods{period - 1, period},
                                          twoSlotChart());
     TEST_ASSERT_TRUE(doc["success"].as<bool>());
@@ -151,7 +152,7 @@ void test_year_json_names_the_year() {
     const WebChartsUtils::ChartMetricSpec *spec = nullptr;
     TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("temperature", false, spec));
     ArduinoJson::JsonDocument doc;
-    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Year, *spec,
+    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Year, spec->key,
                                          "C", 1.0f, 2026, WebLongChartsApiUtils::Periods{2025, 2026},
                                          twoSlotChart());
     TEST_ASSERT_EQUAL_STRING("year", doc["range"].as<const char *>());
@@ -165,13 +166,69 @@ void test_lifetime_json_has_no_year_or_month() {
     const WebChartsUtils::ChartMetricSpec *spec = nullptr;
     TEST_ASSERT_TRUE(WebChartsUtils::chartMetricForKey("co2", false, spec));
     ArduinoJson::JsonDocument doc;
-    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Lifetime, *spec,
+    WebLongChartsApiUtils::fillChartJson(doc.to<ArduinoJson::JsonObject>(), LongChartLoad::Range::Lifetime, spec->key,
                                          "ppm", 1.0f, 0, WebLongChartsApiUtils::Periods{0, 0}, twoSlotChart());
     TEST_ASSERT_EQUAL_STRING("lifetime", doc["range"].as<const char *>());
     TEST_ASSERT_EQUAL_INT32(0, doc["period"].as<int32_t>());
     TEST_ASSERT_TRUE(doc["year"].isNull());
     TEST_ASSERT_TRUE(doc["month"].isNull());
     TEST_ASSERT_EQUAL_FLOAT(2.0f, doc["line"]["mean"][0].as<float>());
+}
+
+// charts.derived_enabled: the four derived readings are metrics only while it
+// is on; off, each is refused as an unknown key, exactly as before.
+void test_parse_knows_derived_readings_only_while_their_switch_is_on() {
+    const char *keys[] = {"dew_point", "abs_humidity", "mold_risk", "aqi"};
+    const DerivedMetrics::Id ids[] = {DerivedMetrics::DEW_POINT, DerivedMetrics::ABS_HUMIDITY,
+                                      DerivedMetrics::MOLD_RISK, DerivedMetrics::AQI};
+    for (int i = 0; i < 4; ++i) {
+        const WebLongChartsApiUtils::ParseResult off =
+            WebLongChartsApiUtils::parseRequest("month", keys[i], "latest", true, false);
+        TEST_ASSERT_FALSE(off.ok);
+        TEST_ASSERT_EQUAL_STRING("Unknown metric", off.error);
+        const WebLongChartsApiUtils::ParseResult on =
+            WebLongChartsApiUtils::parseRequest("year", keys[i], "2026", false, true);
+        TEST_ASSERT_TRUE(on.ok);
+        TEST_ASSERT_NULL(on.request.metric);
+        TEST_ASSERT_NOT_NULL(on.request.derived);
+        TEST_ASSERT_EQUAL_INT(ids[i], on.request.derived->id);
+        TEST_ASSERT_EQUAL_STRING(keys[i], DerivedMetrics::key(on.request.derived->id));
+    }
+    // The stored metrics are unchanged with the switch on.
+    const WebLongChartsApiUtils::ParseResult co2 = WebLongChartsApiUtils::parseRequest("month", "co2", "1", false, true);
+    TEST_ASSERT_TRUE(co2.ok);
+    TEST_ASSERT_NULL(co2.request.derived);
+    TEST_ASSERT_EQUAL_INT(ChartsHistory::METRIC_CO2, co2.request.metric->metric);
+    TEST_ASSERT_FALSE(WebLongChartsApiUtils::parseRequest("month", "dust", "1", false, true).ok);
+}
+
+// A derived Month answer: the key and unit the device tags with, and the
+// zones the device draws (DerivedChart::zones, dew point in C).
+void test_derived_month_json_carries_the_device_zones() {
+    const WebDerivedCharts::Spec *spec = nullptr;
+    TEST_ASSERT_TRUE(WebDerivedCharts::specForKey("mold_risk", spec));
+    const int32_t period = ChartPeriod::monthIndex(2026, 12);
+    ArduinoJson::JsonDocument doc;
+    ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
+    WebLongChartsApiUtils::fillChartJson(root, LongChartLoad::Range::Month, DerivedMetrics::key(spec->id), spec->unit,
+                                         1.0f, period, WebLongChartsApiUtils::Periods{period, period},
+                                         twoSlotChart());
+    const DisplayThresholds::Config thresholds = DisplayThresholds::defaults();
+    TEST_ASSERT_TRUE(WebDerivedCharts::fillZonesJson(root, spec->id, thresholds));
+    TEST_ASSERT_EQUAL_STRING("mold_risk", doc["metric"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("idx", doc["unit"].as<const char *>());
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, doc["line"]["mean"][0].as<float>());
+    DerivedChart::Zones zones;
+    TEST_ASSERT_TRUE(DerivedChart::zones(DerivedMetrics::MOLD_RISK, thresholds, true, zones));
+    TEST_ASSERT_EQUAL_UINT(zones.count + 1U, doc["zones"]["bounds"].size());
+    TEST_ASSERT_EQUAL_UINT(zones.count, doc["zones"]["tones"].size());
+    TEST_ASSERT_TRUE(doc["zones"]["bounds"][0].isNull());
+    TEST_ASSERT_TRUE(doc["zones"]["bounds"][zones.count].isNull());
+    for (uint8_t i = 1; i < zones.count; ++i) {
+        TEST_ASSERT_EQUAL_FLOAT(zones.bounds[i], doc["zones"]["bounds"][i].as<float>());
+    }
+    TEST_ASSERT_EQUAL_STRING("green", doc["zones"]["tones"][0].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("red", doc["zones"]["tones"][3].as<const char *>());
 }
 
 int main(int, char **) {
@@ -183,5 +240,7 @@ int main(int, char **) {
     RUN_TEST(test_month_json_has_line_band_and_gaps);
     RUN_TEST(test_year_json_names_the_year);
     RUN_TEST(test_lifetime_json_has_no_year_or_month);
+    RUN_TEST(test_parse_knows_derived_readings_only_while_their_switch_is_on);
+    RUN_TEST(test_derived_month_json_carries_the_device_zones);
     return UNITY_END();
 }

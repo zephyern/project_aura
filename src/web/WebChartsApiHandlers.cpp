@@ -15,7 +15,10 @@
 #include "core/ChartsRuntimeState.h"
 #include "drivers/DfrOptionalGasSensor.h"
 #include "modules/ChartsHistory.h"
+#include "modules/DisplayThresholds.h"
+#include "modules/StorageManager.h"
 #include "web/WebChartsApiUtils.h"
+#include "web/WebChartsUtils.h"
 #include "web/WebOutdoorCharts.h"
 #include "web/WebResponseUtils.h"
 
@@ -79,6 +82,25 @@ void handleData(WebHandlerContext &context, bool ota_busy) {
                     "\"error_code\":\"WEATHER_UNAVAILABLE\"}");
         return;
     }
+    // The derived readings' charts (charts.derived_enabled, off by default;
+    // web/WebDerivedCharts.h). Off: group=derived is an unknown group, as before.
+    if (!context.storage) {
+        WebResponseUtils::sendNoStoreHeaders(server);
+        server.send(503,
+                    "application/json",
+                    "{\"success\":false,\"error\":\"Settings unavailable\","
+                    "\"error_code\":\"SETTINGS_UNAVAILABLE\"}");
+        return;
+    }
+    const bool derived_on = context.storage->config().charts.derived_enabled;
+    if (derived_on && WebChartsUtils::chartGroupIsDerived(server.arg("group")) && !context.display_thresholds) {
+        WebResponseUtils::sendNoStoreHeaders(server);
+        server.send(503,
+                    "application/json",
+                    "{\"success\":false,\"error\":\"Display thresholds unavailable for the derived charts\","
+                    "\"error_code\":\"THRESHOLDS_UNAVAILABLE\"}");
+        return;
+    }
     const ChartsRuntimeState &history = *context.charts_runtime;
     const std::unique_ptr<const ChartsRuntimeState::Snapshot> snapshot =
         history.copySnapshot();
@@ -128,6 +150,9 @@ void handleData(WebHandlerContext &context, bool ota_busy) {
         snprintf(device_id, sizeof(device_id), "aura_%04" PRIX32 "%08" PRIX32,
                  static_cast<uint32_t>((mac >> 32) & 0xFFFF), static_cast<uint32_t>(mac));
         doc["device_id"] = device_id;
+    } else if (derived_on && WebChartsUtils::chartGroupIsDerived(server.arg("group"))) {
+        WebChartsApiUtils::fillDerivedJson(doc.to<ArduinoJson::JsonObject>(), history_view, server.arg("window"),
+                                           context.display_thresholds->snapshot());
     } else WebChartsApiUtils::fillJson(
         doc.to<ArduinoJson::JsonObject>(),
         history_view,

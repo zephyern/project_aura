@@ -11,6 +11,7 @@
 
 #include "config/AppConfig.h"
 #include "web/WebChartsUtils.h"
+#include "web/WebDerivedCharts.h"
 
 namespace WebChartsApiUtils {
 
@@ -29,32 +30,18 @@ bool history_latest_metric(const HistoryView &history,
     return true;
 }
 
-} // namespace
+// Where a window's slots fall in the history: the first `missing_prefix`
+// slots are before it starts, the rest are entries from `start_offset` on.
+struct Frame {
+    uint16_t window_points = 0;
+    uint16_t missing_prefix = 0;
+    uint16_t start_offset = 0;
+};
 
-void fillJson(ArduinoJson::JsonObject root,
-              const HistoryView &history,
-              const String &window_arg,
-              const String &group_arg,
-              const char *optional_gas_unit, bool include_statistics, bool include_outdoor) {
-    const char *window_name = "3h";
-    const uint16_t window_points = WebChartsUtils::chartWindowPoints(window_arg, window_name);
-
-    const char *group_name = "core";
-    const WebChartsUtils::ChartMetricSpec *group_metrics = nullptr;
-    size_t group_count = 0;
-    WebChartsUtils::chartGroupMetrics(group_arg, group_name, group_metrics, group_count);
-    // Weather on (docs/WEATHER.md): the outdoor line goes on the temperature
-    // chart, so the core group gets its series right after temperature.
-    const WebChartsUtils::ChartMetricSpec *metrics[kMaxSeries] = {};
-    size_t metric_count = 0;
-    for (size_t i = 0; i < group_count && metric_count < kMaxSeries; ++i) {
-        metrics[metric_count++] = &group_metrics[i];
-        if (include_outdoor && group_metrics[i].metric == ChartsHistory::METRIC_TEMPERATURE &&
-            metric_count < kMaxSeries) {
-            metrics[metric_count++] = &WebChartsUtils::kChartOutdoorMetric;
-        }
-    }
-
+// Everything of a /api/charts answer before its series: the shape fields,
+// record_kind and timestamps, for `window_points` slots.
+Frame fill_frame(ArduinoJson::JsonObject root, const HistoryView &history, const char *window_name,
+                 uint16_t window_points, const char *group_name) {
     const uint16_t total_count = history.count();
     const uint16_t available = (total_count < window_points) ? total_count : window_points;
     const uint16_t missing_prefix = static_cast<uint16_t>(window_points - available);
@@ -97,6 +84,47 @@ void fillJson(ArduinoJson::JsonObject root,
         const uint32_t back_steps = static_cast<uint32_t>(window_points - 1U - i);
         timestamps.add(latest_epoch - back_steps * kChartStepS);
     }
+    return Frame{window_points, missing_prefix, start_offset};
+}
+
+} // namespace
+
+void fillDerivedJson(ArduinoJson::JsonObject root, const HistoryView &history, const String &window_arg,
+                     const DisplayThresholds::Config &thresholds) {
+    const char *window_name = "3h";
+    const uint16_t window_points = WebChartsUtils::chartWindowPoints(window_arg, window_name);
+    const Frame frame = fill_frame(root, history, window_name, window_points, "derived");
+    WebDerivedCharts::fillSeriesJson(root["series"].to<ArduinoJson::JsonArray>(), history, frame.window_points,
+                                     frame.missing_prefix, frame.start_offset, thresholds);
+}
+
+void fillJson(ArduinoJson::JsonObject root,
+              const HistoryView &history,
+              const String &window_arg,
+              const String &group_arg,
+              const char *optional_gas_unit, bool include_statistics, bool include_outdoor) {
+    const char *window_name = "3h";
+    const uint16_t window_points = WebChartsUtils::chartWindowPoints(window_arg, window_name);
+
+    const char *group_name = "core";
+    const WebChartsUtils::ChartMetricSpec *group_metrics = nullptr;
+    size_t group_count = 0;
+    WebChartsUtils::chartGroupMetrics(group_arg, group_name, group_metrics, group_count);
+    // Weather on (docs/WEATHER.md): the outdoor line goes on the temperature
+    // chart, so the core group gets its series right after temperature.
+    const WebChartsUtils::ChartMetricSpec *metrics[kMaxSeries] = {};
+    size_t metric_count = 0;
+    for (size_t i = 0; i < group_count && metric_count < kMaxSeries; ++i) {
+        metrics[metric_count++] = &group_metrics[i];
+        if (include_outdoor && group_metrics[i].metric == ChartsHistory::METRIC_TEMPERATURE &&
+            metric_count < kMaxSeries) {
+            metrics[metric_count++] = &WebChartsUtils::kChartOutdoorMetric;
+        }
+    }
+
+    const Frame frame = fill_frame(root, history, window_name, window_points, group_name);
+    const uint16_t missing_prefix = frame.missing_prefix;
+    const uint16_t start_offset = frame.start_offset;
 
     ArduinoJson::JsonArray series = root["series"].to<ArduinoJson::JsonArray>();
     for (size_t i = 0; i < metric_count; ++i) {

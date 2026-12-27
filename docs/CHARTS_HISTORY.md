@@ -61,6 +61,54 @@ Host tests: `test/test_derived_metrics` (formulas against published values, gaps
 against the engine), `test/test_derived_chart` (switch off means no chart, draw-time
 points, zones), `test/test_feature_settings`, `test/test_web_charts_settings_api_utils`.
 
+### Derived readings on the web dashboard
+
+The Charts tab follows the same `derived_enabled` setting. **Off**, the page and every
+answer of `/api/charts` and `/api/charts/long` are what they were before: there is no
+Derived button, `group=derived` is an unknown group and answers as `core` (as any unknown
+group always has), and the four keys are unknown metrics of `/api/charts/long` (400
+"Unknown metric"). **On**, a **Derived** button follows PM; it shows four cards (Dew Point,
+Absolute Humidity, Mold Risk, AQI). Turning the setting off while Derived is on show
+returns the tab to Core.
+
+- **1h, 3h and 24h**: `GET /api/charts?group=derived&window=1h|3h|24h` has the same fields,
+  `record_kind` and `timestamps` as the other groups, with the four readings as its
+  `series` (`dew_point` in C, `abs_humidity` in g/m3, `mold_risk` and `aqi` in idx). The
+  device works each point out when asked, from one five-minute entry, with
+  `DerivedMetrics::fromEntry`, the device chart's own calculation; nothing is stored. A
+  point without a value is `null` (a gap, never zero). `latest` is the newest entry that
+  gives a value. There is no `min`, `max` or other statistics, even with `stats=1`: a
+  derived point has no range, so there is no band, as on the device.
+- **Month, Year and All**: `GET /api/charts/long?metric=dew_point|abs_humidity|mold_risk|aqi`
+  reads the SD history log's derived columns with the device's own reader, and answers as
+  for any other metric (`line` and `band`).
+- **Zones**: each derived series, and each derived `/api/charts/long` answer, carries
+  `"zones": {"bounds": [null, b1, ..., null], "tones": ["green", ...]}`, the coloured zones
+  the device draws (`DerivedChart::zones`, the dew point in C): one more bound than tones,
+  the open outer ends `null`. The page draws them behind the line in its own status
+  colours (green good, yellow moderate, orange poor, red hazard) at a faint strength, cut
+  to the chart; they never widen its scale. A derived answer without zones is shown as a
+  red message on its card, never drawn without them.
+- **Units and scale**: the dew point follows the page's temperature unit, zones included.
+  With the value scale on, the four use the device's axis rules (dew point like
+  temperature; absolute humidity from 0; mold risk 0 to 10; AQI 0 to 100).
+- **Not in Compare**: the derived cards have no Compare button and the four stay out of the
+  picker, as out of the device's multi-sensor chart.
+- **Errors**: with the setting on, `group=derived` answers 503 `THRESHOLDS_UNAVAILABLE`
+  when the display thresholds are not available, and the long route answers 503 "Display
+  thresholds unavailable for the derived charts"; the page shows the message in red where
+  the charts go.
+
+Tests: `scripts/tests/dashboard-chart-derived.test.mjs` and the host tests
+`test/test_web_derived_charts` (switch off: every `/api/charts` answer equals the one
+captured from the code before this change, byte for byte; switch on: each point equals
+`DerivedMetrics::fromEntry` on the same entry, gaps stay `null`, zones as the device's) and
+`test/test_web_long_charts_api_utils` (the four keys only with the setting on; zones on a
+Month answer).
+
+Not verified on hardware: the look of the Derived cards on a real browser against a real
+device.
+
 ## Full-screen chart (`fullscreen_enabled`)
 
 With `fullscreen_enabled` on, a sensor page showing its chart has an arrow button at the

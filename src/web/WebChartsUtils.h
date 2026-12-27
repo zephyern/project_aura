@@ -29,6 +29,10 @@ void chartGroupMetrics(const String &group_arg,
                        const char *&group_name,
                        const ChartMetricSpec *&metrics,
                        size_t &metric_count);
+// The group of the four derived readings ("derived", any case or spacing),
+// which /api/charts answers only while charts.derived_enabled is on
+// (web/WebDerivedCharts.h); chartGroupMetrics() does not know it.
+bool chartGroupIsDerived(const String &group_arg);
 // The outdoor temperature line (docs/WEATHER.md): in no group; /api/charts
 // adds it to the core group, after temperature, while weather is on.
 extern const ChartMetricSpec kChartOutdoorMetric;
