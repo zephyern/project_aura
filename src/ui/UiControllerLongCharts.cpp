@@ -12,7 +12,6 @@
 
 #include <utility>
 
-#include "config/ChartsSettings.h"
 #include "core/Logger.h"
 #include "modules/ChartsHistory.h"
 #include "modules/HourlySummary.h"
@@ -43,7 +42,6 @@ bool yearTitle(int32_t year, char *out, size_t len) {
 
 struct UiController::LongRangeSpec {
     TempGraphRange graph_range;
-    bool ChartsSettings::Values::*enabled;
     const char *(*button_text)();
     // The reads, grids and periods, shared with the web (LongChartLoad).
     LongChartLoad::Range load;
@@ -58,11 +56,11 @@ struct UiController::LongRangeSpec {
 
 // Indexed by LongRange.
 const UiController::LongRangeSpec UiController::kLongRangeSpecs[kLongRangeCount] = {
-    {TEMP_GRAPH_RANGE_MONTH, &ChartsSettings::Values::month_enabled, &UiText::LabelChartRangeMonth,
+    {TEMP_GRAPH_RANGE_MONTH, &UiText::LabelChartRangeMonth,
      LongChartLoad::Range::Month, &monthTitle, ChartAxis::Kind::Days, true},
-    {TEMP_GRAPH_RANGE_YEAR, &ChartsSettings::Values::year_enabled, &UiText::LabelChartRangeYear,
+    {TEMP_GRAPH_RANGE_YEAR, &UiText::LabelChartRangeYear,
      LongChartLoad::Range::Year, &yearTitle, ChartAxis::Kind::Months, false},
-    {TEMP_GRAPH_RANGE_LIFETIME, &ChartsSettings::Values::lifetime_enabled, &UiText::LabelChartRangeLifetime,
+    {TEMP_GRAPH_RANGE_LIFETIME, &UiText::LabelChartRangeLifetime,
      LongChartLoad::Range::Lifetime, nullptr, ChartAxis::Kind::YearMonths, false},
 };
 
@@ -191,9 +189,9 @@ void UiController::on_chart_period_next_event_cb(lv_event_t *e) {
     }
 }
 
-bool UiController::long_range_enabled(LongRange range) const {
-    return storage.config().charts.*kLongRangeSpecs[static_cast<size_t>(range)].enabled;
-}
+// Month, Year and Lifetime all follow the one long-term history setting
+// (FeatureSettings.h): on, the log writes and the three buttons show.
+bool UiController::long_ranges_enabled() const { return storage.config().history_log_enabled; }
 
 const UiController::RangeGroup *UiController::active_range_group() const {
     for (size_t i = 0; i < kRangeGroupCount; ++i) {
@@ -425,10 +423,9 @@ void UiController::hide_chart_message() {
 }
 
 void UiController::sync_long_range_buttons() {
+    const bool enabled = long_ranges_enabled();
     for (size_t r = 0; r < kLongRangeCount; ++r) {
-        const LongRange range = static_cast<LongRange>(r);
         const TempGraphRange graph_range = kLongRangeSpecs[r].graph_range;
-        const bool enabled = long_range_enabled(range);
         for (size_t i = 0; i < kRangeGroupCount; ++i) {
             const RangeGroup &group = kRangeGroups[i];
             if (!enabled && this->*group.range == graph_range) {

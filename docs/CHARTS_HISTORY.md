@@ -175,22 +175,20 @@ saver and the web API all walk that list, so a new setting is one new row there.
 | Key | Default | What it turns on |
 | --- | --- | --- |
 | `band_enabled` | `false` | Faded min/max band on the 1h/3h/24h charts |
-| `month_enabled` | `false` | Month range on every sensor chart |
-| `year_enabled` | `false` | Year range on every sensor chart |
-| `lifetime_enabled` | `false` | Lifetime range ("All") on every sensor chart |
 | `multi_enabled` | `false` | Multi-sensor chart, opened by holding a sensor chart |
 | `axis_enabled` | `false` | Value scale and pinned MAX/MIN/NOW tags on the single-sensor charts ("Value axis" below) |
 | `fullscreen_enabled` | `false` | Full-screen arrow on the sensor charts ("Full-screen chart" below) |
 | `derived_enabled` | `false` | Charts on the dew point, absolute humidity, mold risk and AQI pages ("Derived readings" below) |
 
 - A key missing from the stored config keeps its default (off), like every other setting.
-- `StorageManager::saveHistoryAndCharts` saves the whole section together with the history
-  settings; when the save fails it puts the previous values back, logs `failed to persist
-  history and chart settings` and returns false.
-- The Month, Year and Lifetime ranges are drawn from the history log
-  ([LONG_HISTORY.md](LONG_HISTORY.md)), so `FeatureSettings` changes them together: turning
-  on a range also turns on `history.log_enabled`, turning the log off turns the three ranges
-  off, and turning on the log or a range needs a ready SD card.
+- `StorageManager::saveChartsSettings` saves the whole section; when the save fails it puts
+  the previous values back, logs `failed to persist chart settings` and returns false.
+- The Month, Year and Lifetime ranges are not in this section. They are drawn from the
+  history log ([LONG_HISTORY.md](LONG_HISTORY.md)), so they follow its one setting,
+  `history.log_enabled` (long-term history): on, the log writes and all three buttons show;
+  off, neither. Turning it on needs a ready SD card. Older test builds saved
+  `month_enabled`, `year_enabled` and `lifetime_enabled` here; those keys are no longer read,
+  and the next save of this section leaves them out.
 - A saved change applies at the next chart refresh (within about five seconds); no restart.
 
 ### Web API
@@ -201,17 +199,15 @@ saver and the web API all walk that list, so a new setting is one new row there.
 `true` or `false`. Anything else is refused with HTTP 400 and an error that names the
 problem and lists the accepted keys, for example
 `Unknown field: bands (fields: band_enabled)` or `Missing field: band_enabled (fields: ...)`.
-During a firmware update it answers 503. A failed save answers 500. Turning on a Month, Year
-or Lifetime range with no SD card ready answers 409 with `"error_code":"card_required"` and
-"An SD card is required first: ..." and saves nothing. On success it returns the saved
-values in the same shape as the GET, plus `history`: the history settings (the GET of
-`/api/history/settings`), since a range may have turned the log on. The page shows both
-and says when the log was turned on too. On a refusal (no SD card, a failed save) the page keeps the
+During a firmware update it answers 503. A failed save answers 500. On success it returns
+the saved values in the same shape as the GET. Both the GET and the POST also carry
+`history`: the history settings (the GET of `/api/history/settings`), so the Charts tab
+knows whether the Month, Year and All buttons show. On a failed save the page keeps the
 switches as they were set and shows the reason in red under them.
 
 The dashboard's System tab has a **Device Charts** group with one checkbox per setting and
-a **Save chart settings** button. The band, the Month, Year and Lifetime ranges and the
-value scale also have switches on the device (Settings › MORE ›, [SETTINGS_MORE.md](SETTINGS_MORE.md));
+a **Save chart settings** button. The band, the value scale, the full-screen arrow and
+the derived charts also have switches on the device (Settings › MORE ›, [SETTINGS_MORE.md](SETTINGS_MORE.md));
 both save through `FeatureSettings`, so they change the same stored setting. The
 multi-sensor chart switch is on the web page only.
 
@@ -297,9 +293,9 @@ Tests: `scripts/tests/dashboard-chart-band.test.mjs`.
   <https://lightningchart.com/js-charts/docs/features/xy/area-range/>): the right model,
   but not available for LVGL/C, so the small `ChartBand` geometry above implements it.
 
-## Month range (`month_enabled`)
+## Month range (long-term history, `history.log_enabled`)
 
-With the setting on, every range group on the info screen (all twelve sensor charts) gets a
+With long-term history on, every range group on the info screen (all twelve sensor charts) gets a
 fourth button, **Month**, after 24h. Month shows one local calendar month:
 
 - **Line:** one point per three hours, the sample-weighted mean of the three hourly
@@ -393,7 +389,7 @@ column).
 
 ### On the web dashboard
 
-The Charts tab follows the same `month_enabled` setting: while it is on, a **Month** button
+The Charts tab follows the same long-term history setting: while it is on, a **Month** button
 follows 24h; with it off the page is what it was before. Month shows the same month the
 device would, from the same reads (`LongChartLoad`, above), through one new route:
 
@@ -408,10 +404,10 @@ device would, from the same reads (`LongChartLoad`, above), through one new rout
   local day). Times are Unix seconds; a slot without records is `null`; values are in the
   units of `/api/charts` (the optional gas in ppb when its sensor reports ppb).
 - When the month cannot be read the answer is `success: false` with a `status` and the
-  device's own message: `off` and `no_card` (503), `unreadable` (500), `clock_not_set`
-  (503), `busy` (503, "Long-term history is busy; the chart loads on the next refresh"),
-  `month_off` (404, the Month setting is off) and `no_period` (400, a month outside the
-  limits). The page shows the message in red where the charts go.
+  device's own message: `off` (503, long-term history is off or did not start) and
+  `no_card` (503), `unreadable` (500), `clock_not_set` (503), `busy` (503, "Long-term
+  history is busy; the chart loads on the next refresh") and `no_period` (400, a month
+  outside the limits). The page shows the message in red where the charts go.
 
 The page reads one month per line of the group, draws the line at the middle of each
 three-hour slot and the band as one flat step per local day, always (as on the device),
@@ -429,10 +425,9 @@ load give the same month; the arrow limits; off and no card).
 
 Not verified on hardware: the look of the Month button, header and band on the real panels.
 
-## Year range (`year_enabled`)
+## Year range (long-term history, `history.log_enabled`)
 
-With the setting on, every range group gets a **Year** button after Month (each long range
-has its own setting, so either can be on alone). Year shows one local calendar year:
+With long-term history on, every range group gets a **Year** button after Month. Year shows one local calendar year:
 
 - **Line and band:** one point per local day: the day's mean, and a band from its lowest to
   its highest reading. Both come from the daily files (`/aura/history/days/YYYY.csv`, local
@@ -473,12 +468,11 @@ changes gets its own slot); `dailyChart` itself is tested with Month in
 
 ### Year on the web dashboard
 
-The Charts tab follows `year_enabled` the same way: while it is on, a **Year** button
-follows Month (or 24h when Month is off); with it off the page is what it was before.
+The Charts tab follows long-term history the same way: while it is on, a **Year** button
+follows Month; with it off the page is what it was before.
 The route is the Month one with `range=year` and `period` a year (`2026`) or `latest`; the
 answer has the same fields, with `year` and without `month`, a line and band of one slot
-per day, and `year_off` (404, "The Year chart is off (Device Charts settings)") and
-`no_period` ("No such year in the long-term history") for its own failures. The page
+per day, and `no_period` ("No such year in the long-term history") for its own failures. The page
 draws one point per day with the band joined like the line, as on the device, the year
 between ‹ and ›, and day names like "Mar 5" in the tooltip. Keeping, re-reading and the
 messages work as for Month.
@@ -489,9 +483,9 @@ request and JSON) and `test/test_long_history` (a year read for both callers).
 
 Not verified on hardware: the look of the Year button and month labels on the real panels.
 
-## Lifetime range (`lifetime_enabled`)
+## Lifetime range (long-term history, `history.log_enabled`)
 
-With the setting on, every range group gets an **All** button after Year. It shows
+With long-term history on, every range group gets an **All** button after Year. It shows
 everything recorded, from the oldest record to now, from the week ladder
 (`/aura/history/weeks/w1.csv`, `w2.csv`, ... `w1024.csv`, UTC weeks from Monday
 2026-01-05).
@@ -534,12 +528,11 @@ Not verified on hardware: the look of the All button and the year-month labels.
 
 ### Lifetime on the web dashboard
 
-The Charts tab follows `lifetime_enabled` the same way: while it is on, an **All** button
+The Charts tab follows long-term history the same way: while it is on, an **All** button
 (the device's text) follows Year; with it off the page is what it was before. The route is
 the Month one with `range=lifetime` and `period=latest` (or `0`, its one period); the answer
 has the same fields without `year` and `month`, the line on the ladder level
-`LifetimeChart` chose for it and the band on the finer level, and `lifetime_off` (404, "The
-Lifetime chart is off (Device Charts settings)") and `no_period` ("The Lifetime chart has one
+`LifetimeChart` chose for it and the band on the finer level, and `no_period` ("The Lifetime chart has one
 period: 0 or latest") for its own failures. As on the device there is no ‹ › header; the band
 joins one point per band slot, and the line runs straight between its own slot middles over
 it, so it shows the device's line; dates read like "Mar 5, 2026". It is read again each hour,

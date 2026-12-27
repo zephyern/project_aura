@@ -87,18 +87,6 @@ Failure loadFailure(LongChartLoad::Status status) {
 
 Failure clockNotSet() { return Failure{503, "clock_not_set", deviceText(UiStrings::TextId::MsgChartClockNotSet)}; }
 
-Failure rangeOff(LongChartLoad::Range range) {
-    switch (range) {
-        case LongChartLoad::Range::Year:
-            return Failure{404, "year_off", "The Year chart is off (Device Charts settings)"};
-        case LongChartLoad::Range::Lifetime:
-            return Failure{404, "lifetime_off", "The Lifetime chart is off (Device Charts settings)"};
-        case LongChartLoad::Range::Month:
-            break;
-    }
-    return Failure{404, "month_off", "The Month chart is off (Device Charts settings)"};
-}
-
 Failure noSuchPeriod(LongChartLoad::Range range) {
     switch (range) {
         case LongChartLoad::Range::Year:

@@ -11,26 +11,24 @@
 class LongHistory;
 class WeatherManager;
 
-// Saving the optional feature switches (history log, card-full action, chart
-// band and long ranges, weather). The web page handlers and the on-device
-// MORE settings page both call these, so a switch flipped in either place
-// lands in the same stored setting with the same side effects.
+// Saving the optional feature switches (long-term history, card-full action,
+// chart switches, weather). The web page handlers and the on-device MORE
+// settings page both call these, so a switch flipped in either place lands in
+// the same stored setting with the same side effects.
 //
-// The Month, Year and Lifetime chart ranges are drawn from the history log on
-// the SD card, so the log and those ranges change together:
-// - turning on a range also turns on the log;
-// - turning off the log also turns off the ranges;
-// - turning on the log or a range needs a ready SD card. Without one nothing
-//   is saved and the result is CardRequired, so the page can say so.
-// Each change is one save of all of it. The log switch applies at once: the
-// long-term history (LongHistory) starts or stops right after the save. If it
-// cannot, the save is undone. The upstream daily history always runs and is
-// not touched by any of this.
+// Long-term history (history.log_enabled) is one setting for two things: the
+// history log on the SD card and the Month, Year and Lifetime chart buttons
+// drawn from it. On: the log writes and the buttons show; off: neither, as
+// upstream. Turning it on needs a ready SD card. Without one nothing is saved
+// and the result is CardRequired, so the page can say so. The switch applies
+// at once: the long-term history (LongHistory) starts or stops right after the
+// save. If it cannot, the save is undone. The upstream daily history always
+// runs and is not touched by any of this.
 namespace FeatureSettings {
 
 enum class Result : uint8_t {
     Saved,
-    CardRequired,  // the change turns on the log or a range and no SD card is ready
+    CardRequired,  // the change turns on long-term history and no SD card is ready
     SaveFailed,    // the config file could not be written; nothing changed
     LogBusy,       // the history was busy (a clear running) and could not switch; nothing changed
     LogUnavailable,  // the history log could not start on this device (logged at start); nothing changed
@@ -38,7 +36,7 @@ enum class Result : uint8_t {
 
 // The text the web API returns with CardRequired.
 constexpr const char *kCardRequiredMessage =
-    "An SD card is required first: the history log and the Month, Year and Lifetime views are saved on it. "
+    "An SD card is required first: long-term history (the Month, Year and Lifetime charts) is saved on it. "
     "Insert a card, then try again.";
 // The texts the web API returns with LogBusy and LogUnavailable.
 constexpr const char *kLogBusyMessage =
@@ -47,20 +45,13 @@ constexpr const char *kLogBusyMessage =
 constexpr const char *kLogUnavailableMessage =
     "The history log could not start on this device (see the device log). Nothing was changed.";
 
-// True when any of the Month, Year or Lifetime ranges is on.
-bool usesHistoryLog(const ChartsSettings::Values &charts);
-
 // history.log_enabled / history.full_action, both applied at once through
-// `history`. Turning the log off also turns off the Month, Year and Lifetime
-// ranges.
+// `history`.
 Result saveHistory(StorageManager &storage, LongHistory &history, bool card_ready, bool log_enabled,
                    StorageHealth::FullAction full_action);
 
-// charts.* switches; the charts read the stored values when they draw. When
-// a Month, Year or Lifetime range is on, the history log is saved on too and
-// started through `history`.
-Result saveCharts(StorageManager &storage, LongHistory &history, bool card_ready,
-                  const ChartsSettings::Values &values);
+// charts.* switches; the charts read the stored values when they draw.
+Result saveCharts(StorageManager &storage, const ChartsSettings::Values &values);
 
 // weather.enabled plus, when not null, a new API key or location; the weather
 // manager is reconfigured from the saved values at once.
@@ -74,9 +65,6 @@ enum class Switch : uint8_t {
     HistoryLog,
     CardFullStop,
     ChartBand,
-    ChartMonth,
-    ChartYear,
-    ChartLifetime,
     ChartAxis,
     ChartFullScreen,
     ChartDerived,
@@ -94,8 +82,8 @@ struct Targets {
 bool isOn(const Config::StoredConfig &config, Switch which);
 
 // Saves `which` = `on` through the same save function the web page uses for
-// that setting, keeping every other setting except the ones tied to it
-// above. Anything but Saved means nothing changed.
+// that setting, keeping every other setting. Anything but Saved means nothing
+// changed.
 Result set(const Targets &targets, Switch which, bool on);
 
 }  // namespace FeatureSettings

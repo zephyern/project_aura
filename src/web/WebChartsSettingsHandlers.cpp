@@ -28,11 +28,15 @@ void send_error(WebRequest &server, int status_code, const char *message) {
     send_json(server, status_code, doc);
 }
 
-void send_settings(WebRequest &server, const ChartsSettings::Values &values) {
+// The chart switches plus the history settings: the Month, Year and
+// Lifetime buttons follow history.log_enabled (FeatureSettings.h), so the
+// Charts tab reads both from one answer.
+void send_settings(WebRequest &server, const WebHandlerContext &context) {
     ArduinoJson::JsonDocument doc;
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
     root["success"] = true;
-    WebChartsSettingsApiUtils::fillSettingsJson(root, values);
+    WebChartsSettingsApiUtils::fillSettingsJson(root, context.storage->config().charts);
+    WebDailyHistoryHandlers::fillHistorySettings(root["history"].to<ArduinoJson::JsonObject>(), context);
     send_json(server, 200, doc);
 }
 
@@ -46,7 +50,7 @@ void handleGet(WebHandlerContext &context) {
         send_error(*context.server, 503, "Storage unavailable");
         return;
     }
-    send_settings(*context.server, context.storage->config().charts);
+    send_settings(*context.server, context);
 }
 
 void handlePost(WebHandlerContext &context, bool ota_busy, const char *ota_busy_json) {
@@ -57,8 +61,8 @@ void handlePost(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         server->send(503, "application/json", ota_busy_json);
         return;
     }
-    if (!context.storage || !context.long_history) {
-        send_error(*server, 503, !context.storage ? "Storage unavailable" : "Daily history unavailable");
+    if (!context.storage) {
+        send_error(*server, 503, "Storage unavailable");
         return;
     }
     const WebChartsSettingsApiUtils::ParseResult parsed =
@@ -67,17 +71,9 @@ void handlePost(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         send_error(*server, 400, parsed.error_message.c_str());
         return;
     }
-    const FeatureSettings::Result result =
-        FeatureSettings::saveCharts(*context.storage, *context.long_history,
-                                    WebDailyHistoryHandlers::sdCardReady(context), parsed.values);
+    const FeatureSettings::Result result = FeatureSettings::saveCharts(*context.storage, parsed.values);
     if (WebDailyHistoryHandlers::sendFeatureSaveError(*server, result, "Failed to save chart settings")) return;
-    // With the history settings, since a Month, Year or Lifetime range turns the log on.
-    ArduinoJson::JsonDocument doc;
-    ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
-    root["success"] = true;
-    WebChartsSettingsApiUtils::fillSettingsJson(root, context.storage->config().charts);
-    WebDailyHistoryHandlers::fillHistorySettings(root["history"].to<ArduinoJson::JsonObject>(), context);
-    send_json(*server, 200, doc);
+    send_settings(*server, context);
 }
 
 } // namespace WebChartsSettingsHandlers

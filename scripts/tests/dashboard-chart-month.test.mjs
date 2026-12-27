@@ -4,8 +4,8 @@ import test from 'node:test';
 import vm from 'node:vm';
 
 // The Month and Year charts on the Charts tab (docs/CHARTS_HISTORY.md): a
-// Month and a Year button, each only while the device's charts.month_enabled
-// or charts.year_enabled setting is on, one local month (with a step band per
+// Month, a Year and an All button, all three only while the device's one
+// long-term history setting (history.log_enabled) is on, one local month (with a step band per
 // day) or year (one point per day) from /api/charts/long, the ‹ › header, and
 // the device's messages in red when the period cannot be read.
 const root = new URL('../../', import.meta.url);
@@ -70,7 +70,7 @@ const code = [...consts, derivedCode,
     'renderMonthCharts', 'buildChartStepBandPaths',
     'selectChartRange', 'bindChartRangeButton'].map(fn)].join('\n');
 
-function harness({ values = { month_enabled: true, year_enabled: true, lifetime_enabled: true }, replies = new Map(), range = '24h' } = {}) {
+function harness({ longHistory = true, replies = new Map(), range = '24h' } = {}) {
   byId = new Map();
   const panel = makeElement('tab-charts');
   const seg = makeElement('crangeSeg');
@@ -105,7 +105,7 @@ function harness({ values = { month_enabled: true, year_enabled: true, lifetime_
     document, Math, Date, String, Object, JSON,
     isNum: Number.isFinite,
     clamp: (v, lo, hi) => Math.max(lo, Math.min(hi, v)),
-    deviceChartValues: values, chartRange: range, chartGroup: 'core', chartsRefreshToken: 1,
+    deviceChartValues: {}, deviceLongHistoryOn: longHistory, chartRange: range, chartGroup: 'core', chartsRefreshToken: 1,
     settings: { tempUnit: 'c' },
     CHART_LAYOUTS: { core: [{ lines: [{ key: 'co2' }] }, { lines: [{ key: 'temperature' }] }] },
     shouldShowChartCard: () => true,
@@ -140,20 +140,32 @@ const year = (key, period) => ({
           span_start: [5000, null, 5000 + 2 * 86400], span_end: [5000 + 86400, null, 5000 + 3 * 86400] },
 });
 
-test('the Month button exists only while the setting is on, and leaving falls back to 3h', () => {
-  const h = harness({ values: { month_enabled: false } });
+test('Month, Year and All exist only while long-term history is on, and leaving falls back to 3h', () => {
+  const h = harness({ longHistory: false });
   h.context.syncLongRangeButtons();
-  assert.equal(h.seg.children.length, 3);
-  h.context.deviceChartValues = { month_enabled: true };
+  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h']);
+  h.context.deviceLongHistoryOn = true;
   h.context.syncLongRangeButtons();
-  assert.equal(h.seg.children.length, 4);
-  assert.equal(h.seg.children[3].textContent, 'Month');
+  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'month', 'year', 'lifetime']);
+  assert.deepEqual(h.seg.children.slice(3).map(b => b.textContent), ['Month', 'Year', 'All']);
   h.seg.children[3].click();
   assert.equal(h.context.chartRange, 'month');
-  h.context.deviceChartValues = { month_enabled: false };
+  h.context.deviceLongHistoryOn = false;
   h.context.syncLongRangeButtons();
-  assert.equal(h.seg.children.length, 3);
+  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h']);
   assert.equal(h.context.chartRange, '3h');
+});
+
+test('the page reads long-term history from the history settings', () => {
+  const ctx = vm.createContext({ deviceLongHistoryOn: null, synced: 0 });
+  vm.runInContext(fn('setDeviceLongHistory') + '\nfunction syncLongRangeButtons() { synced++; }', ctx);
+  ctx.setDeviceLongHistory({ log_enabled: true, full_action: 'auto_delete' });
+  assert.equal(ctx.deviceLongHistoryOn, true);
+  ctx.setDeviceLongHistory({ log_enabled: false });
+  assert.equal(ctx.deviceLongHistoryOn, false);
+  ctx.setDeviceLongHistory(undefined);
+  assert.equal(ctx.deviceLongHistoryOn, false);
+  assert.equal(ctx.synced, 3);
 });
 
 test('a month is read once per metric and drawn with a step band per day', async () => {
@@ -229,21 +241,6 @@ test('the step band joins touching days and breaks at a missing day', () => {
   assert.match(html, /fill-opacity="0.4"/);
 });
 
-test('Month and Year each follow their own setting and keep their order', () => {
-  const h = harness({ values: { year_enabled: true } });
-  h.context.syncLongRangeButtons();
-  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'year']);
-  h.context.deviceChartValues = { month_enabled: true, year_enabled: true };
-  h.context.syncLongRangeButtons();
-  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'month', 'year']);
-  h.seg.children[4].click();
-  assert.equal(h.context.chartRange, 'year');
-  h.context.deviceChartValues = { month_enabled: true, year_enabled: false };
-  h.context.syncLongRangeButtons();
-  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'month']);
-  assert.equal(h.context.chartRange, '3h');
-});
-
 test('a year is drawn one point per day with the band joined like the line', async () => {
   const replies = new Map([[url('co2', 'latest', 'year'), year('co2', 2026)],
                            [url('temperature', 'latest', 'year'), year('temperature', 2026)]]);
@@ -262,19 +259,14 @@ test('a year is drawn one point per day with the band joined like the line', asy
   assert.equal(h.context.chartPeriod, 2025);
 });
 
-test('All follows its own setting, sits after Year and has no period header', () => {
-  const h = harness({ values: { lifetime_enabled: true } });
+test('All sits after Year and has no period header', () => {
+  const h = harness();
   h.context.syncLongRangeButtons();
-  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'lifetime']);
-  assert.equal(h.seg.children[3].textContent, 'All');
-  h.context.deviceChartValues = { month_enabled: true, year_enabled: true, lifetime_enabled: true };
-  h.context.syncLongRangeButtons();
-  assert.deepEqual(h.seg.children.map(b => b.attrs['data-range']), ['1h', '3h', '24h', 'month', 'year', 'lifetime']);
   h.seg.children[5].click();
   assert.equal(h.context.chartRange, 'lifetime');
   h.context.syncChartPeriodBar();
   assert.equal(byId.get('chartPeriodBar'), undefined);
-  h.context.deviceChartValues = { month_enabled: true, year_enabled: true, lifetime_enabled: false };
+  h.context.deviceLongHistoryOn = false;
   h.context.syncLongRangeButtons();
   assert.equal(h.context.chartRange, '3h');
 });

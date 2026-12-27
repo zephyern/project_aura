@@ -2,16 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The MORE settings page: on-device switches for the optional features
-// (history log, card-full action, chart band, long ranges, value scale and
-// full-screen chart, weather).
+// (long-term history, card-full action, chart band, value scale, full-screen
+// chart, derived charts, weather).
 // Each switch saves through FeatureSettings, the same functions the web page
 // handlers use, so the device and the web page change one stored setting.
 // The weather API key and location stay on the web page.
-// Turning on the history log or a Month, Year or Lifetime view needs an SD
-// card; without one the switch stays off and the note beside the history
-// switches says a card is required. The log starts and stops at once; when
-// it cannot (busy, or it could not start at all) the switch goes back and the
-// same note says why.
+// LONG-TERM HISTORY is one switch for the history log on the SD card and the
+// Month, Year and Lifetime buttons drawn from it. Turning it on needs an SD
+// card; without one the switch stays off and the note beside it says a card
+// is required. The log starts and stops at once; when it cannot (busy, or it
+// could not start at all) the switch goes back and the same note says why.
 
 #include "ui/UiController.h"
 
@@ -31,9 +31,6 @@ constexpr const char *kTag = "SettingsMore";
 const UiController::MoreSwitch UiController::kMoreSwitches[] = {
     {&objects_t::btn_more_history_log, FeatureSettings::Switch::HistoryLog},
     {&objects_t::btn_more_chart_band, FeatureSettings::Switch::ChartBand},
-    {&objects_t::btn_more_month, FeatureSettings::Switch::ChartMonth},
-    {&objects_t::btn_more_year, FeatureSettings::Switch::ChartYear},
-    {&objects_t::btn_more_lifetime, FeatureSettings::Switch::ChartLifetime},
     {&objects_t::btn_more_chart_axis, FeatureSettings::Switch::ChartAxis},
     {&objects_t::btn_more_chart_full, FeatureSettings::Switch::ChartFullScreen},
     {&objects_t::btn_more_chart_derived, FeatureSettings::Switch::ChartDerived},
@@ -162,11 +159,6 @@ void UiController::update_settings_more_texts() {
     }
     if (objects.label_btn_more_chart_band) {
         safe_label_set_text(objects.label_btn_more_chart_band, UiText::LabelMoreChartBand());
-    }
-    if (objects.label_btn_more_month) safe_label_set_text(objects.label_btn_more_month, UiText::LabelMoreMonth());
-    if (objects.label_btn_more_year) safe_label_set_text(objects.label_btn_more_year, UiText::LabelMoreYear());
-    if (objects.label_btn_more_lifetime) {
-        safe_label_set_text(objects.label_btn_more_lifetime, UiText::LabelMoreLifetime());
     }
     if (objects.label_btn_more_chart_axis) {
         safe_label_set_text(objects.label_btn_more_chart_axis, UiText::LabelMoreChartAxis());
