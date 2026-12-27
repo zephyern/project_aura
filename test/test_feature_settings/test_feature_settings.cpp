@@ -522,6 +522,8 @@ void test_web_clear_history_keeps_the_log() {
     const char *days = "/aura/history/days/2026.csv";
     const char *weeks = "/aura/history/weeks/2026.csv";
     const char *ours[] = {quarter, hourly, days, weeks};
+    const char *groups[] = {"/aura/history/15min", "/aura/history/hourly", "/aura/history/days",
+                            "/aura/history/weeks"};
     auto checkKept = [&](const ArduinoJson::JsonDocument &reply) {
         TEST_ASSERT_TRUE(reply["success"].as<bool>());
         TEST_ASSERT_EQUAL(200, h.request.response_status);
@@ -534,8 +536,9 @@ void test_web_clear_history_keeps_the_log() {
         for (ArduinoJson::JsonObjectConst item : reply["files"].as<ArduinoJson::JsonArrayConst>()) {
             const String path = item["path"].as<const char *>();
             listed_upstream = listed_upstream || path == upstream;
-            TEST_ASSERT_FALSE(path.startsWith("/aura/history/15min") || path.startsWith("/aura/history/hourly") ||
-                              path.startsWith("/aura/history/days") || path.startsWith("/aura/history/weeks"));
+            for (const char *group : groups) {
+                TEST_ASSERT_FALSE_MESSAGE(path.rfind(group, 0) == 0, path.c_str());
+            }
         }
         TEST_ASSERT_TRUE(listed_upstream);
     };
