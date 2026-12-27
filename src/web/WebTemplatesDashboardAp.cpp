@@ -1135,7 +1135,7 @@ function pressureDigits(tempUnit) {
 }
 function convertChartValueByKey(key, value, tempUnit) {
   if (!isNum(value)) return value;
-  if (key === 'temp' || key === 'temperature' || key === 'outdoor_temp') return tempToDisplay(value, tempUnit);
+  if (key === 'temp' || key === 'temperature' || key === 'outdoor_temp' || key === 'dew_point') return tempToDisplay(value, tempUnit);
   if (key === 'pressure') return pressureToDisplay(value, tempUnit);
   return value;
 }
@@ -1223,6 +1223,10 @@ function buildChartSvg(data, keys, colors, height, options) {
   // row[key + '__max'] (the low and high of each five-minute interval), and the
   // scale grows to fit it, as on the device (docs/CHARTS_HISTORY.md).
   const band = opts.band === true;
+  // opts.zones (the derived readings' charts): coloured zones behind the
+  // lines, [{ low, high, color }] in display units (null: open end), drawn
+  // within the scale; they never grow it, as on the device.
+  const zones = Array.isArray(opts.zones) ? opts.zones : null;
   // opts.stepBands (Month): per line key, one flat step per local day
   // ({ x0, x1, low, high } in percent of the width, null for a day without a
   // record), in place of the per-row band; the scale grows to fit it too.
@@ -1283,6 +1287,7 @@ function buildChartSvg(data, keys, colors, height, options) {
     <line x1="0" y1="75" x2="100" y2="75" stroke="#35464a" stroke-width="0.7" stroke-dasharray="2.5 2.5" vector-effect="non-scaling-stroke"/>`;
 
   let referenceBands = '';
+  if (zones) referenceBands += buildChartZoneRects(zones, yFor);
   if (normalRange) {
     const upperY = clamp(yFor(normalRange[1]), 0, 100);
     const lowerY = clamp(yFor(normalRange[0]), 0, 100);
@@ -1335,6 +1340,20 @@ function buildChartSvg(data, keys, colors, height, options) {
   });
 
   return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width:100%;height:${h}px;display:block;overflow:visible;">${defs}${referenceBands}${grid}${bands}${areas}${lines2}${pointsHtml}</svg>`;
+}
+
+// The derived readings' zones as the device draws them (DerivedChart::zones):
+// one rectangle per zone, cut to the plot, in the page's status colours at
+// about the strength the device mixes them (40 % into the background at 30 %).
+function buildChartZoneRects(zones, yFor) {
+  let html = '';
+  zones.forEach(zone => {
+    const top = clamp(isNum(zone.high) ? yFor(zone.high) : 0, 0, 100);
+    const bottom = clamp(isNum(zone.low) ? yFor(zone.low) : 100, 0, 100);
+    if (bottom <= top) return;
+    html += `<rect class="chart-zone" x="0" y="${top.toFixed(2)}" width="100" height="${(bottom - top).toFixed(2)}" fill="${zone.color}" opacity="0.12"/>`;
+  });
+  return html;
 }
 
 // One closed shape per run of intervals that have both a low and a high: along
@@ -1818,6 +1837,79 @@ function chartCardWithOutdoor(card) {
   };
 }
 
+// ── Derived readings (charts.derived_enabled; docs/CHARTS_HISTORY.md "Derived readings") ──
+// As on the device: with the setting on, dew point, absolute humidity, mold
+// risk and AQI get charts, here on their own Derived tab next to PM. 1h/3h/24h
+// points are worked out by the device from its five-minute history when asked
+// for (/api/charts?group=derived), Month/Year/All read the history log's
+// derived columns (/api/charts/long), and each chart carries the device's
+// coloured zones. They stay out of Compare, as out of the device's
+// multi-sensor chart. With the setting off there is no Derived tab and
+// nothing here is used.
+const DERIVED_CHART_GROUP = 'derived';
+const DERIVED_CHART_LAYOUT = [
+  { title:'Dew Point', unit:'\u00B0C', lines:[{ key:'dew_point', name:'Dew Point', color:'#22d3ee', digits:1, unit:'\u00B0C' }] },
+  { title:'Absolute Humidity', unit:'g/m\u00B3', lines:[{ key:'abs_humidity', name:'AH', color:'#60a5fa', digits:1, unit:'g/m\u00B3' }] },
+  { title:'Mold Risk', unit:'idx', lines:[{ key:'mold_risk', name:'Mold Risk', color:'#c084fc', digits:0, unit:'idx' }] },
+  { title:'Air Quality Index (AQI)', unit:'idx', lines:[{ key:'aqi', name:'AQI', color:'#f472b6', digits:0, unit:'idx' }] },
+];
+// The device's zone tones as the page's statuses, drawn in their colours.
+const DERIVED_ZONE_STATUS = { green: 'good', yellow: 'moderate', orange: 'bad', red: 'critical' };
+function derivedChartsOn() {
+  return !!(deviceChartValues && deviceChartValues.derived_enabled === true);
+}
+function isDerivedChartKey(key) {
+  return DERIVED_CHART_LAYOUT.some(card => card.lines.some(line => line.key === key));
+}
+// The cards of the group on show.
+function chartLayout() {
+  if (chartGroup === DERIVED_CHART_GROUP) return DERIVED_CHART_LAYOUT;
+  return CHART_LAYOUTS[chartGroup] || CHART_LAYOUTS.core;
+}
+// The device's zones ({ bounds, tones }, stored units) in display units for
+// buildChartSvg, or null when they are not the shape the device sends.
+function derivedChartZones(key, zones) {
+  if (!zones || !Array.isArray(zones.bounds) || !Array.isArray(zones.tones) ||
+      zones.bounds.length !== zones.tones.length + 1 || !zones.tones.length) return null;
+  const out = [];
+  for (let i = 0; i < zones.tones.length; ++i) {
+    const color = statusColors[DERIVED_ZONE_STATUS[zones.tones[i]]];
+    const low = zones.bounds[i];
+    const high = zones.bounds[i + 1];
+    if (!color || (low !== null && !isNum(low)) || (high !== null && !isNum(high))) return null;
+    out.push({
+      low: low === null ? null : convertChartValueByKey(key, low, settings.tempUnit),
+      high: high === null ? null : convertChartValueByKey(key, high, settings.tempUnit),
+      color,
+    });
+  }
+  return out;
+}
+// The Derived button after PM while the setting is on; turned off while on
+// show, the page goes back to Core.
+function syncDerivedGroupButton() {
+  const seg = document.getElementById('cgroupSeg');
+  if (!seg) return;
+  let btn = seg.querySelector('[data-group="' + DERIVED_CHART_GROUP + '"]');
+  if (derivedChartsOn() && !btn) {
+    btn = document.createElement('button');
+    btn.className = 'seg-btn';
+    btn.type = 'button';
+    btn.setAttribute('data-group', DERIVED_CHART_GROUP);
+    btn.textContent = 'Derived';
+    btn.classList.toggle('active', chartGroup === DERIVED_CHART_GROUP);
+    seg.appendChild(btn);
+    bindChartGroupButton(btn);
+  }
+  if (!derivedChartsOn() && btn) {
+    btn.remove();
+    if (chartGroup === DERIVED_CHART_GROUP) {
+      const core = seg.querySelector('[data-group="core"]');
+      if (core) selectChartGroup(core);
+    }
+  }
+}
+
 // ── Value scale (charts.axis_enabled; docs/CHARTS_HISTORY.md "Value axis") ──
 // As on the device: with the setting on, each chart's scale is fitted to its
 // readings alone (ChartValueAxis::fit: four divisions of 1, 2 or 5 times a
@@ -1839,6 +1931,11 @@ function valueAxisLimits(key, unit) {
     case 'co': case 'pm1': case 'pm25': case 'pm4': case 'pm10':
       return { pointScale: 10, floorZero: true, ceiling: null };
     case 'hcho': case 'pm05': return { pointScale: 1, floorZero: true, ceiling: null };
+    // The derived readings (UiControllerGraphsDerived.cpp).
+    case 'dew_point': return { pointScale: 10, floorZero: false, ceiling: null };
+    case 'abs_humidity': return { pointScale: 10, floorZero: true, ceiling: null };
+    case 'mold_risk': return { pointScale: 1, floorZero: true, ceiling: 10 };
+    case 'aqi': return { pointScale: 1, floorZero: true, ceiling: 100 };
     // UiOptionalGasProfile graph_scale / DfrOptionalGasSensor::displayScale.
     case 'optional_gas':
       return { pointScale: unit === 'ppb' ? 1 : (unit === '%Vol' ? 10 : 100), floorZero: true, ceiling: null };
@@ -2131,7 +2228,7 @@ function renderCharts(payload, options) {
 // The chart cards of the current group from rows of converted values.
 // svgOptions go to buildChartSvg (band, stepBands).
 function renderChartCards(el, rows, seriesByKey, svgOptions) {
-  const layout = (CHART_LAYOUTS[chartGroup] || CHART_LAYOUTS.core)
+  const layout = chartLayout()
     .filter(shouldShowChartCard)
     .map(chartCardForState)
     .map(chartCardWithOutdoor);
@@ -2150,7 +2247,7 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
       return line.name || line.key.toUpperCase();
     });
     const lineUnits = card.lines.map(line => {
-      if (line.key === 'temperature' || line.key === 'outdoor_temp') return temperatureUnitLabel(settings.tempUnit);
+      if (line.key === 'temperature' || line.key === 'outdoor_temp' || line.key === 'dew_point') return temperatureUnitLabel(settings.tempUnit);
       if (line.key === 'pressure') return pressureUnitLabel(settings.tempUnit);
       return line.unit || card.unit || '';
     });
@@ -2161,12 +2258,16 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
     const cardUnit = card.lines.length === 1 || lineKeys.includes('outdoor_temp')
       ? lineUnits[0]
       : (card.unit || '');
-    const minMaxDigits = card.lines.length === 1 && lineKeys[0] === 'optional_gas' && cardUnit === 'ppb'
+    // A derived card writes min/max with the digits of its value, as the
+    // device's tags (%.1f dew point and AH, %.0f mold risk and AQI).
+    const minMaxDigits = card.lines.length === 1 && ((lineKeys[0] === 'optional_gas' && cardUnit === 'ppb') ||
+      isDerivedChartKey(lineKeys[0]))
       ? lineDigits[0] : undefined;
 
     const latestItems = card.lines.map((line, idx) => {
       const liveKey = mapSeriesKeyToSensorKey(line.key);
-      const liveVal = stateCache && stateCache.sensors ? stateCache.sensors[liveKey] : null;
+      // A derived chart's latest value is its newest point, as the device's NOW tag.
+      const liveVal = stateCache && stateCache.sensors && !isDerivedChartKey(line.key) ? stateCache.sensors[liveKey] : null;
       const apiLatest = seriesByKey[line.key] && isNum(seriesByKey[line.key].latest) ? seriesByKey[line.key].latest : null;
       const rawLatest = isNum(liveVal) ? liveVal : apiLatest;
       const v = convertChartValueByKey(line.key, rawLatest, settings.tempUnit);
@@ -2200,15 +2301,22 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
     const valueAxis = chartValueAxisOn() && rows.length >= 2
       ? { limits: valueAxisLimits(lineKeys[0], lineUnits[0]), fitted: null, lines: [] }
       : null;
-    const svgHtml = rows.length >= 2
-      ? buildChartSvg(rows, lineKeys, lineColors, chartHeight, Object.assign({
+    const derivedCard = isDerivedChartKey(lineKeys[0]);
+    const zones = derivedCard ? derivedChartZones(lineKeys[0], seriesByKey[lineKeys[0]] && seriesByKey[lineKeys[0]].zones) : null;
+    let svgHtml;
+    if (derivedCard && !zones) {
+      svgHtml = `<div class="no-data chart-error">The device sent no colour zones for ${esc(cardTitle)}</div>`;
+    } else if (rows.length >= 2) {
+      svgHtml = buildChartSvg(rows, lineKeys, lineColors, chartHeight, Object.assign({
           lineNames,
           lineUnits,
           lineDigits,
           normalRange: card.normalRange,
           showPoints: true,
-        }, svgOptions, valueAxis ? { valueAxis } : {}))
-      : '<div class="no-data">Awaiting data</div>';
+        }, svgOptions, valueAxis ? { valueAxis } : {}, zones ? { zones } : {}));
+    } else {
+      svgHtml = '<div class="no-data">Awaiting data</div>';
+    }
     const wrapStyle = fullCard ? ` style="height:${chartHeight}px"` : '';
     let plotHtml = `<div class="chart-svg-wrap"${wrapStyle}>${svgHtml}<div class="chart-vline"></div><div class="chart-focus-layer"></div><div class="chart-tooltip"></div></div>`;
     let footerHtml = `<div class="chart-minmax">
@@ -2236,8 +2344,9 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
       footerHtml = '';
     }
 
-    const compareBtn = multiChartEnabled()
-      ? `<button class="chart-compare-btn" type="button" data-keys="${esc(lineKeys.filter(k => k !== 'outdoor_temp').join(','))}">Compare</button>`
+    const compareKeys = lineKeys.filter(k => k !== 'outdoor_temp' && !isDerivedChartKey(k));
+    const compareBtn = multiChartEnabled() && compareKeys.length
+      ? `<button class="chart-compare-btn" type="button" data-keys="${esc(compareKeys.join(','))}">Compare</button>`
       : '';
     const fullBtn = fullOn
       ? `<button class="chart-full-btn" type="button" data-index="${cardIndex}" aria-label="${fullCard ? 'Leave full screen' : 'Full screen'}">${fullCard ? CHART_FULL_ICON_CLOSE : CHART_FULL_ICON_OPEN}</button>`
@@ -2785,6 +2894,7 @@ function renderChartSettings(settings) {
   deviceChartError = '';
   for (const setting of CHART_SETTINGS) setChartSwitch(setting, settings[setting.key] === true);
   syncLongRangeButtons();
+  syncDerivedGroupButton();
   syncMultiChart();
   syncChartFull();
 }
@@ -4522,7 +4632,7 @@ async function readLongChart(range, key, period, signal) {
 
 function chartGroupKeys() {
   const keys = [];
-  (CHART_LAYOUTS[chartGroup] || CHART_LAYOUTS.core)
+  chartLayout()
     .filter(shouldShowChartCard)
     .map(chartCardWithOutdoor)
     .forEach(card => card.lines.forEach(line => { if (!keys.includes(line.key)) keys.push(line.key); }));
@@ -4612,7 +4722,7 @@ function renderLifetimeCharts(answers) {
     rows.push(row);
   }
   const seriesByKey = {};
-  keys.forEach(key => { seriesByKey[key] = { key, latest: null }; });
+  keys.forEach(key => { seriesByKey[key] = { key, latest: null, zones: answers[key].zones }; });
   renderChartCards(el, rows, seriesByKey, { band: true });
 }
 
@@ -4638,7 +4748,7 @@ function renderYearCharts(answers) {
     rows.push(row);
   }
   const seriesByKey = {};
-  keys.forEach(key => { seriesByKey[key] = { key, latest: null }; });
+  keys.forEach(key => { seriesByKey[key] = { key, latest: null, zones: answers[key].zones }; });
   renderChartCards(el, rows, seriesByKey, { band: true });
 }
 
@@ -4684,7 +4794,7 @@ function renderMonthCharts(answers) {
         high: convertChartValueByKey(key, high, settings.tempUnit),
       };
     });
-    seriesByKey[key] = { key, latest: null };
+    seriesByKey[key] = { key, latest: null, zones: answers[key].zones };
   });
   renderChartCards(el, rows, seriesByKey, { stepBands });
 }
@@ -5079,6 +5189,12 @@ async function refreshCharts() {
     if (error && error.name === 'AbortError') {
       return;
     }
+    // The derived readings' charts show why they failed where they go
+    // (docs/CHARTS_HISTORY.md, "Derived readings on the web dashboard").
+    if (chartGroup === DERIVED_CHART_GROUP && !isLongRange(chartRange) && token === chartsRefreshToken) {
+      renderChartsError((error && error.message) || 'The derived charts could not be read.');
+      return;
+    }
     throw error;
   } finally {
     if (chartsRefreshController === controller) {
@@ -5162,14 +5278,16 @@ window.addEventListener('resize', () => {
 });
 
 // Chart group segment
-document.querySelectorAll('#cgroupSeg .seg-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    chartGroup = btn.getAttribute('data-group') || 'core';
-    document.querySelectorAll('#cgroupSeg .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
-    leaveMultiChart();
-    refreshCharts().catch(() => {});
-  });
-});
+function selectChartGroup(btn) {
+  chartGroup = btn.getAttribute('data-group') || 'core';
+  document.querySelectorAll('#cgroupSeg .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+  leaveMultiChart();
+  refreshCharts().catch(() => {});
+}
+function bindChartGroupButton(btn) {
+  btn.addEventListener('click', () => selectChartGroup(btn));
+}
+document.querySelectorAll('#cgroupSeg .seg-btn').forEach(bindChartGroupButton);
 
 // Chart range segment
 function selectChartRange(range) {

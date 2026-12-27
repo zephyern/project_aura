@@ -19,6 +19,8 @@ function range(start, end) {
 const fullCode = range('const chartFull = {', 'function multiNiceStep(').replace('const chartFull =', 'var chartFull =')
   .replace('let chartFullLast =', 'var chartFullLast =');
 const renderCode = range('function renderChartCards(', 'function renderEvents(');
+// The derived readings' layout and helpers renderChartCards uses.
+const derivedCode = range('const DERIVED_CHART_GROUP =', '// ── Value scale');
 const formatCode = range('function isNum(', 'function formatBytes(');
 
 const LAYOUT = [
@@ -54,7 +56,7 @@ function harness(values) {
     bindChartPointTooltips: () => {}, multiChartEnabled: () => false, chartValueAxisOn: () => false,
     multiChart: { open: false },
   });
-  vm.runInContext(formatCode + fullCode + renderCode, context);
+  vm.runInContext(formatCode + derivedCode + fullCode + renderCode, context);
   // Each render makes fresh buttons; a click runs the listener added to it.
   const origInner = Object.getOwnPropertyDescriptor(grid, 'innerHTML');
   Object.defineProperty(grid, 'innerHTML', {

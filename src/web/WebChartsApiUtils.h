@@ -10,6 +10,7 @@
 #include <ArduinoJson.h>
 
 #include "modules/ChartsHistory.h"
+#include "modules/DisplayThresholds.h"
 
 namespace WebChartsApiUtils {
 
@@ -44,5 +45,14 @@ void fillJson(ArduinoJson::JsonObject root,
               const char *optional_gas_unit = "ppm",
               bool include_statistics = false,
               bool include_outdoor = false);
+
+// /api/charts?group=derived while charts.derived_enabled is on: the frame of
+// fillJson (same fields, record_kind and timestamps) with the four derived
+// readings as its series, each point worked out from one entry when asked
+// for (web/WebDerivedCharts.h), and their zones from `thresholds`. With the
+// switch off the handler never calls this, so "derived" is an unknown group
+// for fillJson, as before.
+void fillDerivedJson(ArduinoJson::JsonObject root, const HistoryView &history, const String &window_arg,
+                     const DisplayThresholds::Config &thresholds);
 
 } // namespace WebChartsApiUtils

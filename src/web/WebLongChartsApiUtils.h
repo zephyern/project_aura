@@ -10,6 +10,7 @@
 
 #include "ui/LongChartLoad.h"
 #include "web/WebChartsUtils.h"
+#include "web/WebDerivedCharts.h"
 
 // GET /api/charts/long (docs/CHARTS_HISTORY.md): the web dashboard's Month,
 // Year and Lifetime charts, read from the long-term history by the device's own reader
@@ -19,7 +20,10 @@ namespace WebLongChartsApiUtils {
 // range=month|year|lifetime&metric=<chart key>&period=<month index, year or 0>|latest
 struct Request {
     LongChartLoad::Range range = LongChartLoad::Range::Month;
+    // Exactly one is set: a stored metric, or a derived reading (while
+    // charts.derived_enabled is on; web/WebDerivedCharts.h).
     const WebChartsUtils::ChartMetricSpec *metric = nullptr;
+    const WebDerivedCharts::Spec *derived = nullptr;
     bool latest = false;
     int32_t period = 0;
 };
@@ -29,7 +33,10 @@ struct ParseResult {
     Request request;
 };
 // `outdoor`: weather is on, so "outdoor_temp" is a metric (docs/WEATHER.md).
-ParseResult parseRequest(const String &range, const String &metric, const String &period, bool outdoor);
+// `derived`: charts.derived_enabled is on, so dew_point, abs_humidity,
+// mold_risk and aqi are metrics; off, they are unknown keys, as before.
+ParseResult parseRequest(const String &range, const String &metric, const String &period, bool outdoor,
+                         bool derived);
 
 // The periods that can be shown (LongChartLoad::navigator).
 struct Periods {
@@ -59,8 +66,10 @@ void fillFailureJson(ArduinoJson::JsonObject root, const Failure &failure, const
 // covered time per band slot), null
 // where a slot has no record. Values in the units of /api/charts (`scale`
 // turns stored ppm into ppb for a SEN0321 optional gas sensor).
+// `metric_key` is the chart key the request named. A derived reading's
+// answer then gets its zones from WebDerivedCharts::fillZonesJson.
 void fillChartJson(ArduinoJson::JsonObject root, LongChartLoad::Range range,
-                   const WebChartsUtils::ChartMetricSpec &metric, const char *unit, float scale, int32_t period,
+                   const char *metric_key, const char *unit, float scale, int32_t period,
                    const Periods &periods, const LongChartLoad::Chart &chart);
 
 } // namespace WebLongChartsApiUtils

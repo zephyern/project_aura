@@ -147,6 +147,8 @@ test('extremes skip gaps and the first of equal highs or lows wins', () => {
 
 // The cards.
 const renderCode = range('function renderCharts(', 'function renderEvents(');
+// The derived readings' layout and helpers renderChartCards uses.
+const derivedCode = range('const DERIVED_CHART_GROUP =', '// ── Value scale');
 const CARD = { title: 'Temperature', unit: '\u00B0C', lines: [{ key: 'temperature', name: 'Temp', color: '#f59e0b', digits: 1, unit: '\u00B0C' }] };
 function render(axisOn) {
   const grid = { innerHTML: '', querySelectorAll: () => [] };
@@ -174,7 +176,7 @@ function render(axisOn) {
     payload: { timestamps: [1, 2, 3], series: [{ key: 'temperature', latest: 20.2, values: [21, 22.6, 20.2] }] },
   });
   c.placeChartCardTags = () => { c.placed = true; };
-  vm.runInContext(renderCode + 'renderCharts(payload);', c);
+  vm.runInContext(derivedCode + renderCode + 'renderCharts(payload);', c);
   return { html: grid.innerHTML, svgCalls, c };
 }
 

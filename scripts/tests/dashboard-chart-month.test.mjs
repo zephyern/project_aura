@@ -56,7 +56,13 @@ function makeElement(id) {
 }
 let byId;
 
-const code = [...consts,
+// The derived readings' layout and helpers (chartGroupKeys reads chartLayout).
+const derivedStart = script.indexOf('const DERIVED_CHART_GROUP =');
+const derivedEnd = script.indexOf('// ── Value scale', derivedStart);
+assert.ok(derivedStart >= 0 && derivedEnd > derivedStart, 'missing the derived readings block');
+const derivedCode = script.slice(derivedStart, derivedEnd);
+
+const code = [...consts, derivedCode,
   'var chartPeriod = null; var chartPeriods = null; var monthChartCache = null;',
   ...['isLongRange', 'hasChartPeriods', 'monthTitle', 'periodTitle', 'syncLongRangeButtons', 'syncChartPeriodBar', 'stepChartPeriod', 'readLongChart',
     'chartGroupKeys', 'refreshMonthCharts', 'formatMonthTime', 'formatYearDay', 'renderYearCharts', 'formatLifetimeDay', 'lineValueAt',
