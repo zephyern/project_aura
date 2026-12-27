@@ -174,6 +174,13 @@ void test_every_switch_starts_off_on_both() {
         TEST_ASSERT_FALSE(FeatureSettings::isOn(h.storage.config(), which));
         TEST_ASSERT_FALSE(webShows(h, which));
     }
+    // Off: no long buttons, and the chart settings carry no range fields.
+    TEST_ASSERT_FALSE(webShowsLongButtons(h));
+    ArduinoJson::JsonDocument charts = h.get(WebChartsSettingsHandlers::handleGet);
+    for (const char *gone : {"month_enabled", "year_enabled", "lifetime_enabled"}) {
+        TEST_ASSERT_FALSE_MESSAGE(charts[gone].is<bool>(), gone);
+    }
+    h.assertLogRuns(false);
 }
 
 void test_long_history_reports_the_card() {
