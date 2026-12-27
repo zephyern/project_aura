@@ -3,6 +3,7 @@
 
 #include "modules/SummaryWriter.h"
 
+#include <Arduino.h>
 #include <string.h>
 
 #include "config/AppConfig.h"
@@ -22,6 +23,7 @@ void SummaryWriter::setEnabled(bool enabled) {
     if (enabled == enabled_) return;
     enabled_ = enabled;
     prepared_ = false;
+    retry_pending_ = false;
     open_ = false;
     file_path_[0] = '\0';
     floor_ = 0;
@@ -36,7 +38,9 @@ void SummaryWriter::rowThunk(const QuarterHourRow::Row &row, void *context) {
 void SummaryWriter::fail(DailyStorageFailureKind kind) {
     status_.state = State::WriteError;
     status_.failure_kind = kind;
-    prepared_ = false; // repair and rebuild before the next append
+    prepared_ = false; // repair and rebuild before the next append, kRetryMs from now
+    retry_pending_ = true;
+    failed_at_ms_ = millis();
     open_ = false;
     file_path_[0] = '\0';
 }
@@ -140,13 +144,22 @@ bool SummaryWriter::rebuildRow(const QuarterHourRow::Row &row, size_t, void *con
 void SummaryWriter::poll(time_t now, bool time_trusted, bool ready) {
     if (!enabled_) return;
     if (!storage_.isReady() || !ready) {
-        if (!storage_.isReady()) status_.state = State::NoCard;
+        if (!storage_.isReady()) {
+            status_.state = State::NoCard;
+            retry_pending_ = false; // another card may be inserted: prepare it at once
+        }
         prepared_ = false;
         open_ = false;
         file_path_[0] = '\0';
         return;
     }
-    if (!prepared_ && !prepare()) return;
+    if (!prepared_) {
+        // After a failure the records not written are rebuilt from the
+        // 15-minute rows by prepare(); it runs kRetryMs after the failure.
+        if (retry_pending_ && static_cast<uint32_t>(millis() - failed_at_ms_) < kRetryMs) return;
+        if (!prepare()) return;
+        retry_pending_ = false;
+    }
     if (open_ && time_trusted && now > Config::TIME_VALID_EPOCH &&
         static_cast<uint64_t>(now) >= static_cast<uint64_t>(bucket_.end) + kCloseDelaySeconds) {
         close(false);

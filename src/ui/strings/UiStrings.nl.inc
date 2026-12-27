@@ -433,3 +433,4 @@
     "Weersleutel en plaats: via de webpagina.",
     "Eerst is een SD-kaart nodig. Plaats er een en probeer opnieuw.",
     "De geschiedenis is bezet. Probeer het zo opnieuw.",
+    "SD-kaartfout – historie %s–%s verloren",

@@ -3333,7 +3333,7 @@ void UiController::update_status_message(uint32_t now_ms, bool gas_warmup) {
     // The long-term history storage line (docs/LONG_HISTORY.md) rotates after
     // the sensor messages; it has no severity, so the header colour and the
     // backlight wake above ignore it.
-    storage_status_msg = StorageStatusMessage::build(longHistory.health());
+    storage_status_msg = StorageStatusMessage::build(longHistory.health(), time(nullptr));
     const size_t total = count + (storage_status_msg.shown ? 1u : 0u);
 
     uint32_t signature = static_cast<uint32_t>(total);

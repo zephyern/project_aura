@@ -105,6 +105,47 @@ void test_bytes_per_day_is_measured() {
     TEST_ASSERT_EQUAL_UINT32(2, daysLeft(250, 100));
 }
 
+// Lost rows outrank every verdict but no card and recording stopped, and
+// carry the lost span; with none lost the verdict is unchanged.
+void test_lost_rows_are_shown_until_cleared() {
+    Status ok;
+    ok.kind = Kind::Ok;
+    TEST_ASSERT_EQUAL(static_cast<int>(Kind::Ok), static_cast<int>(withLostRows(ok, 0, 0).kind));
+    const Status lost = withLostRows(ok, 1000, 1900);
+    TEST_ASSERT_EQUAL(static_cast<int>(Kind::RowsLost), static_cast<int>(lost.kind));
+    TEST_ASSERT_EQUAL_UINT32(1000, lost.lost_first_epoch);
+    TEST_ASSERT_EQUAL_UINT32(1900, lost.lost_last_epoch);
+
+    const Kind replaced[] = {Kind::Ok, Kind::WriteError, Kind::ClockBehind, Kind::Full, Kind::LowSpace};
+    for (Kind k : replaced) {
+        Status s;
+        s.kind = k;
+        TEST_ASSERT_EQUAL(static_cast<int>(Kind::RowsLost), static_cast<int>(withLostRows(s, 1000, 1000).kind));
+    }
+    const Kind kept[] = {Kind::Off, Kind::NoCard, Kind::RecordingStopped};
+    for (Kind k : kept) {
+        Status s;
+        s.kind = k;
+        TEST_ASSERT_EQUAL(static_cast<int>(k), static_cast<int>(withLostRows(s, 1000, 1000).kind));
+    }
+}
+
+void test_kind_names_and_errors_for_the_web() {
+    TEST_ASSERT_EQUAL_STRING("ok", kindName(Kind::Ok));
+    TEST_ASSERT_EQUAL_STRING("write_error", kindName(Kind::WriteError));
+    TEST_ASSERT_EQUAL_STRING("rows_lost", kindName(Kind::RowsLost));
+    TEST_ASSERT_EQUAL_STRING("low_space", kindName(Kind::LowSpace));
+    TEST_ASSERT_TRUE(isError(Kind::NoCard));
+    TEST_ASSERT_TRUE(isError(Kind::WriteError));
+    TEST_ASSERT_TRUE(isError(Kind::RecordingStopped));
+    TEST_ASSERT_TRUE(isError(Kind::ClockBehind));
+    TEST_ASSERT_TRUE(isError(Kind::RowsLost));
+    TEST_ASSERT_FALSE(isError(Kind::Ok));
+    TEST_ASSERT_FALSE(isError(Kind::Full));
+    TEST_ASSERT_FALSE(isError(Kind::LowSpace));
+    TEST_ASSERT_FALSE(isError(Kind::Off));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_off_and_ok);
@@ -115,5 +156,7 @@ int main(int, char **) {
     RUN_TEST(test_recording_stopped);
     RUN_TEST(test_write_error_carries_kind_and_beats_clock_behind);
     RUN_TEST(test_bytes_per_day_is_measured);
+    RUN_TEST(test_lost_rows_are_shown_until_cleared);
+    RUN_TEST(test_kind_names_and_errors_for_the_web);
     return UNITY_END();
 }

@@ -34,7 +34,15 @@ enum class Kind : uint8_t {
     ClockBehind,      // a row was refused because the clock is behind the files
     Full,             // card full; AutoDelete is deleting the oldest detail
     LowSpace,         // fewer than kLowSpaceDays days left (days_left)
+    RowsLost,         // 15-minute rows were lost to write errors (lost_first/last_epoch)
 };
+// "off", "ok", "no_card", "write_error", "recording_stopped", "clock_behind",
+// "full", "low_space", "rows_lost" (the web status).
+const char *kindName(Kind kind);
+// True for the verdicts that mean history is not being saved or was lost
+// (shown in red on the web page): NoCard, WriteError, RecordingStopped,
+// ClockBehind, RowsLost.
+bool isError(Kind kind);
 
 struct Inputs {
     bool log_enabled = false;
@@ -52,11 +60,21 @@ struct Status {
     Kind kind = Kind::Off;
     uint32_t days_left = 0;                                           // LowSpace only
     DailyStorageFailureKind failure_kind = DailyStorageFailureKind::None; // WriteError only
+    uint32_t lost_first_epoch = 0; // RowsLost only: start of the earliest lost quarter
+    uint32_t lost_last_epoch = 0;  // RowsLost only: start of the latest lost quarter
 };
 
 // The card counts as full when less than one day's data fits, or when a
 // write failed for lack of space.
 Status evaluate(const Inputs &in);
+
+// Rows lost since the log was switched on (first and last lost quarter
+// starts; 0 = none): the verdict becomes RowsLost, which stays until the log
+// is switched off, the history is cleared or the device restarts, so the loss
+// is never missed. NoCard and RecordingStopped are shown instead while they
+// last, since they say what to do now. Applied after evaluate() and after the
+// card-full action, which acts on evaluate()'s verdict.
+Status withLostRows(const Status &status, uint32_t lost_first_epoch, uint32_t lost_last_epoch);
 
 // Days of data that fit in `free_bytes` at `bytes_per_day` (rounded down).
 uint32_t daysLeft(uint64_t free_bytes, uint32_t bytes_per_day);

@@ -508,3 +508,27 @@ test('weather errors from the device are shown in red, never thrown', async () =
   assert.deepEqual([h.get('weatherSaveBtn').className, h.get('weatherSaveBtn').textContent], ['save-btn error','Save Failed']);
   assert.equal(h.get('weatherNote').className,'sd-note err');
 });
+test('the history log row shows the device storage line, red for errors, only while the log runs', () => {
+  const h=harness();
+  h.context.renderSdHistoryStatus(h.payload);
+  assert.equal(h.get('sd-history-log-row').hidden, true);
+
+  h.payload.long_history={first_day:'2026-11-08',
+    storage:{state:'rows_lost', text:'SD card error \u2013 history 09:00\u201310:00 lost', level:'error'}};
+  h.context.renderSdHistoryStatus(h.payload);
+  assert.equal(h.get('sd-history-log-row').hidden, false);
+  assert.equal(h.get('sd-history-log').textContent, 'SD card error \u2013 history 09:00\u201310:00 lost');
+  assert.equal(h.get('sd-history-log').className, 'err');
+
+  h.payload.long_history.storage={state:'low_space', text:'SD card: about 12 days left', level:'warn'};
+  h.context.renderSdHistoryStatus(h.payload);
+  assert.equal(h.get('sd-history-log').className, 'warn');
+
+  h.payload.long_history.storage={state:'ok', text:'OK', level:'ok'};
+  h.context.renderSdHistoryStatus(h.payload);
+  assert.deepEqual([h.get('sd-history-log').textContent, h.get('sd-history-log').className], ['OK','ok']);
+
+  delete h.payload.long_history;
+  h.context.renderSdHistoryStatus(h.payload);
+  assert.equal(h.get('sd-history-log-row').hidden, true);
+});

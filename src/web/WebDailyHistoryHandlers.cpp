@@ -17,6 +17,7 @@
 #include "modules/SdCardManager.h"
 #include "modules/StorageHealth.h"
 #include "modules/StorageManager.h"
+#include "ui/StorageStatusMessage.h"
 #include "web/WebChartsSettingsApiUtils.h"
 #include "web/WebResponseUtils.h"
 
@@ -169,6 +170,17 @@ void fill_long_status(ArduinoJson::JsonObject root, WebHandlerContext &context) 
     ArduinoJson::JsonObject long_history = root["long_history"].to<ArduinoJson::JsonObject>();
     char first_day[16] = {};
     if (context.long_history->firstDay(first_day, sizeof(first_day))) long_history["first_day"] = first_day;
+    // The device alert bar's storage line, in English (docs/LONG_HISTORY.md,
+    // "Web page"): the page shows it in red for errors.
+    const StorageHealth::Status health = context.long_history->health();
+    const StorageStatusMessage::Message message = StorageStatusMessage::buildEnglish(health, time(nullptr));
+    ArduinoJson::JsonObject storage = long_history["storage"].to<ArduinoJson::JsonObject>();
+    storage["state"] = StorageHealth::kindName(health.kind);
+    storage["text"] = message.shown ? message.text : "OK";
+    storage["level"] = StorageHealth::isError(health.kind) ? "error"
+                     : (health.kind == StorageHealth::Kind::Full || health.kind == StorageHealth::Kind::LowSpace)
+                         ? "warn"
+                         : "ok";
 }
 
 // The clears run the long-term part first: it can refuse (busy, clock not

@@ -3,6 +3,8 @@
 
 #include <unity.h>
 
+#include <unistd.h>
+
 #include <string>
 #include <vector>
 
@@ -88,6 +90,24 @@ std::string row(uint32_t start) {
 void startLogger(QuarterHourLogger &logger, uint32_t now) {
     logger.setEnabled(true);
     logger.poll(static_cast<time_t>(now), true);
+}
+
+// The three intervals of the quarter starting at `start`, reading `value`.
+void fillQuarter(QuarterHourLogger &logger, uint32_t start, float value = 20.0f) {
+    for (uint32_t s = 0; s < 3; ++s) logger.onInterval(simple(start + s * kStep, value));
+}
+
+// A plain file where the month directory must be makes every append fail;
+// removing it lets them succeed again.
+constexpr const char *kMonthDir = "/aura/history/15min/2026/11";
+void blockWrites() { g_root->write(kMonthDir, "x"); }
+void unblockWrites() { TEST_ASSERT_EQUAL(0, unlink((g_root->root() + kMonthDir).c_str())); }
+
+struct Seen {
+    std::vector<uint32_t> starts;
+};
+void seeRow(const QuarterHourRow::Row &row, void *context) {
+    static_cast<Seen *>(context)->starts.push_back(row.start_epoch);
 }
 
 } // namespace
@@ -248,6 +268,8 @@ void test_no_card_and_write_failure_are_typed() {
     TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourLogger::State::WriteError), static_cast<int>(st.state));
     TEST_ASSERT_NOT_EQUAL(static_cast<int>(DailyStorageFailureKind::None), static_cast<int>(st.failure_kind));
     TEST_ASSERT_EQUAL_UINT32(0, st.rows_written);
+    TEST_ASSERT_EQUAL_UINT8(1, st.rows_waiting); // kept for the retry, not lost
+    TEST_ASSERT_EQUAL_UINT32(0, st.rows_lost);
 }
 
 void test_optional_gas_change_within_quarter_keeps_the_new_gas() {
@@ -280,6 +302,141 @@ void test_attaches_as_the_charts_listener() {
     TEST_ASSERT_FALSE(second.attach(history));
 }
 
+// A row whose write fails stays in memory and is written by the first poll
+// at least ten seconds later; nothing is retried sooner. The summaries get it
+// once it is on the card.
+void test_failed_write_is_kept_and_retried_after_ten_seconds() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    blockWrites();
+    QuarterHourLogger logger(sd);
+    Seen seen;
+    TEST_ASSERT_TRUE(logger.addRowListener(&seeRow, &seen));
+    startLogger(logger, kDay);
+    fillQuarter(logger, kDay, 21.0f);
+    QuarterHourLogger::Status st = logger.status();
+    TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourLogger::State::WriteError), static_cast<int>(st.state));
+    TEST_ASSERT_EQUAL_UINT8(1, st.rows_waiting);
+    TEST_ASSERT_EQUAL_UINT32(0, st.rows_lost);
+    TEST_ASSERT_EQUAL_UINT32(0, seen.starts.size());
+
+    unblockWrites();
+    advanceMillis(QuarterHourLogger::kRetryMs - 1);
+    logger.poll(static_cast<time_t>(kDay + kQ), false);
+    TEST_ASSERT_FALSE(g_root->exists(kToday)); // too soon
+    TEST_ASSERT_EQUAL_UINT8(1, logger.status().rows_waiting);
+
+    advanceMillis(1);
+    logger.poll(static_cast<time_t>(kDay + kQ), false);
+    st = logger.status();
+    TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourLogger::State::Recording), static_cast<int>(st.state));
+    TEST_ASSERT_EQUAL_UINT8(0, st.rows_waiting);
+    TEST_ASSERT_EQUAL_UINT32(1, st.rows_written);
+    TEST_ASSERT_EQUAL_UINT32(0, st.rows_lost);
+    const Rows got = readRows(sd, kToday);
+    TEST_ASSERT_EQUAL_UINT32(1, got.rows.size());
+    TEST_ASSERT_EQUAL_UINT32(kDay, got.rows[0].start_epoch);
+    TEST_ASSERT_EQUAL_UINT32(30, got.rows[0].metrics[TEMP].count);
+    TEST_ASSERT_TRUE(got.rows[0].metrics[TEMP].max == 21.0f);
+    TEST_ASSERT_EQUAL_UINT32(1, seen.starts.size());
+    TEST_ASSERT_EQUAL_UINT32(kDay, seen.starts[0]);
+}
+
+// Quarters keep being collected while writes fail, and a failed retry waits
+// another ten seconds; once writes work every waiting row goes out in order.
+void test_quarters_collected_while_failing_are_written_in_order() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    blockWrites();
+    QuarterHourLogger logger(sd);
+    startLogger(logger, kDay);
+    fillQuarter(logger, kDay);
+    advanceMillis(QuarterHourLogger::kRetryMs);
+    logger.poll(static_cast<time_t>(kDay + kQ), false); // retry fails: still blocked
+    TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourLogger::State::WriteError),
+                      static_cast<int>(logger.status().state));
+    fillQuarter(logger, kDay + kQ);
+    fillQuarter(logger, kDay + 2 * kQ);
+    TEST_ASSERT_EQUAL_UINT8(3, logger.status().rows_waiting);
+
+    unblockWrites();
+    advanceMillis(QuarterHourLogger::kRetryMs - 1);
+    logger.poll(static_cast<time_t>(kDay + 3 * kQ), false);
+    TEST_ASSERT_FALSE(g_root->exists(kToday)); // ten seconds from the failed retry
+    advanceMillis(1);
+    logger.poll(static_cast<time_t>(kDay + 3 * kQ), false);
+    const Rows got = readRows(sd, kToday);
+    TEST_ASSERT_EQUAL_UINT32(3, got.rows.size());
+    for (uint32_t i = 0; i < 3; ++i) TEST_ASSERT_EQUAL_UINT32(kDay + i * kQ, got.rows[i].start_epoch);
+    const QuarterHourLogger::Status st = logger.status();
+    TEST_ASSERT_EQUAL_UINT8(0, st.rows_waiting);
+    TEST_ASSERT_EQUAL_UINT32(3, st.rows_written);
+    TEST_ASSERT_EQUAL_UINT32(kDay + 2 * kQ, st.last_epoch);
+    TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourLogger::State::Recording), static_cast<int>(st.state));
+
+    // The next quarter is written at once again.
+    fillQuarter(logger, kDay + 3 * kQ);
+    TEST_ASSERT_EQUAL_UINT32(4, readRows(sd, kToday).rows.size());
+}
+
+// At most kMaxWaitingRows quarters wait; one more loses the oldest, and the
+// status says how many were lost and which quarters. The loss stays in the
+// status after writes work again, until the log is switched off.
+void test_full_waiting_list_loses_the_oldest_and_says_which() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    blockWrites();
+    QuarterHourLogger logger(sd);
+    startLogger(logger, kDay);
+    const uint32_t max = QuarterHourLogger::kMaxWaitingRows;
+    for (uint32_t i = 0; i < max; ++i) fillQuarter(logger, kDay + i * kQ);
+    TEST_ASSERT_EQUAL_UINT8(max, logger.status().rows_waiting);
+    TEST_ASSERT_EQUAL_UINT32(0, logger.status().rows_lost);
+
+    fillQuarter(logger, kDay + max * kQ);
+    fillQuarter(logger, kDay + (max + 1) * kQ);
+    QuarterHourLogger::Status st = logger.status();
+    TEST_ASSERT_EQUAL_UINT8(max, st.rows_waiting);
+    TEST_ASSERT_EQUAL_UINT32(2, st.rows_lost);
+    TEST_ASSERT_EQUAL_UINT32(kDay, st.lost_first_epoch);
+    TEST_ASSERT_EQUAL_UINT32(kDay + kQ, st.lost_last_epoch);
+
+    unblockWrites();
+    advanceMillis(QuarterHourLogger::kRetryMs);
+    logger.poll(static_cast<time_t>(kDay + 8 * kQ), false);
+    const Rows got = readRows(sd, kToday);
+    TEST_ASSERT_EQUAL_UINT32(max, got.rows.size());
+    for (uint32_t i = 0; i < max; ++i) TEST_ASSERT_EQUAL_UINT32(kDay + (i + 2) * kQ, got.rows[i].start_epoch);
+    st = logger.status();
+    TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourLogger::State::Recording), static_cast<int>(st.state));
+    TEST_ASSERT_EQUAL_UINT32(2, st.rows_lost);
+    TEST_ASSERT_EQUAL_UINT32(kDay, st.lost_first_epoch);
+    TEST_ASSERT_EQUAL_UINT32(kDay + kQ, st.lost_last_epoch);
+
+    logger.setEnabled(false);
+    logger.setEnabled(true);
+    TEST_ASSERT_EQUAL_UINT32(0, logger.status().rows_lost);
+    TEST_ASSERT_EQUAL_UINT32(0, logger.status().lost_first_epoch);
+}
+
+// Switching the log off drops the waiting rows, as it drops the open quarter.
+void test_switching_off_drops_the_waiting_rows() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    blockWrites();
+    QuarterHourLogger logger(sd);
+    startLogger(logger, kDay);
+    fillQuarter(logger, kDay);
+    TEST_ASSERT_EQUAL_UINT8(1, logger.status().rows_waiting);
+    logger.setEnabled(false);
+    TEST_ASSERT_EQUAL_UINT8(0, logger.status().rows_waiting);
+    unblockWrites();
+    startLogger(logger, kDay + kQ);
+    advanceMillis(QuarterHourLogger::kRetryMs);
+    logger.poll(static_cast<time_t>(kDay + kQ), false);
+    TEST_ASSERT_FALSE(g_root->exists(kToday));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_setting_defaults_off_and_off_writes_nothing);
@@ -291,5 +448,9 @@ int main(int, char **) {
     RUN_TEST(test_no_card_and_write_failure_are_typed);
     RUN_TEST(test_optional_gas_change_within_quarter_keeps_the_new_gas);
     RUN_TEST(test_attaches_as_the_charts_listener);
+    RUN_TEST(test_failed_write_is_kept_and_retried_after_ten_seconds);
+    RUN_TEST(test_quarters_collected_while_failing_are_written_in_order);
+    RUN_TEST(test_full_waiting_list_loses_the_oldest_and_says_which);
+    RUN_TEST(test_switching_off_drops_the_waiting_rows);
     return UNITY_END();
 }

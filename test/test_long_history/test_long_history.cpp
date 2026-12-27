@@ -5,6 +5,7 @@
 
 #include <stdlib.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <string>
@@ -19,6 +20,7 @@
 #include "modules/LongHistory.h"
 #include "modules/LongHistoryFiles.h"
 #include "modules/SdCardManager.h"
+#include "modules/StorageManager.h"
 #include "ui/ChartPeriod.h"
 #include "ui/LongChartLoad.h"
 #include "ui/LongChartSeries.h"
@@ -113,6 +115,23 @@ const LongHistory::OpResult *find(const LongHistory::OpResults &r, const char *p
         if (item.path == path) return &item;
     }
     return nullptr;
+}
+
+time_t g_chart_epoch = 0;
+time_t chartNow() { return g_chart_epoch; }
+
+// Readings every minute from `from` to `to` (seconds, `to` excluded), as the
+// main loop gives ChartsHistory; each completed 5-minute interval reaches
+// the long history's logger through the charts listener.
+void feedCharts(ChartsHistory &charts, StorageManager &storage, uint32_t from, uint32_t to) {
+    SensorData d;
+    d.temp_valid = true;
+    d.temperature = 20.0f;
+    for (uint32_t t = from; t < to; t += 60) {
+        g_chart_epoch = static_cast<time_t>(t);
+        setMillis(static_cast<uint32_t>((t - kNov10) * 1000ULL));
+        charts.update(d, storage, false, true, ChartsHistory::metricBit(ChartsHistory::METRIC_TEMPERATURE));
+    }
 }
 
 } // namespace
@@ -590,6 +609,48 @@ void test_clear_future_needs_a_trusted_clock_and_removes_only_the_future() {
     TEST_ASSERT_EQUAL(96, static_cast<int>(quarters(rig.sd, kQ9).size()));
 }
 
+// When 15-minute rows cannot be written and more quarters pass than the
+// logger can hold, the health names the lost quarters, and keeps naming them
+// after writes work again.
+void test_lost_rows_reach_the_health() {
+    Rig rig;
+    ChartsHistory::setNowEpochFn(&chartNow);
+    StorageManager storage;
+    storage.begin();
+    rig.charts.load(storage);
+    LongHistory::Space room;
+    room.known = true;
+    room.free_bytes = 1ULL << 40;
+    const uint32_t start = kNov10 + 6 * kH;
+    setMillis(static_cast<uint32_t>((start - kNov10) * 1000ULL));
+    rig.history.poll(static_cast<time_t>(start), true, room);
+    TEST_ASSERT_EQUAL(static_cast<int>(StorageHealth::Kind::Ok), static_cast<int>(rig.history.health().kind));
+
+    g_root->write("/aura/history/15min/2026/11", "x"); // a file where the month directory goes
+    const uint32_t quarters = QuarterHourLogger::kMaxWaitingRows + 2;
+    feedCharts(rig.charts, storage, start, start + quarters * kQ + 300);
+    const time_t later = static_cast<time_t>(start + quarters * kQ + 300);
+    rig.history.poll(later, true, room);
+    StorageHealth::Status h = rig.history.health();
+    TEST_ASSERT_EQUAL(static_cast<int>(StorageHealth::Kind::RowsLost), static_cast<int>(h.kind));
+    TEST_ASSERT_EQUAL_UINT32(start, h.lost_first_epoch);
+    TEST_ASSERT_EQUAL_UINT32(start + kQ, h.lost_last_epoch);
+
+    TEST_ASSERT_EQUAL(0, unlink((g_root->root() + "/aura/history/15min/2026/11").c_str()));
+    setMillis(static_cast<uint32_t>((later - kNov10) * 1000ULL) + QuarterHourLogger::kRetryMs);
+    rig.history.poll(later, true, room);
+    h = rig.history.health();
+    TEST_ASSERT_EQUAL(static_cast<int>(StorageHealth::Kind::RowsLost), static_cast<int>(h.kind));
+    TEST_ASSERT_EQUAL_UINT32(start, h.lost_first_epoch);
+    TEST_ASSERT_TRUE(g_root->exists(kQ10));
+
+    rig.history.setEnabled(false);
+    rig.history.setEnabled(true);
+    rig.history.poll(later, true, room);
+    TEST_ASSERT_EQUAL(static_cast<int>(StorageHealth::Kind::Ok), static_cast<int>(rig.history.health().kind));
+    ChartsHistory::setNowEpochFn(nullptr);
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_clear_all_removes_every_group_and_keeps_the_upstream_files);
@@ -610,5 +671,6 @@ int main(int, char **) {
     RUN_TEST(test_card_full_stop_recording_deletes_nothing);
     RUN_TEST(test_low_space_uses_the_measured_rate);
     RUN_TEST(test_clear_future_needs_a_trusted_clock_and_removes_only_the_future);
+    RUN_TEST(test_lost_rows_reach_the_health);
     return UNITY_END();
 }

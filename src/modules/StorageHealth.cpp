@@ -31,6 +31,38 @@ bool parseFullAction(const char *text, FullAction &out) {
     return false;
 }
 
+const char *kindName(Kind kind) {
+    switch (kind) {
+        case Kind::Off: return "off";
+        case Kind::Ok: return "ok";
+        case Kind::NoCard: return "no_card";
+        case Kind::WriteError: return "write_error";
+        case Kind::RecordingStopped: return "recording_stopped";
+        case Kind::ClockBehind: return "clock_behind";
+        case Kind::Full: return "full";
+        case Kind::LowSpace: return "low_space";
+        case Kind::RowsLost: return "rows_lost";
+    }
+    return "unknown";
+}
+
+bool isError(Kind kind) {
+    return kind == Kind::NoCard || kind == Kind::WriteError || kind == Kind::RecordingStopped ||
+           kind == Kind::ClockBehind || kind == Kind::RowsLost;
+}
+
+Status withLostRows(const Status &status, uint32_t lost_first_epoch, uint32_t lost_last_epoch) {
+    if (lost_first_epoch == 0 || status.kind == Kind::Off || status.kind == Kind::NoCard ||
+        status.kind == Kind::RecordingStopped) {
+        return status;
+    }
+    Status out;
+    out.kind = Kind::RowsLost;
+    out.lost_first_epoch = lost_first_epoch;
+    out.lost_last_epoch = lost_last_epoch < lost_first_epoch ? lost_first_epoch : lost_last_epoch;
+    return out;
+}
+
 uint32_t daysLeft(uint64_t free_bytes, uint32_t bytes_per_day) {
     if (bytes_per_day == 0) return UINT32_MAX;
     const uint64_t days = free_bytes / bytes_per_day;

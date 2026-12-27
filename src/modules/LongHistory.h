@@ -178,6 +178,8 @@ private:
     uint64_t free_at_delete_ = UINT64_MAX; // free-space reading at the last deletion
     DailyStorageFailureKind delete_failure_ = DailyStorageFailureKind::None; // last deletion failed
     std::atomic<uint64_t> health_{0};
+    std::atomic<uint32_t> lost_first_{0}; // RowsLost span of the published verdict
+    std::atomic<uint32_t> lost_last_{0};
 #ifndef UNIT_TEST
     mutable SemaphoreHandle_t mutex_ = nullptr;
 #endif
