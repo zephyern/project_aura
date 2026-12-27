@@ -83,6 +83,7 @@ void UiController::sync_humidity_chart_host(bool graph_mode) {
         lv_obj_get_parent(objects.rh_info_graph) != host) {
         lv_obj_set_parent(objects.rh_info_graph, host);
     }
+    sync_mr_dp_pair_layout(derived && graph_mode && (info_sensor == INFO_MR || info_sensor == INFO_DP));
     // The derived page's band text gives way to the chart, as RH's does.
     const bool text_shown = !(derived && graph_mode);
     switch (info_sensor) {
@@ -107,6 +108,39 @@ void UiController::sync_humidity_chart_host(bool graph_mode) {
         default:
             break;
     }
+}
+
+void UiController::sync_mr_dp_pair_layout(bool chart_row) {
+    if (chart_row == mr_dp_pair_moved_) {
+        return;
+    }
+    lv_obj_t *const pair[2] = {objects.btn_mr_info, objects.btn_dp_info};
+    // Where the RH/AH page keeps its pair, left to right: AH, RH.
+    lv_obj_t *const places[2] = {objects.btn_ah_info, objects.btn_rh_info};
+    if (!pair[0] || !pair[1] || !places[0] || !places[1]) {
+        LOGE(kTag, "humidity pair buttons missing; MR/DP buttons left in place");
+        return;
+    }
+    if (chart_row) {
+        for (int i = 0; i < 2; ++i) {
+            PairPlace &saved = mr_dp_pair_saved_[i];
+            saved.x = lv_obj_get_style_x(pair[i], LV_PART_MAIN);
+            saved.y = lv_obj_get_style_y(pair[i], LV_PART_MAIN);
+            saved.width = lv_obj_get_style_width(pair[i], LV_PART_MAIN);
+            saved.height = lv_obj_get_style_height(pair[i], LV_PART_MAIN);
+            lv_obj_set_pos(pair[i], lv_obj_get_style_x(places[i], LV_PART_MAIN),
+                           lv_obj_get_style_y(places[i], LV_PART_MAIN));
+            lv_obj_set_size(pair[i], lv_obj_get_style_width(places[i], LV_PART_MAIN),
+                            lv_obj_get_style_height(places[i], LV_PART_MAIN));
+        }
+    } else {
+        for (int i = 0; i < 2; ++i) {
+            const PairPlace &saved = mr_dp_pair_saved_[i];
+            lv_obj_set_pos(pair[i], saved.x, saved.y);
+            lv_obj_set_size(pair[i], saved.width, saved.height);
+        }
+    }
+    mr_dp_pair_moved_ = chart_row;
 }
 
 void UiController::set_aqi_info_mode(bool graph_mode) {

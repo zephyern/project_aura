@@ -277,6 +277,10 @@ private:
     // Moves the RH chart panel into the humidity page shown and hides that
     // page's band text while the chart shows.
     void sync_humidity_chart_host(bool graph_mode);
+    // The MR/DP page stacks its two pair buttons down the right side, where
+    // the chart goes; while a derived chart shows there they sit in one row
+    // in the RH/AH buttons' places, and go back after.
+    void sync_mr_dp_pair_layout(bool chart_row);
     void set_aqi_info_mode(bool graph_mode);
     // The HCHO panel's mode for the page shown: AQI with its chart on, else HCHO.
     void set_hcho_page_mode(bool graph_mode);
@@ -1465,6 +1469,16 @@ private:
     lv_obj_t *chart_hold_hint_label_ = nullptr;
     ChartFullScreen::State chart_full_;
     ChartFullScreenView::Saved chart_full_saved_;
+    // The MR and DP buttons' own places while sync_mr_dp_pair_layout has
+    // moved them.
+    struct PairPlace {
+        lv_coord_t x = 0;
+        lv_coord_t y = 0;
+        lv_coord_t width = 0;
+        lv_coord_t height = 0;
+    };
+    bool mr_dp_pair_moved_ = false;
+    PairPlace mr_dp_pair_saved_[2];
     lv_obj_t *chart_full_arrow_ = nullptr;
     lv_obj_t *chart_full_host_ = nullptr;
     // Single-sensor value axis: only the open chart has one, so one set.

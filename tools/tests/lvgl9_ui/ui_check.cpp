@@ -656,6 +656,18 @@ static void show_humidity_page(lv_obj_t *page, bool chart, std::initializer_list
     if (chart) {
         lv_obj_set_parent(objects.rh_info_graph, page);
         show(objects.rh_info_graph, true);
+        if (!rh_ah) {
+            // UiController::sync_mr_dp_pair_layout: MR and DP in the AH and
+            // RH buttons' places, clear of the chart.
+            lv_obj_t *const pair[2] = {objects.btn_mr_info, objects.btn_dp_info};
+            lv_obj_t *const places[2] = {objects.btn_ah_info, objects.btn_rh_info};
+            for (int i = 0; i < 2; ++i) {
+                lv_obj_set_pos(pair[i], lv_obj_get_style_x(places[i], LV_PART_MAIN),
+                               lv_obj_get_style_y(places[i], LV_PART_MAIN));
+                lv_obj_set_size(pair[i], lv_obj_get_style_width(places[i], LV_PART_MAIN),
+                                lv_obj_get_style_height(places[i], LV_PART_MAIN));
+            }
+        }
     } else {
         // Switch off: the panel stays on the RH page, as before.
         lv_obj_set_parent(objects.rh_info_graph, objects.rh_info);
@@ -1147,6 +1159,17 @@ int main(int argc, char **argv) {
         // AQI with the switch off, then on (24h).
         if (index >= 30 && index <= 35) set_derived_example(static_cast<int>(index) - 30);
         lv_screen_load(screens[index]);
+        if (index == 31 || index == 33) {
+            // Dew point and mold risk charts: the MR/DP buttons clear of the chart.
+            lv_obj_update_layout(objects.page_sensors_info);
+            lv_area_t chart_area;
+            lv_obj_get_coords(objects.chart_rh_info, &chart_area);
+            for (lv_obj_t *button : {objects.btn_mr_info, objects.btn_dp_info}) {
+                lv_area_t a;
+                lv_obj_get_coords(button, &a);
+                if (a.y2 >= chart_area.y1 && a.x2 >= chart_area.x1) fail("pair button over the chart", "MR/DP");
+            }
+        }
         if (index == 23 || index == 27) {
             lv_obj_t *panel = index == 23 ? objects.temperature_info_graph : objects.co2_info_graph;
             lv_obj_t *chart = index == 23 ? objects.chart_temp_info : objects.chart_co2_info;
