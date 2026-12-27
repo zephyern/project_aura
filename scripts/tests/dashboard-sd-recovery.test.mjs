@@ -140,14 +140,12 @@ test('active recovery and paused recovery keep manual reconnect disabled', () =>
   }
 });
 
-test('long-term history on: clear confirms add the long-term files and the first day', () => {
+test('long-term history on: only the current-day clear confirm adds the long-term files', () => {
   const h=harness();
   const payload={...healthy(), long_history:{first_day:'2026-11-07'}};
   payload.daily={...payload.daily, pending_day_count:0, pending_retry_ms:0, dropped_pending_days:0,
     current_day_units_c:true, preferred_units_c:true};
   h.context.renderSdHistoryStatus(payload);
-  assert.equal(h.context.sdClearHistoryConfirmText(payload),
-    'Delete daily CSV and current day history, and ALL long-term history on the SD card? Every 15-minute, hourly, daily and weekly file since 2026-11-07 will be deleted. This cannot be undone.');
   assert.equal(h.context.sdClearCurrentConfirmText(payload),
     "Delete current day history snapshot and today's long-term history? Earlier days are kept.");
   assert.equal(h.get('sdClearHistoryBtn').disabled,false);
@@ -156,9 +154,15 @@ test('long-term history on: clear confirms add the long-term files and the first
 
 test('long-term history off: clear confirms are unchanged', () => {
   const h=harness();
-  assert.equal(h.context.sdClearHistoryConfirmText(healthy()), 'Delete daily CSV and current day history?');
   assert.equal(h.context.sdClearCurrentConfirmText(healthy()), 'Delete current day history snapshot?');
-  assert.equal(h.context.sdClearHistoryConfirmText(null), 'Delete daily CSV and current day history?');
+});
+
+// Clear history never clears the long-term log, so its confirm is upstream's, log on or off.
+test('clear history confirm is upstream text and never mentions the long-term log', () => {
+  const handler = script.match(/getElementById\('sdClearHistoryBtn'\)\.addEventListener\('click'[\s\S]*?\}\);/)?.[0];
+  assert.ok(handler);
+  assert.match(handler, /runSdServiceAction\('\/api\/history\/clear',\s*'Delete daily CSV and current day history\?',/);
+  assert.doesNotMatch(handler, /long-term|sdHistoryStatusCache/);
 });
 
 test('clear future-dated history shows only with the long-term log running', () => {

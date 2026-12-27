@@ -482,9 +482,6 @@ void handleClearHistory(WebHandlerContext &context, bool ota_busy, const char *o
     if (!require_sd_ready(context, ota_busy, ota_busy_json, server)) {
         return;
     }
-    LongHistory::OpResults long_results;
-    const bool with_long = long_history_on(context);
-    if (with_long && send_op_refusal(*server, context.long_history->clearAll(long_results))) return;
 
     DailyExtremaHistory::ClearCurrentDayResult clear_result{};
     if (context.daily_extrema) {
@@ -499,12 +496,11 @@ void handleClearHistory(WebHandlerContext &context, bool ota_busy, const char *o
 
     ArduinoJson::JsonDocument doc;
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
-    const bool ok = daily_ok && state_ok && (!with_long || long_results.ok());
+    const bool ok = daily_ok && state_ok;
     root["success"] = ok;
     ArduinoJson::JsonArray files = root["files"].to<ArduinoJson::JsonArray>();
     add_remove_result(files, DailyExtremaHistory::kDailyCsvPath, daily_existed, daily_ok);
     add_remove_result(files, "/aura/history/current_day.*.bin", state_existed, state_ok);
-    if (with_long) add_op_results(files, long_results);
     send_json(*server, ok ? 200 : 500, doc);
 }
 

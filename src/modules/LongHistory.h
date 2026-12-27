@@ -26,7 +26,7 @@
 
 // The long-term history as one unit (docs/LONG_HISTORY.md): the 15-minute
 // logger, the hourly, daily and weekly writers and the week ladder, plus the
-// web operations on them (clear all, clear today, clear future-dated). The
+// web operations on them (clear today, clear future-dated). The
 // main loop calls attach/setEnabled/poll; the web task calls the
 // rest. It only adds to the upstream daily history (DailyExtremaHistory),
 // which always runs beside it and keeps its own files.
@@ -111,9 +111,6 @@ public:
     // Busy: another operation or the main loop holds the history. NoTime:
     // today's local midnight could not be computed (clock not set).
     enum class OpStatus : uint8_t { Done, Busy, Off, NoTime };
-    // Deletes every long-term history file, then starts recording again from
-    // nothing. The upstream daily history's files are not touched.
-    OpStatus clearAll(OpResults &results);
     // Deletes everything from today's local midnight on (15-minute rows and
     // the summaries that contain them) and rebuilds the summaries from the
     // 15-minute rows that remain. Earlier days are untouched. Only files that
