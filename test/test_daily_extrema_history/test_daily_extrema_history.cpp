@@ -234,15 +234,6 @@ public:
         return true;
     }
 
-    bool replaceWithFileAtomic(const char *path, const char *source_path) override {
-        if (!ready || !path || !source_path) return false;
-        auto it = text_files.find(source_path);
-        if (it == text_files.end()) return false;
-        text_files[path] = it->second;
-        text_files.erase(source_path);
-        return true;
-    }
-
     // Directories are implied by the files below them.
     DirListResult listDir(const char *path, DirEntryFn fn, void *context) const override {
         if (!ready || !path || !fn) {

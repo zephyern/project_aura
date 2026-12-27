@@ -60,21 +60,17 @@ std::string encode(const Row &row) {
 DecodeResult decodeLine(const std::string &with_newline, Row &out) {
     std::string line = with_newline;
     if (!line.empty() && line.back() == '\n') line.pop_back();
-    return decodeRow(line.c_str(), line.size(), Version::V2, out);
-}
-
-DecodeResult decodeHeaderLine(const std::string &with_newline, Version &version) {
-    std::string line = with_newline;
-    if (!line.empty() && line.back() == '\n') line.pop_back();
-    return decodeHeader(line.c_str(), line.size(), version);
+    return decodeRow(line.c_str(), line.size(), out);
 }
 
 DecodeResult decodeHeaderLine(const std::string &with_newline) {
-    Version ignored = Version::V1;
-    return decodeHeaderLine(with_newline, ignored);
+    std::string line = with_newline;
+    if (!line.empty() && line.back() == '\n') line.pop_back();
+    return decodeHeader(line.c_str(), line.size());
 }
 
-// A version 1 header, as firmware before the derived readings wrote it.
+// An older-format (start_utc_v1) header, as early test builds wrote it,
+// before the derived readings.
 std::string headerV1() {
     std::string h = header();
     h.replace(0, strlen("start_utc_v2"), "start_utc_v1");
@@ -82,8 +78,8 @@ std::string headerV1() {
     return h.substr(0, derived) + "\n";
 }
 
-// A version 1 row: the version 2 row of a row without derived readings,
-// without their columns.
+// An older-format row: the row of a row without derived readings, without
+// their columns.
 std::string rowV1(const Row &row) {
     std::string line = encode(row);
     const size_t at = line.size() - 1 - kEmptyDerived.size();
@@ -122,9 +118,7 @@ void test_header_lists_every_metric_and_round_trips() {
     size_t commas = 0;
     for (char c : h) commas += c == ',';
     TEST_ASSERT_EQUAL(kFieldCount - 1, commas);
-    Version version = Version::V1;
-    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Ok), static_cast<int>(decodeHeaderLine(h, version)));
-    TEST_ASSERT_EQUAL(static_cast<int>(Version::V2), static_cast<int>(version));
+    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Ok), static_cast<int>(decodeHeaderLine(h)));
 }
 
 void test_row_round_trips_exactly_including_empty_metrics() {
@@ -207,13 +201,14 @@ void test_header_errors_are_typed() {
     std::string h = header();
     TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::UnsupportedVersion),
                       static_cast<int>(decodeHeaderLine("start_utc_v3,co2_sum")));
-    // A version 2 header of the wrong length, and a version 1 header with
-    // the derived columns, are refused.
+    // A start_utc_v2 header without the derived columns is refused.
     TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::BadHeader),
                       static_cast<int>(decodeHeaderLine(headerV1().replace(0, 12, "start_utc_v2"))));
+    // start_utc_v1 is an older format, refused whatever its columns.
     std::string v1_long = h;
     v1_long.replace(0, 12, "start_utc_v1");
-    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::BadHeader), static_cast<int>(decodeHeaderLine(v1_long)));
+    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::UnsupportedVersion),
+                      static_cast<int>(decodeHeaderLine(v1_long)));
     std::string unknown = h;
     unknown.replace(unknown.find("co2_sum"), 7, "co3_sum");
     TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::UnknownColumn),
@@ -279,66 +274,24 @@ void test_derived_readings_round_trip_after_the_source_columns() {
     for (int m = 0; m < kMetricCount; ++m) assertSame(row.metrics[m], back.metrics[m]);
 }
 
-void test_version_1_header_and_rows_still_decode() {
-    Version version = Version::V2;
-    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Ok), static_cast<int>(decodeHeaderLine(headerV1(), version)));
-    TEST_ASSERT_EQUAL(static_cast<int>(Version::V1), static_cast<int>(version));
-    const Row row = sampleRow();
-    std::string line = rowV1(row);
-    line.pop_back();
-    Row back;
-    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Ok),
-                      static_cast<int>(decodeRow(line.c_str(), line.size(), Version::V1, back)));
-    for (int m = 0; m < kMetricCount; ++m) assertSame(row.metrics[m], back.metrics[m]);
-    for (int d = 0; d < DerivedMetrics::kCount; ++d) {
-        TEST_ASSERT_TRUE(back.metrics[DerivedMetrics::kFirstMetricId + d].empty());
+void test_older_format_header_and_rows_are_refused() {
+    // The only format is start_utc_v2: an older file's header is refused as
+    // UnsupportedVersion (the reader then reads none of its rows), and its
+    // rows do not decode as rows of the current format.
+    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::UnsupportedVersion),
+                      static_cast<int>(decodeHeaderLine(headerV1())));
+    std::string span_v1;
+    {
+        String span;
+        appendSpanHeader(span);
+        span_v1 = span.c_str();
+        span_v1.replace(0, 12, "start_utc_v1");
     }
-    // A row is read in its file's version only.
-    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Malformed),
-                      static_cast<int>(decodeRow(line.c_str(), line.size(), Version::V2, back)));
-    const std::string v2 = encode(row);
-    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Malformed),
-                      static_cast<int>(decodeRow(v2.c_str(), v2.size() - 1, Version::V1, back)));
-}
-
-void test_version_of_reads_the_first_column() {
-    Version version = Version::V1;
-    TEST_ASSERT_TRUE(versionOf("start_utc_v2,co2", 16, version));
-    TEST_ASSERT_EQUAL(static_cast<int>(Version::V2), static_cast<int>(version));
-    TEST_ASSERT_TRUE(versionOf("start_utc_v1,end_utc", 20, version));
-    TEST_ASSERT_EQUAL(static_cast<int>(Version::V1), static_cast<int>(version));
-    TEST_ASSERT_FALSE(versionOf("start_utc_v3,co2", 16, version));
-    TEST_ASSERT_FALSE(versionOf("start_utc_v1", 12, version)); // no comma yet
-    TEST_ASSERT_FALSE(versionOf("date,metric", 11, version));
-}
-
-void test_upgrade_keeps_every_value_of_a_version_1_file() {
-    const std::string h1 = headerV1();
-    String up;
-    TEST_ASSERT_TRUE(upgradeHeaderV1(h1.c_str(), h1.size() - 1, false, up));
-    TEST_ASSERT_EQUAL_STRING(header().substr(0, header().size() - 1).c_str(), up.c_str());
-    // The span header is not a quarter header, and a version 2 header needs no upgrade.
-    String unchanged = "keep";
-    TEST_ASSERT_FALSE(upgradeHeaderV1(h1.c_str(), h1.size() - 1, true, unchanged));
-    const std::string h2 = header();
-    TEST_ASSERT_FALSE(upgradeHeaderV1(h2.c_str(), h2.size() - 1, false, unchanged));
-    TEST_ASSERT_EQUAL_STRING("keep", unchanged.c_str());
-
-    const Row row = sampleRow();
-    std::string v1 = rowV1(row);
-    v1.pop_back();
-    String upgraded = v1;
-    appendEmptyDerivedColumns(upgraded);
-    TEST_ASSERT_EQUAL_STRING(encode(row).substr(0, encode(row).size() - 1).c_str(), upgraded.c_str());
+    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::UnsupportedVersion),
+                      static_cast<int>(decodeSpanHeader(span_v1.c_str(), span_v1.size() - 1)));
+    std::string line = rowV1(sampleRow());
     Row back;
-    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Ok),
-                      static_cast<int>(decodeRow(upgraded.c_str(), upgraded.size(), Version::V2, back)));
-    for (int m = 0; m < kMetricCount; ++m) assertSame(row.metrics[m], back.metrics[m]);
-    // A torn version 1 row stays unreadable after the upgrade.
-    String torn = v1.substr(0, v1.size() / 2);
-    appendEmptyDerivedColumns(torn);
-    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Malformed),
-                      static_cast<int>(decodeRow(torn.c_str(), torn.size(), Version::V2, back)));
+    TEST_ASSERT_EQUAL(static_cast<int>(DecodeResult::Malformed), static_cast<int>(decodeLine(line, back)));
 }
 
 void test_longest_lines_fit_the_reader() {
@@ -376,9 +329,7 @@ int main() {
     RUN_TEST(test_header_errors_are_typed);
     RUN_TEST(test_row_errors_are_typed);
     RUN_TEST(test_derived_readings_round_trip_after_the_source_columns);
-    RUN_TEST(test_version_1_header_and_rows_still_decode);
-    RUN_TEST(test_version_of_reads_the_first_column);
-    RUN_TEST(test_upgrade_keeps_every_value_of_a_version_1_file);
+    RUN_TEST(test_older_format_header_and_rows_are_refused);
     RUN_TEST(test_longest_lines_fit_the_reader);
     return UNITY_END();
 }

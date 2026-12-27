@@ -435,3 +435,4 @@
     "Zuerst ist eine SD-Karte nötig. Einlegen und erneut versuchen.",
     "Der Verlauf ist beschäftigt. Gleich erneut versuchen.",
     "SD-Fehler – Verlauf %s–%s verloren",
+    "Verlaufsdatei im alten Format, nicht gelesen: %s",

@@ -19,6 +19,7 @@ enum class Result : uint8_t {
     ClockBehind,  // record does not start after the file's last record
     BadRecord,    // the codec refused it (logged)
     BadFile,      // the file's header is not a supported summary header
+    OldFormat,    // the file is of an older format: refused, never touched (logged, noted)
     Failed,       // storage failure; see storage.lastFailureKind()
 };
 

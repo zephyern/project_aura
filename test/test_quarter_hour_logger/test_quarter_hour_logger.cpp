@@ -116,6 +116,7 @@ void setUp() {
     setMillis(0);
     WakePowerGuard::resetForTest();
     Logger::resetRecentForTest();
+    LongHistoryFiles::clearOldFormat();
     g_root = new SdTempRoot();
 }
 
@@ -479,25 +480,58 @@ void test_derived_readings_get_one_value_per_interval() {
     TEST_ASSERT_TRUE(r.metrics[DerivedMetrics::metricId(DerivedMetrics::AQI)].empty());
 }
 
-void test_version_1_day_file_is_upgraded_before_the_next_row() {
-    SdCardManager sd;
-    g_root->mount(sd);
+// An older-format (start_utc_v1) day file, as early test builds wrote it.
+std::string olderFormatFile() {
     const std::string empty_derived = ",,0,,,,,,0,,,,,,0,,,,,,0,,,,";
     std::string v1_header = header();
     v1_header.replace(0, strlen("start_utc_v2"), "start_utc_v1");
     v1_header = v1_header.substr(0, v1_header.find(",dew_point_sum")) + "\n";
     std::string v1_row = row(kDay);
     v1_row = v1_row.substr(0, v1_row.size() - 1 - empty_derived.size()) + "\n";
-    g_root->write(kToday, v1_header + v1_row);
+    return v1_header + v1_row;
+}
+
+void assertNoted(const char *expected) {
+    char path[LongHistoryFiles::kPathCapacity];
+    TEST_ASSERT_TRUE(LongHistoryFiles::oldFormatNoted(path));
+    TEST_ASSERT_EQUAL_STRING(expected, path);
+}
+
+// The newest day file is of an older format: nothing touches it (not even
+// the torn-tail repair), nothing is recorded, and the file is named.
+void test_older_format_newest_file_is_refused_untouched() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    const std::string old = olderFormatFile() + "17672"; // with a torn tail
+    g_root->write(kToday, old);
     QuarterHourLogger logger(sd);
     startLogger(logger, kDay + kQ);
-    TEST_ASSERT_EQUAL_UINT32(kDay, logger.status().last_epoch);  // read as version 1
+    TEST_ASSERT_FALSE(logger.prepared());
+    TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourLogger::State::WriteError), static_cast<int>(logger.status().state));
+    assertNoted(kToday);
+    setMillis(QuarterHourLogger::kRetryMs);
+    logger.poll(static_cast<time_t>(kDay + kQ + 20), true);
+    TEST_ASSERT_FALSE(logger.prepared());
+    TEST_ASSERT_TRUE(old == g_root->read(kToday));
+    TEST_ASSERT_EQUAL(0, g_root->exists((std::string(kToday) + ".up").c_str()) ? 1 : 0);
+}
+
+// An older-format file where the next row goes: the row is not appended
+// (it waits for a retry), the file is left byte for byte, and it is named.
+void test_row_is_never_appended_to_an_older_format_file() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    QuarterHourLogger logger(sd);
+    startLogger(logger, kDay);
+    TEST_ASSERT_TRUE(logger.prepared());
+    const std::string old = olderFormatFile();
+    g_root->write(kToday, old);
     fillQuarter(logger, kDay + kQ);
-    const std::string text = g_root->read(kToday);
-    TEST_ASSERT_EQUAL(0, text.find(header() + row(kDay)));
-    const Rows got = readRows(sd, kToday);
-    TEST_ASSERT_EQUAL_UINT32(2, got.rows.size());
-    TEST_ASSERT_EQUAL_UINT32(kDay + kQ, got.rows[1].start_epoch);
+    TEST_ASSERT_TRUE(old == g_root->read(kToday));
+    TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourLogger::State::WriteError), static_cast<int>(logger.status().state));
+    TEST_ASSERT_EQUAL_UINT32(0, logger.status().rows_written);
+    TEST_ASSERT_EQUAL_UINT32(1, logger.status().rows_waiting);
+    assertNoted(kToday);
 }
 
 int main(int, char **) {
@@ -505,7 +539,8 @@ int main(int, char **) {
     RUN_TEST(test_setting_defaults_off_and_off_writes_nothing);
     RUN_TEST(test_three_intervals_make_one_exact_row);
     RUN_TEST(test_derived_readings_get_one_value_per_interval);
-    RUN_TEST(test_version_1_day_file_is_upgraded_before_the_next_row);
+    RUN_TEST(test_older_format_newest_file_is_refused_untouched);
+    RUN_TEST(test_row_is_never_appended_to_an_older_format_file);
     RUN_TEST(test_gap_quarters_get_no_row_and_partial_quarter_closes_on_later_interval);
     RUN_TEST(test_restart_mid_quarter_repairs_tail_and_continues);
     RUN_TEST(test_clock_behind_is_refused_with_status);

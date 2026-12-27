@@ -443,3 +443,4 @@
     "Ensin tarvitaan SD-kortti. Aseta kortti ja yritä uudelleen.",
     "Historia on varattu. Yritä hetken päästä uudelleen.",
     "SD-korttivirhe – historia %s–%s menetetty",
+    "Vanhan muodon historiatiedosto, ei luettu: %s",

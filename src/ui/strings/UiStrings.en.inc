@@ -435,3 +435,4 @@
     "An SD card is required first. Insert one and try again.",
     "The history is busy. Try again in a moment.",
     "SD card error – history %s–%s lost",
+    "Old-format history file, not read: %s",

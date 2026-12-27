@@ -14,6 +14,9 @@
 #include "modules/ForwardOnlyGuard.h"
 #include "modules/LongHistoryFiles.h"
 
+static_assert(StorageHealth::kPathCapacity == LongHistoryFiles::kPathCapacity,
+              "a status names any long-term history file");
+
 namespace {
 
 constexpr const char *kTag = "History";
@@ -156,6 +159,11 @@ bool LongHistory::setEnabled(bool enabled) {
     }
     enabled_ = enabled && attached_;
     setWritersEnabled(enabled_);
+    if (!enabled_) {
+        // Off says nothing, so an older-format file is no longer named.
+        publishHealth(StorageHealth::Status{});
+        LongHistoryFiles::clearOldFormat();
+    }
     return enabled_ == enabled;
 }
 
@@ -336,7 +344,10 @@ void LongHistory::enforceSpace(time_t now, const Space &space) {
     // Lost 15-minute rows are shown after the card-full action has acted on
     // the verdict above.
     const QuarterHourLogger::Status q = logger_.status();
-    publishHealth(StorageHealth::withLostRows(status, q.lost_first_epoch, q.lost_last_epoch));
+    const StorageHealth::Status with_lost = StorageHealth::withLostRows(status, q.lost_first_epoch, q.lost_last_epoch);
+    char old_path[LongHistoryFiles::kPathCapacity];
+    const bool old_noted = LongHistoryFiles::oldFormatNoted(old_path);
+    publishHealth(StorageHealth::withOldFormat(with_lost, old_noted ? old_path : nullptr));
 }
 
 void LongHistory::publishHealth(const StorageHealth::Status &status) {
@@ -351,6 +362,14 @@ StorageHealth::Status LongHistory::health() const {
     if (s.kind == StorageHealth::Kind::RowsLost) {
         s.lost_first_epoch = lost_first_.load();
         s.lost_last_epoch = lost_last_.load();
+    }
+    if (s.kind == StorageHealth::Kind::OldFormat) {
+        // The note is cleared only after Off is published (setEnabled), so
+        // an OldFormat verdict finds its path.
+        char path[LongHistoryFiles::kPathCapacity];
+        if (LongHistoryFiles::oldFormatNoted(path)) {
+            snprintf(s.old_format_path, sizeof(s.old_format_path), "%s", path);
+        }
     }
     return s;
 }

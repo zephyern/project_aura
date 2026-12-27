@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Daniel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <string.h>
 #include <unity.h>
 
 #include <string>
@@ -15,6 +16,7 @@
 #include "modules/LongHistoryFiles.h"
 #include "modules/QuarterHourLogger.h"
 #include "modules/SdCardManager.h"
+#include "modules/SummaryAppender.h"
 #include "modules/SummaryWriter.h"
 
 namespace {
@@ -84,6 +86,7 @@ void setUp() {
     setMillis(0);
     WakePowerGuard::resetForTest();
     Logger::resetRecentForTest();
+    LongHistoryFiles::clearOldFormat();
     g_root = new SdTempRoot();
 }
 
@@ -101,16 +104,15 @@ void test_span_rows_round_trip_and_layouts_do_not_mix() {
     String text;
     TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::appendSpanRow(span, text)));
     QuarterHourRow::SpanRow back;
-    TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::decodeSpanRow(text.c_str(), text.length() - 1, QuarterHourRow::Version::V2, back)));
+    TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::decodeSpanRow(text.c_str(), text.length() - 1, back)));
     assertSameRecord(span, back);
     String qh, sh;
     QuarterHourRow::appendHeader(qh);
     QuarterHourRow::appendSpanHeader(sh);
-    QuarterHourRow::Version version = QuarterHourRow::Version::V2;
     TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourRow::DecodeResult::BadHeader),
-                      static_cast<int>(QuarterHourRow::decodeHeader(sh.c_str(), sh.length() - 1, version)));
+                      static_cast<int>(QuarterHourRow::decodeHeader(sh.c_str(), sh.length() - 1)));
     TEST_ASSERT_EQUAL(static_cast<int>(QuarterHourRow::DecodeResult::BadHeader),
-                      static_cast<int>(QuarterHourRow::decodeSpanHeader(qh.c_str(), qh.length() - 1, version)));
+                      static_cast<int>(QuarterHourRow::decodeSpanHeader(qh.c_str(), qh.length() - 1)));
     QuarterHourRow::SpanRow reversed = span;
     reversed.end_epoch = span.start_epoch;
     String unchanged;
@@ -205,6 +207,39 @@ void test_damaged_hourly_file_is_rebuilt() {
     TEST_ASSERT_EQUAL_UINT32(2, readHourly(sd, kNovFile).size());
 }
 
+// Unlike a damaged file, an older-format hourly file is never deleted or
+// rebuilt: it is refused, left byte for byte, and named.
+void test_older_format_hourly_file_is_refused_and_kept() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    std::vector<QuarterHourRow::Row> rows;
+    for (uint32_t q = 0; q < 8; ++q) rows.push_back(quarter(kNov1 + q * kQ, 20.0f));
+    g_root->write("/aura/history/15min/2026/11/2026-11-01.csv", quarterFile(rows));
+    String span;
+    QuarterHourRow::appendSpanHeader(span);
+    std::string old = span.c_str();
+    old.replace(0, strlen("start_utc_v2"), "start_utc_v1");
+    old += "1793491200,1793494800,whatever\n";
+    g_root->write(kNovFile, old);
+    QuarterHourLogger logger(sd);
+    SummaryWriter hourly(sd, kLevel);
+    logger.setEnabled(true);
+    hourly.setEnabled(true);
+    logger.poll(static_cast<time_t>(kNov1 + 9 * kQ), true);
+    hourly.poll(static_cast<time_t>(kNov1 + 9 * kQ), true, logger.prepared());
+    TEST_ASSERT_EQUAL_UINT32(0, hourly.status().files_rebuilt);
+    TEST_ASSERT_EQUAL(static_cast<int>(SummaryWriter::State::WriteError), static_cast<int>(hourly.status().state));
+    TEST_ASSERT_TRUE(old == g_root->read(kNovFile));
+    char path[LongHistoryFiles::kPathCapacity];
+    TEST_ASSERT_TRUE(LongHistoryFiles::oldFormatNoted(path));
+    TEST_ASSERT_EQUAL_STRING(kNovFile, path);
+    // The append path refuses it too.
+    uint32_t last_start = 0;
+    TEST_ASSERT_EQUAL(static_cast<int>(SummaryAppender::Result::OldFormat),
+                      static_cast<int>(SummaryAppender::append(sd, kNovFile, QuarterHourRow::SpanRow{}, last_start)));
+    TEST_ASSERT_TRUE(old == g_root->read(kNovFile));
+}
+
 void test_poll_closes_an_hour_whose_last_quarter_is_missing() {
     SdCardManager sd;
     g_root->mount(sd);
@@ -256,6 +291,7 @@ int main(int, char **) {
     RUN_TEST(test_live_hour_from_logged_quarters);
     RUN_TEST(test_boot_rebuild_equals_live_and_continues_open_hour);
     RUN_TEST(test_damaged_hourly_file_is_rebuilt);
+    RUN_TEST(test_older_format_hourly_file_is_refused_and_kept);
     RUN_TEST(test_poll_closes_an_hour_whose_last_quarter_is_missing);
     RUN_TEST(test_range_reads_across_two_utc_month_files);
     return UNITY_END();

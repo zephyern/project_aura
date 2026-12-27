@@ -435,3 +435,4 @@
     "Primero se necesita una tarjeta SD. Insértela y vuelva a intentarlo.",
     "El historial está ocupado. Inténtelo de nuevo en un momento.",
     "Error tarjeta SD – historial %s–%s perdido",
+    "Archivo de historial en formato antiguo, no leído: %s",

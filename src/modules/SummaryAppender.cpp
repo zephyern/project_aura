@@ -16,6 +16,16 @@ Result prepare(DailyHistoryStorage &storage, const char *path, uint32_t &last_st
                uint32_t &last_end) {
     last_start = 0;
     last_end = 0;
+    // An older-format file is refused before anything touches it.
+    switch (LongHistoryFiles::checkHeader(storage, path, true)) {
+        case LongHistoryFiles::HeaderCheck::OldFormat:
+            return Result::OldFormat;
+        case LongHistoryFiles::HeaderCheck::Failed:
+            return Result::Failed;
+        case LongHistoryFiles::HeaderCheck::Current:
+        case LongHistoryFiles::HeaderCheck::BadFile: // a torn header: repaired below
+            break;
+    }
     String header;
     QuarterHourRow::appendSpanHeader(header);
     size_t removed = 0;
@@ -50,15 +60,15 @@ Result append(DailyHistoryStorage &storage, const char *path, const QuarterHourR
     if (!exists || size == 0) {
         QuarterHourRow::appendSpanHeader(text);
     } else {
-        // A file started by an earlier firmware is upgraded first, so it is
-        // never a mix of versions (docs/LONG_HISTORY.md).
-        switch (LongHistoryFiles::upgradeToCurrent(storage, path, true)) {
-            case LongHistoryFiles::UpgradeResult::Current:
-            case LongHistoryFiles::UpgradeResult::Upgraded:
+        // Never append to a file of another format (docs/LONG_HISTORY.md).
+        switch (LongHistoryFiles::checkHeader(storage, path, true)) {
+            case LongHistoryFiles::HeaderCheck::Current:
                 break;
-            case LongHistoryFiles::UpgradeResult::BadFile:
+            case LongHistoryFiles::HeaderCheck::OldFormat:
+                return Result::OldFormat;
+            case LongHistoryFiles::HeaderCheck::BadFile:
                 return Result::BadFile;
-            case LongHistoryFiles::UpgradeResult::Failed:
+            case LongHistoryFiles::HeaderCheck::Failed:
                 return Result::Failed;
         }
     }

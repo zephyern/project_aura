@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Daniel
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -23,6 +24,16 @@ StorageHealth::Status lost(uint32_t first, uint32_t last) {
     s.kind = Kind::RowsLost;
     s.lost_first_epoch = first;
     s.lost_last_epoch = last;
+    return s;
+}
+
+// The longest long-term history path: a 15-minute day file.
+constexpr const char *kOldPath = "/aura/history/15min/2026/12/2026-12-27.csv";
+
+StorageHealth::Status oldFormat() {
+    StorageHealth::Status s;
+    s.kind = Kind::OldFormat;
+    snprintf(s.old_format_path, sizeof(s.old_format_path), "%s", kOldPath);
     return s;
 }
 
@@ -61,6 +72,10 @@ void test_english_texts_are_the_decided_wording() {
     assertText(Kind::RecordingStopped, "SD card full \xE2\x80\x93 recording stopped");
     assertText(Kind::ClockBehind, "Clock behind \xE2\x80\x93 recording paused");
     assertText(Kind::WriteError, "SD card error \xE2\x80\x93 history not saved");
+    const StorageStatusMessage::Message old = StorageStatusMessage::build(oldFormat(), kNow);
+    TEST_ASSERT_TRUE(old.shown);
+    TEST_ASSERT_EQUAL_STRING("Old-format history file, not read: /aura/history/15min/2026/12/2026-12-27.csv",
+                             old.text);
 }
 
 void test_every_language_has_every_text_and_fits() {
@@ -84,6 +99,12 @@ void test_every_language_has_every_text_and_fits() {
         TEST_ASSERT_NULL_MESSAGE(strchr(gone.text, '%'), gone.text);
         TEST_ASSERT_NOT_NULL_MESSAGE(strstr(gone.text, "11-07 19:00"), gone.text);
         TEST_ASSERT_NOT_NULL_MESSAGE(strstr(gone.text, "11-08 19:15"), gone.text);
+        // The older-format file is named in full in every language.
+        const StorageStatusMessage::Message old = StorageStatusMessage::build(oldFormat(), kNow);
+        TEST_ASSERT_TRUE(old.shown);
+        TEST_ASSERT_TRUE_MESSAGE(strlen(old.text) < StorageStatusMessage::kTextCapacity - 1, old.text);
+        TEST_ASSERT_NULL_MESSAGE(strchr(old.text, '%'), old.text);
+        TEST_ASSERT_NOT_NULL_MESSAGE(strstr(old.text, kOldPath), old.text);
         const StorageStatusMessage::Message low = StorageStatusMessage::build(status(Kind::LowSpace, 7), kNow);
         TEST_ASSERT_NOT_NULL_MESSAGE(strstr(low.text, "7"), low.text);
         TEST_ASSERT_NULL_MESSAGE(strchr(low.text, '%'), low.text);

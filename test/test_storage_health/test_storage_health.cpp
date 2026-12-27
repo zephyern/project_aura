@@ -130,6 +130,32 @@ void test_lost_rows_are_shown_until_cleared() {
     }
 }
 
+// An older-format file outranks every verdict but off and no card, names
+// the file, and leaves the verdict unchanged when none was met.
+void test_old_format_file_is_named() {
+    const char *path = "/aura/history/15min/2026/12/2026-12-27.csv";
+    Status ok;
+    ok.kind = Kind::Ok;
+    TEST_ASSERT_EQUAL(static_cast<int>(Kind::Ok), static_cast<int>(withOldFormat(ok, nullptr).kind));
+    const Kind replaced[] = {Kind::Ok,   Kind::WriteError, Kind::ClockBehind,     Kind::Full,
+                             Kind::LowSpace, Kind::RowsLost, Kind::RecordingStopped};
+    for (Kind k : replaced) {
+        Status s;
+        s.kind = k;
+        const Status old = withOldFormat(s, path);
+        TEST_ASSERT_EQUAL(static_cast<int>(Kind::OldFormat), static_cast<int>(old.kind));
+        TEST_ASSERT_EQUAL_STRING(path, old.old_format_path);
+    }
+    const Kind kept[] = {Kind::Off, Kind::NoCard};
+    for (Kind k : kept) {
+        Status s;
+        s.kind = k;
+        TEST_ASSERT_EQUAL(static_cast<int>(k), static_cast<int>(withOldFormat(s, path).kind));
+    }
+    TEST_ASSERT_EQUAL_STRING("old_format", kindName(Kind::OldFormat));
+    TEST_ASSERT_TRUE(isError(Kind::OldFormat));
+}
+
 void test_kind_names_and_errors_for_the_web() {
     TEST_ASSERT_EQUAL_STRING("ok", kindName(Kind::Ok));
     TEST_ASSERT_EQUAL_STRING("write_error", kindName(Kind::WriteError));
@@ -157,6 +183,7 @@ int main(int, char **) {
     RUN_TEST(test_write_error_carries_kind_and_beats_clock_behind);
     RUN_TEST(test_bytes_per_day_is_measured);
     RUN_TEST(test_lost_rows_are_shown_until_cleared);
+    RUN_TEST(test_old_format_file_is_named);
     RUN_TEST(test_kind_names_and_errors_for_the_web);
     return UNITY_END();
 }

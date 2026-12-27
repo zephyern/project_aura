@@ -46,7 +46,7 @@ std::string row(uint32_t quarter, float value) {
 // The empty columns of the four derived readings at the end of a row.
 const std::string kEmptyDerived = ",,0,,,,,,0,,,,,,0,,,,,,0,,,,";
 
-// A file as firmware before the derived readings wrote it (version 1).
+// An older-format file (start_utc_v1), as early test builds wrote it.
 std::string headerV1() {
     std::string h = header();
     h.replace(0, strlen("start_utc_v2"), "start_utc_v1");
@@ -84,6 +84,7 @@ void setUp() {
     setMillis(0);
     WakePowerGuard::resetForTest();
     Logger::resetRecentForTest();
+    clearOldFormat();
     g_root = new SdTempRoot();
 }
 
@@ -245,88 +246,50 @@ void test_range_read_and_truncate_atomic_on_the_card() {
                       static_cast<int>(sd.lastFailureKind()));
 }
 
-void test_version_1_file_still_reads() {
+// The one format is start_utc_v2: an older-format file is refused by the
+// reader and by the append check, left byte for byte, and named.
+void test_older_format_file_is_refused_untouched_and_named() {
     SdCardManager sd;
     g_root->mount(sd);
-    g_root->write(kPath, headerV1() + rowV1(0, 20) + rowV1(1, 21));
+    const std::string old = headerV1() + rowV1(0, 20) + rowV1(1, 21);
+    g_root->write(kPath, old);
+    char path[kPathCapacity];
+    TEST_ASSERT_FALSE(oldFormatNoted(path));
     Collected c;
     ReadStats stats;
-    TEST_ASSERT_EQUAL(static_cast<int>(ReadResult::Read),
+    TEST_ASSERT_EQUAL(static_cast<int>(ReadResult::BadHeader),
                       static_cast<int>(readQuarterFile(sd, kPath, &Collected::add, &c, stats)));
-    TEST_ASSERT_EQUAL(2, c.starts.size());
-    TEST_ASSERT_EQUAL_UINT32(0, stats.skipped);
-    // A version 2 row in a version 1 file is not read as version 1.
-    g_root->write(kPath, headerV1() + rowV1(0, 20) + row(1, 21));
-    Collected mixed;
-    TEST_ASSERT_EQUAL(static_cast<int>(ReadResult::Read),
-                      static_cast<int>(readQuarterFile(sd, kPath, &Collected::add, &mixed, stats)));
-    TEST_ASSERT_EQUAL(1, mixed.starts.size());
-    TEST_ASSERT_EQUAL_UINT32(1, stats.skipped);
+    TEST_ASSERT_EQUAL(0, c.starts.size());
+    TEST_ASSERT_TRUE(oldFormatNoted(path));
+    TEST_ASSERT_EQUAL_STRING(kPath, path);
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::OldFormat), static_cast<int>(checkHeader(sd, kPath, false)));
+    TEST_ASSERT_TRUE(old == g_root->read(kPath));
+    TEST_ASSERT_TRUE(warningsContaining("older format") >= 2);
+    // The first file noted stays named; clearing forgets it.
+    oldFormatNoted(path);
+    noteOldFormat("/aura/history/days/2026.csv");
+    TEST_ASSERT_TRUE(oldFormatNoted(path));
+    TEST_ASSERT_EQUAL_STRING(kPath, path);
+    clearOldFormat();
+    TEST_ASSERT_FALSE(oldFormatNoted(path));
 }
 
-void test_upgrade_rewrites_a_version_1_file_keeping_every_line() {
+void test_header_check_before_appending() {
     SdCardManager sd;
     g_root->mount(sd);
-    // A bad middle line stays in the file, still bad.
-    g_root->write(kPath, headerV1() + rowV1(0, 20) + "1767226500,garbage\n" + rowV1(2, 22));
-    TEST_ASSERT_EQUAL(static_cast<int>(UpgradeResult::Upgraded),
-                      static_cast<int>(upgradeToCurrent(sd, kPath, false)));
-    TEST_ASSERT_EQUAL_STRING(
-        (header() + row(0, 20) + "1767226500,garbage" + kEmptyDerived + "\n" + row(2, 22)).c_str(),
-        g_root->read(kPath).c_str());
-    TEST_ASSERT_FALSE(g_root->exists((std::string(kPath) + ".up").c_str()));
-    TEST_ASSERT_EQUAL(1, warningsContaining("upgraded"));
-    // Already current: unchanged.
-    TEST_ASSERT_EQUAL(static_cast<int>(UpgradeResult::Current),
-                      static_cast<int>(upgradeToCurrent(sd, kPath, false)));
-    TEST_ASSERT_EQUAL(1, warningsContaining("upgraded"));
-    Collected c;
-    ReadStats stats;
-    TEST_ASSERT_EQUAL(static_cast<int>(ReadResult::Read),
-                      static_cast<int>(readQuarterFile(sd, kPath, &Collected::add, &c, stats)));
-    TEST_ASSERT_EQUAL(2, c.starts.size());
-    TEST_ASSERT_EQUAL_UINT32(1, stats.skipped);
-    // Absent and empty files need nothing.
-    TEST_ASSERT_EQUAL(static_cast<int>(UpgradeResult::Current),
-                      static_cast<int>(upgradeToCurrent(sd, "/aura/none.csv", false)));
-}
-
-void test_upgrade_of_a_long_file_crosses_read_chunks() {
-    SdCardManager sd;
-    g_root->mount(sd);
-    std::string v1 = headerV1();
-    std::string v2 = header();
-    for (uint32_t q = 0; q < 96; ++q) {
-        v1 += rowV1(q, 20.0f + static_cast<float>(q) / 8.0f);
-        v2 += row(q, 20.0f + static_cast<float>(q) / 8.0f);
-    }
-    g_root->write(kPath, v1);
-    TEST_ASSERT_EQUAL(static_cast<int>(UpgradeResult::Upgraded),
-                      static_cast<int>(upgradeToCurrent(sd, kPath, false)));
-    TEST_ASSERT_TRUE(v2 == g_root->read(kPath));
-}
-
-void test_upgrade_refuses_files_it_cannot_read_and_leaves_them() {
-    SdCardManager sd;
-    g_root->mount(sd);
-    const std::string foreign = "date,metric,unit\n";
-    g_root->write(kPath, foreign);
-    TEST_ASSERT_EQUAL(static_cast<int>(UpgradeResult::BadFile),
-                      static_cast<int>(upgradeToCurrent(sd, kPath, false)));
-    TEST_ASSERT_EQUAL_STRING(foreign.c_str(), g_root->read(kPath).c_str());
-    // A quarter file is not a summary file.
-    const std::string quarter = headerV1() + rowV1(0, 20);
-    g_root->write(kPath, quarter);
-    TEST_ASSERT_EQUAL(static_cast<int>(UpgradeResult::BadFile),
-                      static_cast<int>(upgradeToCurrent(sd, kPath, true)));
-    TEST_ASSERT_EQUAL_STRING(quarter.c_str(), g_root->read(kPath).c_str());
-    // An unterminated last line is left for repairTail.
-    const std::string torn = headerV1() + rowV1(0, 20) + "17672";
-    g_root->write(kPath, torn);
-    TEST_ASSERT_EQUAL(static_cast<int>(UpgradeResult::BadFile),
-                      static_cast<int>(upgradeToCurrent(sd, kPath, false)));
-    TEST_ASSERT_EQUAL_STRING(torn.c_str(), g_root->read(kPath).c_str());
-    TEST_ASSERT_FALSE(g_root->exists((std::string(kPath) + ".up").c_str()));
+    char path[kPathCapacity];
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::Current),
+                      static_cast<int>(checkHeader(sd, "/aura/none.csv", false)));
+    g_root->write(kPath, header() + row(0, 20));
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::Current), static_cast<int>(checkHeader(sd, kPath, false)));
+    // A quarter file is not a summary file, and a foreign or torn header is
+    // not ours: refused, but not an older format.
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::BadFile), static_cast<int>(checkHeader(sd, kPath, true)));
+    g_root->write(kPath, "date,metric,unit\n");
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::BadFile), static_cast<int>(checkHeader(sd, kPath, false)));
+    g_root->write(kPath, "start_utc_v2,co2_s");
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::BadFile), static_cast<int>(checkHeader(sd, kPath, false)));
+    TEST_ASSERT_FALSE(oldFormatNoted(path));
 }
 
 int main() {
@@ -340,9 +303,7 @@ int main() {
     RUN_TEST(test_reader_treats_unterminated_last_line_as_torn_and_can_stop_early);
     RUN_TEST(test_reader_rejects_a_foreign_header_and_reports_absent_and_empty);
     RUN_TEST(test_range_read_and_truncate_atomic_on_the_card);
-    RUN_TEST(test_version_1_file_still_reads);
-    RUN_TEST(test_upgrade_rewrites_a_version_1_file_keeping_every_line);
-    RUN_TEST(test_upgrade_of_a_long_file_crosses_read_chunks);
-    RUN_TEST(test_upgrade_refuses_files_it_cannot_read_and_leaves_them);
+    RUN_TEST(test_older_format_file_is_refused_untouched_and_named);
+    RUN_TEST(test_header_check_before_appending);
     return UNITY_END();
 }

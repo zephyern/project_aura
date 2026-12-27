@@ -435,3 +435,4 @@
     "Serve prima una scheda SD. Inseriscila e riprova.",
     "Lo storico è occupato. Riprova tra poco.",
     "Errore scheda SD – cronologia %s–%s persa",
+    "File cronologia in formato vecchio, non letto: %s",

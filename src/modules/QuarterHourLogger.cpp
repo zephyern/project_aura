@@ -68,6 +68,19 @@ bool QuarterHourLogger::prepare() {
             fail(DailyStorageFailureKind::Invalid);
             return false;
         }
+        // An older-format file is refused before anything touches it: no
+        // repair, no row (docs/LONG_HISTORY.md, "Older-format files").
+        switch (LongHistoryFiles::checkHeader(storage_, path, false)) {
+            case LongHistoryFiles::HeaderCheck::OldFormat:
+                fail(DailyStorageFailureKind::Invalid);
+                return false;
+            case LongHistoryFiles::HeaderCheck::Failed:
+                fail(storage_.lastFailureKind());
+                return false;
+            case LongHistoryFiles::HeaderCheck::Current:
+            case LongHistoryFiles::HeaderCheck::BadFile: // a torn header: repaired below
+                break;
+        }
         String header;
         QuarterHourRow::appendHeader(header);
         size_t removed = 0;
@@ -287,18 +300,18 @@ QuarterHourLogger::WriteOutcome QuarterHourLogger::writeRow(const QuarterHourRow
     if (!exists || size == 0) {
         QuarterHourRow::appendHeader(text);
     } else {
-        // A file started by an earlier firmware is upgraded first, so it is
-        // never a mix of versions (docs/LONG_HISTORY.md).
-        switch (LongHistoryFiles::upgradeToCurrent(storage_, path, false)) {
-            case LongHistoryFiles::UpgradeResult::Current:
-            case LongHistoryFiles::UpgradeResult::Upgraded:
+        // Never append to a file of another format: an older-format file is
+        // refused and named on the alert bar (docs/LONG_HISTORY.md).
+        switch (LongHistoryFiles::checkHeader(storage_, path, false)) {
+            case LongHistoryFiles::HeaderCheck::Current:
                 break;
-            case LongHistoryFiles::UpgradeResult::BadFile:
-                LOGE(kTag, "%s cannot be upgraded; quarter %u kept for the retry", path,
+            case LongHistoryFiles::HeaderCheck::OldFormat:
+            case LongHistoryFiles::HeaderCheck::BadFile:
+                LOGE(kTag, "%s is not appendable; quarter %u kept for the retry", path,
                      static_cast<unsigned>(row.start_epoch));
                 fail(DailyStorageFailureKind::Invalid);
                 return WriteOutcome::Failed;
-            case LongHistoryFiles::UpgradeResult::Failed:
+            case LongHistoryFiles::HeaderCheck::Failed:
                 fail(storage_.lastFailureKind());
                 return WriteOutcome::Failed;
         }

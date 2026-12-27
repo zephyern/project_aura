@@ -65,10 +65,6 @@ public:
     // than its size), streaming through a temporary file like the other
     // atomic writes, so a power cut leaves either the old or the new file.
     virtual bool truncateAtomic(const char *path, size_t keep_len) = 0;
-    // Atomically replaces `path` with the finished file `source_path` (same
-    // directory), which is renamed onto it, so a power cut leaves either the
-    // old or the new file.
-    virtual bool replaceWithFileAtomic(const char *path, const char *source_path) = 0;
     virtual bool removeFile(const char *path) = 0;
     // Calls `fn` for each entry of the directory `path`, in no particular order.
     virtual DirListResult listDir(const char *path, DirEntryFn fn, void *context) const = 0;

@@ -525,6 +525,12 @@ test('the history log row shows the device storage line, red for errors, only wh
   assert.equal(h.get('sd-history-log').textContent, 'SD card error \u2013 history 09:00\u201310:00 lost');
   assert.equal(h.get('sd-history-log').className, 'err');
 
+  h.payload.long_history.storage={state:'old_format',
+    text:'Old-format history file, not read: /aura/history/15min/2026/12/2026-12-27.csv', level:'error'};
+  h.context.renderSdHistoryStatus(h.payload);
+  assert.deepEqual([h.get('sd-history-log').textContent, h.get('sd-history-log').className],
+    ['Old-format history file, not read: /aura/history/15min/2026/12/2026-12-27.csv', 'err']);
+
   h.payload.long_history.storage={state:'low_space', text:'SD card: about 12 days left', level:'warn'};
   h.context.renderSdHistoryStatus(h.payload);
   assert.equal(h.get('sd-history-log').className, 'warn');

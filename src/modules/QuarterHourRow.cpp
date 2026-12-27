@@ -20,10 +20,10 @@ constexpr size_t kMaxNumberChars = 40;
 constexpr int kOptionalGas = ChartsHistory::METRIC_OPTIONAL_GAS;
 constexpr int kOutdoor = ChartsHistory::METRIC_OUTDOOR_TEMP;
 // The ChartsHistory metrics come first in a row; the derived readings follow
-// the optional gas type and outdoor source columns (version 2 only).
+// the optional gas type and outdoor source columns.
 constexpr int kStored = ChartsHistory::kMetricCount;
 static_assert(kMetricCount == kStored + DerivedMetrics::kCount, "row metrics: stored, then derived");
-// Empty columns of every derived reading, as a version 1 row is upgraded.
+// The columns of a metric without samples.
 constexpr const char *kEmptyMetric = ",,0,,,,";
 enum class Layout : uint8_t { Quarter, Span };
 // Every version of the first column starts with this; the suffix is the version.
@@ -66,11 +66,8 @@ const char *metricKey(int m) {
     return DerivedMetrics::key(static_cast<DerivedMetrics::Id>(m - kStored));
 }
 
-int metricCount(Version version) { return version == Version::V1 ? kStored : kMetricCount; }
-
 bool knownColumn(const Field &field) {
-    if (fieldEquals(field, kStartColumn, nullptr) || fieldEquals(field, kStartColumnV1, nullptr) ||
-        fieldEquals(field, kEndColumn, nullptr) || fieldEquals(field, kOptionalGasTypeColumn, nullptr) ||
+    if (fieldEquals(field, kStartColumn, nullptr) || fieldEquals(field, kEndColumn, nullptr) || fieldEquals(field, kOptionalGasTypeColumn, nullptr) ||
         fieldEquals(field, kOutdoorSourceColumn, nullptr)) {
         return true;
     }
@@ -226,8 +223,8 @@ DecodeResult decodeMetric(const Field *f, uint32_t start, uint32_t length, Histo
 // Columns before the metrics: the start, and for spans the end.
 size_t leadingColumns(Layout layout) { return layout == Layout::Span ? 2 : 1; }
 
-size_t fieldCount(Layout layout, Version version) {
-    return leadingColumns(layout) + static_cast<size_t>(metricCount(version)) * kFieldsPerMetric + 2;
+size_t fieldCount(Layout layout) {
+    return leadingColumns(layout) + static_cast<size_t>(kMetricCount) * kFieldsPerMetric + 2;
 }
 
 // The first field of metric `m`: the stored metrics, the two source columns,
@@ -328,24 +325,20 @@ Field firstField(const char *line, size_t len) {
     return Field{line, comma ? static_cast<size_t>(comma - line) : len};
 }
 
-DecodeResult decodeHeaderFor(Layout layout, const char *line, size_t len, Version &version_out) {
+DecodeResult decodeHeaderFor(Layout layout, const char *line, size_t len) {
     Field fields[kSpanFieldCount];
     if (!line) {
         return DecodeResult::BadHeader;
     }
-    // Check the version before the column count: each version has its own
-    // set of columns.
+    // Check the version before the column count: another version (an older
+    // file) has another set of columns.
     const Field first = firstField(line, len);
-    Version version = Version::V2;
-    if (fieldEquals(first, kStartColumnV1, nullptr)) {
-        version = Version::V1;
-    } else if (!fieldEquals(first, kStartColumn, nullptr)) {
-        const size_t prefix_len = strlen(kStartPrefix);
-        if (first.len > prefix_len && memcmp(first.data, kStartPrefix, prefix_len) == 0) {
-            return DecodeResult::UnsupportedVersion;
-        }
+    const size_t prefix_len = strlen(kStartPrefix);
+    if (first.len > prefix_len && memcmp(first.data, kStartPrefix, prefix_len) == 0 &&
+        !fieldEquals(first, kStartColumn, nullptr)) {
+        return DecodeResult::UnsupportedVersion;
     }
-    const size_t count = fieldCount(layout, version);
+    const size_t count = fieldCount(layout);
     if (!splitFields(line, len, fields, count)) {
         return DecodeResult::BadHeader;
     }
@@ -355,13 +348,13 @@ DecodeResult decodeHeaderFor(Layout layout, const char *line, size_t len, Versio
         }
     }
     const size_t gas = gasColumn(layout);
-    if (!fieldEquals(fields[0], version == Version::V1 ? kStartColumnV1 : kStartColumn, nullptr) ||
+    if (!fieldEquals(fields[0], kStartColumn, nullptr) ||
         (layout == Layout::Span && !fieldEquals(fields[1], kEndColumn, nullptr)) ||
         !fieldEquals(fields[gas], kOptionalGasTypeColumn, nullptr) ||
         !fieldEquals(fields[gas + 1], kOutdoorSourceColumn, nullptr)) {
         return DecodeResult::BadHeader;
     }
-    for (int m = 0; m < metricCount(version); ++m) {
+    for (int m = 0; m < kMetricCount; ++m) {
         const size_t column = metricColumn(layout, m);
         for (size_t i = 0; i < kFieldsPerMetric; ++i) {
             if (!fieldEquals(fields[column + i], metricKey(m), kSuffixes[i])) {
@@ -369,14 +362,13 @@ DecodeResult decodeHeaderFor(Layout layout, const char *line, size_t len, Versio
             }
         }
     }
-    version_out = version;
     return DecodeResult::Ok;
 }
 
-DecodeResult decodeRowFor(Layout layout, Version version, const char *line, size_t len, uint32_t &start_out,
+DecodeResult decodeRowFor(Layout layout, const char *line, size_t len, uint32_t &start_out,
                           uint32_t &end_out, HistoryAggregate (&metrics_out)[kMetricCount]) {
     Field fields[kSpanFieldCount];
-    const size_t count = fieldCount(layout, version);
+    const size_t count = fieldCount(layout);
     if (!splitFields(line, len, fields, count)) {
         return DecodeResult::Malformed;
     }
@@ -398,9 +390,8 @@ DecodeResult decodeRowFor(Layout layout, Version version, const char *line, size
             return DecodeResult::BadValue;
         }
     }
-    // A version 1 row has no derived columns: those readings stay empty.
     HistoryAggregate metrics[kMetricCount];
-    for (int m = 0; m < metricCount(version); ++m) {
+    for (int m = 0; m < kMetricCount; ++m) {
         const DecodeResult result =
             decodeMetric(&fields[metricColumn(layout, m)], start, end - start, metrics[m]);
         if (result != DecodeResult::Ok) {
@@ -452,62 +443,28 @@ EncodeResult appendSpanRow(const SpanRow &row, String &out) {
     return appendRowFor(Layout::Span, row.start_epoch, row.end_epoch, row.metrics, out);
 }
 
-DecodeResult decodeHeader(const char *line, size_t len, Version &version) {
-    return decodeHeaderFor(Layout::Quarter, line, len, version);
+DecodeResult decodeHeader(const char *line, size_t len) {
+    return decodeHeaderFor(Layout::Quarter, line, len);
 }
 
-DecodeResult decodeSpanHeader(const char *line, size_t len, Version &version) {
-    return decodeHeaderFor(Layout::Span, line, len, version);
+DecodeResult decodeSpanHeader(const char *line, size_t len) {
+    return decodeHeaderFor(Layout::Span, line, len);
 }
 
-DecodeResult decodeRow(const char *line, size_t len, Version version, Row &out) {
+DecodeResult decodeRow(const char *line, size_t len, Row &out) {
     Row row;
     uint32_t end = 0;
-    const DecodeResult r =
-        decodeRowFor(Layout::Quarter, version, line, len, row.start_epoch, end, row.metrics);
+    const DecodeResult r = decodeRowFor(Layout::Quarter, line, len, row.start_epoch, end, row.metrics);
     if (r == DecodeResult::Ok) out = row;
     return r;
 }
 
-DecodeResult decodeSpanRow(const char *line, size_t len, Version version, SpanRow &out) {
+DecodeResult decodeSpanRow(const char *line, size_t len, SpanRow &out) {
     SpanRow row;
     const DecodeResult r =
-        decodeRowFor(Layout::Span, version, line, len, row.start_epoch, row.end_epoch, row.metrics);
+        decodeRowFor(Layout::Span, line, len, row.start_epoch, row.end_epoch, row.metrics);
     if (r == DecodeResult::Ok) out = row;
     return r;
-}
-
-bool versionOf(const char *start, size_t len, Version &version) {
-    if (!start) return false;
-    const char *comma = static_cast<const char *>(memchr(start, ',', len));
-    if (!comma) return false;
-    const Field first{start, static_cast<size_t>(comma - start)};
-    if (fieldEquals(first, kStartColumn, nullptr)) {
-        version = Version::V2;
-        return true;
-    }
-    if (fieldEquals(first, kStartColumnV1, nullptr)) {
-        version = Version::V1;
-        return true;
-    }
-    return false;
-}
-
-bool upgradeHeaderV1(const char *line, size_t len, bool span, String &out) {
-    const Layout layout = span ? Layout::Span : Layout::Quarter;
-    Version version = Version::V2;
-    if (decodeHeaderFor(layout, line, len, version) != DecodeResult::Ok || version != Version::V1) {
-        return false;
-    }
-    String header;
-    appendHeaderFor(layout, header);
-    // Without its '\n' (written char by char: Arduino and host strings differ).
-    for (size_t i = 0; i + 1 < header.length(); ++i) out += header[i];
-    return true;
-}
-
-void appendEmptyDerivedColumns(String &out) {
-    for (int d = 0; d < DerivedMetrics::kCount; ++d) out += kEmptyMetric;
 }
 
 } // namespace QuarterHourRow
