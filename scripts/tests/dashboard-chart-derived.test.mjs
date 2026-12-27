@@ -197,6 +197,8 @@ test('on, the Derived cards draw the zones, show the newest point and have no Co
   assert.ok(!html.includes('99'), 'the head value is the chart\'s newest point, not the live state');
   assert.ok(html.includes('42'));
   assert.ok(html.includes('\u00B0F'), 'the dew point card is in the page\'s temperature unit');
+  assert.ok(html.includes('min 2 idx') && html.includes('max 3 idx'), 'mold risk min/max in whole numbers, as the device');
+  assert.ok(html.includes('min 8.5') && html.includes('max 9.5'), 'dew point min/max with one decimal');
 });
 
 test('a derived chart without zones says so in red instead of drawing without them', () => {

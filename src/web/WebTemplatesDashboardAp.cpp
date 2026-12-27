@@ -2258,7 +2258,10 @@ function renderChartCards(el, rows, seriesByKey, svgOptions) {
     const cardUnit = card.lines.length === 1 || lineKeys.includes('outdoor_temp')
       ? lineUnits[0]
       : (card.unit || '');
-    const minMaxDigits = card.lines.length === 1 && lineKeys[0] === 'optional_gas' && cardUnit === 'ppb'
+    // A derived card writes min/max with the digits of its value, as the
+    // device's tags (%.1f dew point and AH, %.0f mold risk and AQI).
+    const minMaxDigits = card.lines.length === 1 && ((lineKeys[0] === 'optional_gas' && cardUnit === 'ppb') ||
+      isDerivedChartKey(lineKeys[0]))
       ? lineDigits[0] : undefined;
 
     const latestItems = card.lines.map((line, idx) => {
