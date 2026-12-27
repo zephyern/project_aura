@@ -12,6 +12,7 @@
 #include "ui/VersionLabelLayout.h"
 #include "core/AppVersion.h"
 #include "src/widgets/chart/lv_chart_private.h"
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -595,6 +596,265 @@ static void draw_co2_chart() {
     lv_chart_set_div_line_count(chart, 4, 15);
 }
 
+// ---- Derived-reading charts (docs/CHARTS_HISTORY.md, "Derived readings") ---
+//
+// Stand-ins for UiController's drawing (select_humidity_info, the AQI case of
+// the info page, update_derived_info_graph): the real page objects, made-up
+// values. Zones as DerivedChart::zones gives them for the default thresholds.
+
+enum class ZoneTone { Green, Yellow, Orange, Red };
+
+struct DerivedLook {
+    const char *title;
+    const char *value;
+    const char *unit;
+    const char *format;      // MIN/NOW/MAX, as update_derived_info_graph builds it
+    float point_scale;
+    float y_min, y_max;
+    uint8_t divisions;
+    std::vector<float> bounds;  // zone edges, open ends +-1000
+    std::vector<ZoneTone> tones;
+};
+
+static lv_color_t zone_colour(ZoneTone tone, lv_color_t chart_bg) {
+    // UiController::resolve_graph_zone_color with color_green() etc.
+    const uint32_t hex[] = {0x00c853, 0xffeb3b, 0xff9800, 0xff1100};
+    return lv_color_mix(lv_color_hex(hex[static_cast<int>(tone)]), chart_bg, LV_OPA_40);
+}
+
+// The sensor page header as the info page sets it, with the chart/text
+// button only when the page has a chart (sync_info_graph_button_state).
+static void set_info_header(const DerivedLook &look, bool has_chart, bool chart_shown) {
+    for (lv_obj_t *child = lv_obj_get_child(objects.page_sensors_info, 0); child; child = lv_obj_get_sibling(child, 1)) {
+        if (child == objects.container_settings_header_1 || child == objects.sensors_info_bg) continue;
+        lv_obj_add_flag(child, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_label_set_text(objects.label_sensor_info_title, look.title);
+    lv_label_set_text(objects.label_sensor_value, look.value);
+    lv_label_set_text(objects.label_sensor_info_unit, look.unit);
+    show(objects.btn_set_altitude, false);
+    show(objects.btn_chart_period_prev, false);
+    show(objects.btn_chart_period_next, false);
+    show(objects.btn_info_graph, has_chart);
+    if (chart_shown) lv_obj_add_state(objects.btn_info_graph, LV_STATE_CHECKED);
+    else lv_obj_remove_state(objects.btn_info_graph, LV_STATE_CHECKED);
+}
+
+// The humidity group page for AH, MR or DP: its pair buttons, its own text,
+// and with the chart the RH chart panel moved in (sync_humidity_chart_host)
+// and the page's four band lines hidden.
+static void show_humidity_page(lv_obj_t *page, bool chart, std::initializer_list<lv_obj_t *> band_labels) {
+    const bool rh_ah = page == objects.ah_info;
+    show(rh_ah ? objects.humidity_info_rh_ah : objects.humidity_info_mr_dp, true);
+    show(objects.rh_info, false);
+    for (lv_obj_t *other : {objects.ah_info, objects.mr_info, objects.dp_info}) show(other, other == page);
+    lv_obj_set_state(objects.btn_rh_info, LV_STATE_CHECKED, false);
+    lv_obj_set_state(objects.btn_ah_info, LV_STATE_CHECKED, page == objects.ah_info);
+    lv_obj_set_state(objects.btn_mr_info, LV_STATE_CHECKED, page == objects.mr_info);
+    lv_obj_set_state(objects.btn_dp_info, LV_STATE_CHECKED, page == objects.dp_info);
+    for (lv_obj_t *label : band_labels) show(label, !chart);
+    if (chart) {
+        lv_obj_set_parent(objects.rh_info_graph, page);
+        show(objects.rh_info_graph, true);
+    } else {
+        // Switch off: the panel stays on the RH page, as before.
+        lv_obj_set_parent(objects.rh_info_graph, objects.rh_info);
+    }
+}
+
+// The AQI page: the HCHO page's container with the AQI text; with the chart
+// the HCHO panel shows and the AQI band lines give way (set_aqi_info_mode).
+static void show_aqi_page(bool chart) {
+    show(objects.hcho_info, true);
+    show(objects.label_hcho_text, false);
+    show(objects.hcho_info_thresholds, false);
+    show(objects.label_aqi_text, true);
+    show(objects.aqi_info_thresholds, !chart);
+    show(objects.hcho_info_graph, chart);
+}
+
+static void draw_derived_chart(lv_obj_t *chart, std::initializer_list<lv_obj_t *> range_buttons, lv_obj_t *checked,
+                               const std::vector<float> &values, const DerivedLook &look) {
+    for (lv_obj_t *button : range_buttons) {
+        show(button, true);
+        if (button == checked) lv_obj_add_state(button, LV_STATE_CHECKED);
+        else lv_obj_remove_state(button, LV_STATE_CHECKED);
+    }
+    lv_obj_clean(chart);
+    while (lv_chart_series_t *s = lv_chart_get_series_next(chart, nullptr)) lv_chart_remove_series(chart, s);
+    // UiController::apply_standard_info_chart_theme.
+    const lv_color_t card_bg = lv_obj_get_style_bg_color(objects.card_co2_pro, LV_PART_MAIN);
+    const lv_color_t border = lv_obj_get_style_border_color(objects.card_co2_pro, LV_PART_MAIN);
+    const lv_color_t text = lv_obj_get_style_text_color(objects.label_temp_value_1, LV_PART_MAIN);
+    const lv_color_t line_colour = lv_color_mix(border, text, LV_OPA_40);
+    lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+    lv_obj_set_style_bg_color(chart, card_bg, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(chart, LV_OPA_30, LV_PART_MAIN);
+    lv_obj_set_style_border_color(chart, border, LV_PART_MAIN);
+    lv_obj_set_style_border_width(chart, 1, LV_PART_MAIN);
+    lv_obj_set_style_radius(chart, 12, LV_PART_MAIN);
+    lv_obj_set_style_line_color(chart, lv_color_mix(border, card_bg, LV_OPA_50), LV_PART_MAIN);
+    lv_obj_set_style_line_opa(chart, LV_OPA_50, LV_PART_MAIN);
+    lv_obj_set_style_line_width(chart, 1, LV_PART_MAIN);
+    lv_obj_set_style_line_width(chart, 3, LV_PART_ITEMS);
+    lv_obj_set_style_line_opa(chart, LV_OPA_COVER, LV_PART_ITEMS);
+    lv_obj_set_style_size(chart, 0, 0, LV_PART_INDICATOR);
+    lv_chart_set_point_count(chart, static_cast<uint32_t>(values.size()));
+    lv_chart_series_t *series = lv_chart_add_series(chart, line_colour, LV_CHART_AXIS_PRIMARY_Y);
+    float lo = 1e9f, hi = -1e9f, now = NAN;
+    for (size_t i = 0; i < values.size(); ++i) {
+        const float v = values[i];
+        // A missing input is a gap, never zero.
+        lv_chart_set_value_by_id(chart, series, static_cast<uint32_t>(i),
+                                 std::isfinite(v) ? static_cast<int32_t>(std::lround(v * look.point_scale)) : LV_CHART_POINT_NONE);
+        if (!std::isfinite(v)) continue;
+        lo = std::min(lo, v);
+        hi = std::max(hi, v);
+        now = v;
+    }
+    lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, static_cast<int32_t>(look.y_min * look.point_scale),
+                       static_cast<int32_t>(look.y_max * look.point_scale));
+    lv_chart_set_div_line_count(chart, look.divisions, 15);
+
+    // Zone bands just below the chart (update_graph_zone_overlay).
+    lv_obj_t *container = lv_obj_get_parent(chart);
+    lv_obj_update_layout(chart);
+    lv_obj_t *overlay = lv_obj_create(container);
+    lv_obj_remove_style_all(overlay);
+    lv_obj_set_pos(overlay, lv_obj_get_x(chart), lv_obj_get_y(chart));
+    const int32_t width = lv_obj_get_width(chart), height = lv_obj_get_height(chart);
+    lv_obj_set_size(overlay, width, height);
+    lv_obj_set_style_radius(overlay, 12, LV_PART_MAIN);
+    lv_obj_set_style_clip_corner(overlay, true, LV_PART_MAIN);
+    lv_obj_move_to_index(overlay, lv_obj_get_index(chart));
+    const float span = look.y_max - look.y_min;
+    for (size_t i = 0; i < look.tones.size(); ++i) {
+        const float low = std::max(look.bounds[i], look.y_min), high = std::min(look.bounds[i + 1], look.y_max);
+        if (!(high > low)) continue;
+        const int32_t top = static_cast<int32_t>(std::lround((look.y_max - high) / span * height));
+        const int32_t bottom = static_cast<int32_t>(std::lround((look.y_max - low) / span * height));
+        lv_obj_t *band = lv_obj_create(overlay);
+        lv_obj_remove_style_all(band);
+        lv_obj_set_pos(band, 0, top);
+        lv_obj_set_size(band, width, bottom - top);
+        lv_obj_set_style_bg_color(band, zone_colour(look.tones[i], card_bg), LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(band, LV_OPA_30, LV_PART_MAIN);
+    }
+
+    // MIN/NOW/MAX (update_graph_stat_overlay_labels).
+    char fmt[48], buf[48];
+    const struct {
+        const char *label;
+        lv_align_t align;
+        int x, y;
+        float value;
+    } chips[] = {{"MIN", LV_ALIGN_BOTTOM_LEFT, 8, -6, lo}, {"NOW", LV_ALIGN_TOP_LEFT, 8, 6, now},
+                 {"MAX", LV_ALIGN_TOP_RIGHT, -8, 6, hi}};
+    for (const auto &c : chips) {
+        std::snprintf(fmt, sizeof(fmt), "%s %s", c.label, look.format);
+        std::snprintf(buf, sizeof(buf), fmt, c.value);
+        add_badge(chart, c.align, c.x, c.y, buf, card_bg, border, text);
+    }
+}
+
+// Made-up values: `count` points `step_h` hours apart, a daily swing around
+// `mean`, NaN from `gap_from` for `gap_len` points (a sensor missing).
+static std::vector<float> derived_values(size_t count, double step_h, float mean, float swing, float wobble,
+                                         size_t gap_from = 0, size_t gap_len = 0, bool whole = false) {
+    std::vector<float> out(count);
+    for (size_t i = 0; i < count; ++i) {
+        const double h = i * step_h;
+        float v = mean + swing * static_cast<float>(std::sin((h - 9.0) / 24.0 * 2.0 * M_PI)) +
+                  wobble * static_cast<float>(std::sin(i * 0.9) * std::cos(i * 0.31));
+        if (whole) v = std::round(v);
+        out[i] = (i >= gap_from && i < gap_from + gap_len) ? NAN : v;
+    }
+    return out;
+}
+
+static DerivedLook dew_point_look() {
+    return {kEn[K_SensorInfoTitleDp], "9.8", "\xC2\xB0" "C", "%.1f\xC2\xB0" "C", 10.0f, 6.0f, 14.0f, 4,
+            {-1000, 5, 8, 10, 16, 18, 21, 1000},
+            {ZoneTone::Red, ZoneTone::Orange, ZoneTone::Yellow, ZoneTone::Green, ZoneTone::Yellow, ZoneTone::Orange,
+             ZoneTone::Red}};
+}
+static DerivedLook abs_humidity_look() {
+    return {kEn[K_SensorInfoTitleAh], "8.7", "g/m\xC2\xB3", "%.1f g/m3", 10.0f, 6.0f, 12.0f, 3,
+            {-1000, 4, 5, 7, 15, 18, 20, 1000},
+            {ZoneTone::Red, ZoneTone::Orange, ZoneTone::Yellow, ZoneTone::Green, ZoneTone::Yellow, ZoneTone::Orange,
+             ZoneTone::Red}};
+}
+static DerivedLook mold_risk_look() {
+    return {kEn[K_SensorInfoTitleMr], "3", kEn[K_UnitIndex], "%.0f idx", 1.0f, 0.0f, 10.0f, 5,
+            {-1000, 2.5f, 4.5f, 7.5f, 1000}, {ZoneTone::Green, ZoneTone::Yellow, ZoneTone::Orange, ZoneTone::Red}};
+}
+static DerivedLook aqi_look() {
+    return {kEn[K_LabelAqi], "31", kEn[K_UnitIndex], "%.0f idx", 1.0f, 0.0f, 100.0f, 5,
+            {-1000, 50, 75, 1000}, {ZoneTone::Green, ZoneTone::Yellow, ZoneTone::Red}};
+}
+
+static void set_derived_example(int which) {
+    const auto rh_ranges = {objects.btn_rh_range_1h, objects.btn_rh_range_3h, objects.btn_rh_range_24h};
+    const auto rh_ranges_long = {objects.btn_rh_range_1h, objects.btn_rh_range_3h, objects.btn_rh_range_24h,
+                                 objects.btn_rh_range_month, objects.btn_rh_range_year, objects.btn_rh_range_all};
+    const auto hcho_ranges = {objects.btn_hcho_range_1h, objects.btn_hcho_range_3h, objects.btn_hcho_range_24h};
+    // Month, Year and Lifetime off except in the Month picture.
+    for (lv_obj_t *b : {objects.btn_rh_range_month, objects.btn_rh_range_year, objects.btn_rh_range_all,
+                        objects.btn_hcho_range_month, objects.btn_hcho_range_year, objects.btn_hcho_range_all})
+        show(b, false);
+    switch (which) {
+        case 0: {  // Dew point, switch off: the author's text page.
+            set_info_header(dew_point_look(), false, false);
+            show_humidity_page(objects.dp_info, false, {objects.label_dp_excellent_1, objects.label_dp_acceptable_1,
+                                                        objects.label_dp_uncomfortable_1, objects.label_dp_poor_1});
+            break;
+        }
+        case 1: {  // Dew point 24h.
+            const DerivedLook look = dew_point_look();
+            set_info_header(look, true, true);
+            show_humidity_page(objects.dp_info, true, {objects.label_dp_excellent_1, objects.label_dp_acceptable_1,
+                                                       objects.label_dp_uncomfortable_1, objects.label_dp_poor_1});
+            draw_derived_chart(objects.chart_rh_info, rh_ranges, objects.btn_rh_range_24h,
+                               derived_values(288, 5.0 / 60.0, 10.0f, 1.6f, 0.25f, 150, 14), look);
+            break;
+        }
+        case 2: {  // Absolute humidity 3h.
+            const DerivedLook look = abs_humidity_look();
+            set_info_header(look, true, true);
+            show_humidity_page(objects.ah_info, true, {objects.label_ah_excellent, objects.label_ah_acceptable,
+                                                       objects.label_ah_uncomfortable, objects.label_ah_poor});
+            draw_derived_chart(objects.chart_rh_info, rh_ranges, objects.btn_rh_range_3h,
+                               derived_values(36, 5.0 / 60.0, 8.8f, 0.4f, 0.3f), look);
+            break;
+        }
+        case 3: {  // Mold risk Month, from the SD log's derived columns.
+            for (lv_obj_t *b : {objects.btn_rh_range_month, objects.btn_rh_range_year, objects.btn_rh_range_all}) show(b, true);
+            const DerivedLook look = mold_risk_look();
+            set_info_header(look, true, true);
+            show_humidity_page(objects.mr_info, true, {objects.label_rh_excellent_1, objects.label_rh_acceptable_1,
+                                                       objects.label_rh_uncomfortable_1, objects.label_rh_poor_1});
+            draw_derived_chart(objects.chart_rh_info, rh_ranges_long, objects.btn_rh_range_month,
+                               derived_values(240, 3.0, 3.0f, 1.2f, 0.6f), look);
+            break;
+        }
+        case 4: {  // AQI, switch off: the author's text page.
+            set_info_header(aqi_look(), false, false);
+            show_aqi_page(false);
+            break;
+        }
+        case 5: {  // AQI 24h.
+            const DerivedLook look = aqi_look();
+            set_info_header(look, true, true);
+            show_aqi_page(true);
+            draw_derived_chart(objects.chart_hcho_info, hcho_ranges, objects.btn_hcho_range_24h,
+                               derived_values(288, 5.0 / 60.0, 32.0f, 14.0f, 4.0f), look);
+            break;
+        }
+        default:
+            assert(false);
+    }
+}
+
 // ---- The MORE settings page (docs/SETTINGS_MORE.md) --------------------------
 
 static const lv_font_t *font18_for(const Language &language) {
@@ -624,6 +884,7 @@ static void set_more_texts(const Language &language) {
         {objects.label_btn_more_lifetime, K_LabelMoreLifetime, f18},
         {objects.label_btn_more_chart_axis, K_LabelMoreChartAxis, f18},
         {objects.label_btn_more_chart_full, K_LabelMoreChartFull, f18},
+        {objects.label_btn_more_chart_derived, K_LabelMoreChartDerived, f18},
         {objects.label_btn_more_weather, K_LabelMoreWeather, f18},
         {objects.label_more_web_only, K_MsgMoreWebOnly, f14},
     };
@@ -639,7 +900,7 @@ static void set_more_texts(const Language &language) {
 static void check_more_page_texts() {
     lv_obj_t *switches[] = {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
                             objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime, objects.btn_more_chart_axis,
-                            objects.btn_more_chart_full, objects.btn_more_weather};
+                            objects.btn_more_chart_full, objects.btn_more_chart_derived, objects.btn_more_weather};
     for (const Language &language : kLanguages) {
         assert(language.count == K_COUNT);
         set_more_texts(language);
@@ -671,19 +932,19 @@ static void check_more_page_texts() {
 }
 
 // One of each state for the picture: history log, the band, the value
-// scale, the full-screen chart and weather on (the log running, so no
-// note), the rest off.
+// scale, the full-screen chart, the derived-reading charts and weather on
+// (the log running, so no note), the rest off.
 static void set_more_example() {
     set_more_texts(kLanguages[0]);
     for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
                              objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime, objects.btn_more_chart_axis,
-                             objects.btn_more_chart_full, objects.btn_more_weather}) {
+                             objects.btn_more_chart_full, objects.btn_more_chart_derived, objects.btn_more_weather}) {
         // UiController::apply_toggle_style.
         lv_obj_set_style_border_color(button, lv_color_hex(0x00c853), LV_PART_MAIN | LV_STATE_CHECKED);
         lv_obj_set_style_shadow_color(button, lv_color_hex(0x00c853), LV_PART_MAIN | LV_STATE_CHECKED);
     }
     for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_chart_band, objects.btn_more_chart_axis,
-                             objects.btn_more_chart_full, objects.btn_more_weather})
+                             objects.btn_more_chart_full, objects.btn_more_chart_derived, objects.btn_more_weather})
         lv_obj_add_state(button, LV_STATE_CHECKED);
     show(objects.label_more_restart, false);
 }
@@ -761,7 +1022,8 @@ static void check_version_labels(lv_display_t *display, size_t pixels, const cha
 static void set_more_card_required_example() {
     for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
                              objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime,
-                             objects.btn_more_chart_axis, objects.btn_more_chart_full, objects.btn_more_weather})
+                             objects.btn_more_chart_axis, objects.btn_more_chart_full, objects.btn_more_chart_derived,
+                             objects.btn_more_weather})
         lv_obj_remove_state(button, LV_STATE_CHECKED);
     lv_label_set_text(objects.label_more_restart, kEn[K_MsgMoreCardRequired]);
     show(objects.label_more_restart, true);
@@ -814,7 +1076,9 @@ int main(int argc, char **argv) {
         objects.page_settings_more,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info,
-        objects.page_settings_more, objects.page_settings_more};
+        objects.page_settings_more, objects.page_settings_more,
+        objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
+        objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
         if (index == 15) {
@@ -878,6 +1142,10 @@ int main(int argc, char **argv) {
         // The MORE page again, with a switch refused for want of an SD card.
         if (index == 28) set_more_card_required_example();
         if (index == 29) set_more_log_busy_example();
+        // Derived-reading charts (docs/CHARTS_HISTORY.md): dew point with the
+        // switch off, then on (24h); absolute humidity 3h; mold risk Month;
+        // AQI with the switch off, then on (24h).
+        if (index >= 30 && index <= 35) set_derived_example(static_cast<int>(index) - 30);
         lv_screen_load(screens[index]);
         if (index == 23 || index == 27) {
             lv_obj_t *panel = index == 23 ? objects.temperature_info_graph : objects.co2_info_graph;
@@ -911,5 +1179,5 @@ int main(int argc, char **argv) {
     // checked after the last screen, and the process ends here.
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
               "two-line temperature chart, Settings with MORE and the MORE page in every language, and the full-screen chart arrow and layout "
-              "(temperature 24h and Month, CO2) and the MORE page with the SD-card-required and history-busy notes rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
+              "(temperature 24h and Month, CO2), the MORE page with the SD-card-required and history-busy notes, and the derived-reading pages (switch off and charts) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
 }
