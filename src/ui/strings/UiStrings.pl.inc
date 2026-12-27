@@ -428,6 +428,7 @@
     "WIDOK\nCAŁOŚCI",
     "SKALA +\nETYKIETY",
     "PEŁNY\nEKRAN",
+    "DP AH MR AQI\nWYKRESY",
     "SERWIS\nPOGODY",
     "Nie udało się uruchomić historii. Zobacz dziennik urządzenia.",
     "Klucz i miejsce pogody: na stronie WWW.",

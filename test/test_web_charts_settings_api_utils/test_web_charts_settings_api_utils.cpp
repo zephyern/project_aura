@@ -13,7 +13,7 @@ using WebChartsSettingsApiUtils::parseRequestBody;
 namespace {
 
 constexpr const char *kFieldList = "(fields: band_enabled, month_enabled, year_enabled, lifetime_enabled, multi_enabled, "
-                                    "axis_enabled, fullscreen_enabled)";
+                                    "axis_enabled, fullscreen_enabled, derived_enabled)";
 
 // Every field, all set to `value`, plus `extra` (a JSON member or "").
 String body(bool value, const char *extra = "") {
@@ -72,6 +72,9 @@ void test_missing_field_is_named() {
     assertError("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true,\"lifetime_enabled\":true,"
                 "\"multi_enabled\":true,\"axis_enabled\":true}",
                 "Missing field: fullscreen_enabled");
+    assertError("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true,\"lifetime_enabled\":true,"
+                "\"multi_enabled\":true,\"axis_enabled\":true,\"fullscreen_enabled\":true}",
+                "Missing field: derived_enabled");
 }
 
 void test_non_boolean_is_rejected() {

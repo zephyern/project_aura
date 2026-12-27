@@ -428,6 +428,7 @@
     "GESAMT-\nANSICHT",
     "SKALA +\nMARKEN",
     "VOLLBILD",
+    "DP AH MR AQI\nDIAGRAMME",
     "WETTER-\nDIENST",
     "Der Verlauf konnte nicht starten. Siehe Geräteprotokoll.",
     "Wetter-Schlüssel und Ort: auf der Webseite einstellen.",

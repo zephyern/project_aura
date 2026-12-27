@@ -428,6 +428,7 @@
     "VISTA\nTOTALE",
     "SCALA +\nETICHETTE",
     "SCHERMO\nINTERO",
+    "DP AH MR AQI\nGRAFICI",
     "SERVIZIO\nMETEO",
     "Lo storico non è partito. Vedi il log del dispositivo.",
     "Chiave e luogo meteo: dalla pagina web.",

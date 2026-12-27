@@ -204,6 +204,14 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_value, buf);
             safe_label_set_text(objects.label_sensor_info_unit, UiText::UnitIndex());
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(aq.color));
+            if (derived_chart_sensor(INFO_AQI)) {
+                set_aqi_info_mode(info_chart_shown());
+                if (info_chart_shown() &&
+                    should_refresh_active_graph(INFO_AQI, hcho_graph_range_, hcho_graph_points())) {
+                    update_derived_info_graph();
+                }
+                break;
+            }
             set_visible(objects.label_hcho_text, false);
             set_visible(objects.hcho_info_thresholds, false);
             set_visible(objects.hcho_info_graph, false);
@@ -274,7 +282,15 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_info_unit, unit);
             lv_color_t ah_col = getAbsoluteHumidityColor(ah_gm3);
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(ah_col));
-            set_rh_info_mode(false);
+            if (derived_chart_sensor(INFO_AH)) {
+                set_rh_info_mode(info_chart_shown());
+                if (info_chart_shown() &&
+                    should_refresh_active_graph(INFO_AH, rh_graph_range_, humidity_graph_points())) {
+                    update_derived_info_graph();
+                }
+            } else {
+                set_rh_info_mode(false);
+            }
             break;
         }
         case INFO_MR: {
@@ -309,6 +325,13 @@ void UiController::update_sensor_info_ui() {
                 }
             }
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(mr_col));
+            if (derived_chart_sensor(INFO_MR)) {
+                set_rh_info_mode(info_chart_shown());
+                if (info_chart_shown() &&
+                    should_refresh_active_graph(INFO_MR, rh_graph_range_, humidity_graph_points())) {
+                    update_derived_info_graph();
+                }
+            }
             break;
         }
         case INFO_DP: {
@@ -330,6 +353,13 @@ void UiController::update_sensor_info_ui() {
             safe_label_set_text(objects.label_sensor_info_unit, temp_units_c ? UiText::UnitC() : UiText::UnitF());
             lv_color_t dp_col = getDewPointColor(dew_c);
             set_dot_color(objects.dot_sensor_info, alert_color_for_mode(dp_col));
+            if (derived_chart_sensor(INFO_DP)) {
+                set_rh_info_mode(info_chart_shown());
+                if (info_chart_shown() &&
+                    should_refresh_active_graph(INFO_DP, rh_graph_range_, humidity_graph_points())) {
+                    update_derived_info_graph();
+                }
+            }
             break;
         }
         case INFO_PM05: {
@@ -647,11 +677,15 @@ void UiController::restore_sensor_info_selection() {
                 safe_label_set_text(objects.label_sensor_info_title, UiText::LabelAqi());
             }
             safe_label_set_text(objects.label_sensor_info_unit, UiText::UnitIndex());
-            set_visible(objects.label_hcho_text, false);
-            set_visible(objects.hcho_info_thresholds, false);
-            set_visible(objects.hcho_info_graph, false);
-            set_visible(objects.label_aqi_text, true);
-            set_visible(objects.aqi_info_thresholds, true);
+            if (derived_chart_sensor(INFO_AQI)) {
+                set_aqi_info_mode(info_chart_shown());
+            } else {
+                set_visible(objects.label_hcho_text, false);
+                set_visible(objects.hcho_info_thresholds, false);
+                set_visible(objects.hcho_info_graph, false);
+                set_visible(objects.label_aqi_text, true);
+                set_visible(objects.aqi_info_thresholds, true);
+            }
             update_sensor_info_ui();
             break;
         }
@@ -709,7 +743,7 @@ void UiController::select_humidity_info(InfoSensor sensor) {
     set_visible(objects.ah_info, sensor == INFO_AH);
     set_visible(objects.mr_info, sensor == INFO_MR);
     set_visible(objects.dp_info, sensor == INFO_DP);
-    set_rh_info_mode((sensor == INFO_RH) && info_chart_shown());
+    set_rh_info_mode(humidity_chart_sensor(sensor) && info_chart_shown());
 
     set_checked_state(objects.btn_rh_info, sensor == INFO_RH);
     set_checked_state(objects.btn_ah_info, sensor == INFO_AH);

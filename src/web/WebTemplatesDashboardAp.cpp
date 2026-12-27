@@ -840,6 +840,10 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
               <span class="toggle-label">Full-screen arrow on the sensor charts (the chart fills the screen under the top bar)</span>
               <div class="toggle-sw" id="chartsFullscreenSw"><div class="toggle-knob"></div></div>
             </div>
+            <div class="toggle-row" id="chartsDerivedToggle">
+              <span class="toggle-label">Charts for dew point, absolute humidity, mold risk and AQI on their sensor pages</span>
+              <div class="toggle-sw" id="chartsDerivedSw"><div class="toggle-knob"></div></div>
+            </div>
             <button class="save-btn idle" type="button" id="chartsSettingsSaveBtn" disabled>No changes</button>
             <div class="sd-note" id="chartsSettingsNote" role="status" aria-live="polite"></div>
           </div>
@@ -2752,6 +2756,7 @@ const CHART_SETTINGS = [
   { key: 'multi_enabled', row: 'chartsMultiToggle', sw: 'chartsMultiSw' },
   { key: 'axis_enabled', row: 'chartsAxisToggle', sw: 'chartsAxisSw' },
   { key: 'fullscreen_enabled', row: 'chartsFullscreenToggle', sw: 'chartsFullscreenSw' },
+  { key: 'derived_enabled', row: 'chartsDerivedToggle', sw: 'chartsDerivedSw' },
 ];
 const chartsForm = makeSettingsForm('chartsSettingsSaveBtn', 'Save Charts');
 chartsForm.values = {};

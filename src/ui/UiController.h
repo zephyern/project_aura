@@ -19,6 +19,7 @@
 #include "ui/StorageStatusMessage.h"
 #include "ui/ChartBand.h"
 #include "ui/ChartPlot.h"
+#include "ui/DerivedChart.h"
 #include "ui/ChartPeriod.h"
 #include "ui/LongChartSeries.h"
 #include "ui/ChartHoldHint.h"
@@ -264,6 +265,23 @@ private:
     void set_nox_info_mode(bool graph_mode);
     void set_optional_gas_info_mode(bool graph_mode);
     void set_hcho_info_mode(bool graph_mode);
+    // The derived readings' charts (dew point, absolute humidity, mold risk,
+    // AQI) behind charts.derived_enabled (UiControllerGraphsDerived.cpp).
+    bool derived_charts_enabled() const;
+    static bool derived_id_of(InfoSensor sensor, DerivedMetrics::Id &id);
+    // `sensor` is a derived reading and its chart is on.
+    bool derived_chart_sensor(InfoSensor sensor) const;
+    // `sensor`'s chart is the RH chart panel: RH, or a derived humidity
+    // reading with its chart on.
+    bool humidity_chart_sensor(InfoSensor sensor) const;
+    // Moves the RH chart panel into the humidity page shown and hides that
+    // page's band text while the chart shows.
+    void sync_humidity_chart_host(bool graph_mode);
+    void set_aqi_info_mode(bool graph_mode);
+    // The HCHO panel's mode for the page shown: AQI with its chart on, else HCHO.
+    void set_hcho_page_mode(bool graph_mode);
+    void update_derived_info_graph();
+    static GraphZoneTone derived_zone_tone(DerivedChart::Tone tone);
     void set_co2_info_mode(bool graph_mode);
     void set_co_info_mode(bool graph_mode);
     void set_pm05_info_mode(bool graph_mode);
@@ -432,7 +450,9 @@ private:
     static void on_settings_more_back_event_cb(lv_event_t *e);
     static void on_more_switch_event_cb(lv_event_t *e);
     static void on_more_card_full_event_cb(lv_event_t *e);
-    void read_recent_samples(ChartsHistory::Metric metric, uint16_t points, std::vector<ChartPlot::Sample> &out) const;
+    // ChartsHistory metric ids, or a derived reading's id (DerivedMetrics::metricId),
+    // worked out from each entry at draw time.
+    void read_recent_samples(int metric_id, uint16_t points, std::vector<ChartPlot::Sample> &out) const;
     uint16_t period_line_points(LongRange range) const;
     bool period_layout(LongRange range, LongChartSeries::Layout &layout) const;
     PeriodChartStatus load_period_chart(LongRange range, int metric_id, ChartLine line);

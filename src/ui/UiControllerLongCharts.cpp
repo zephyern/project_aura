@@ -92,7 +92,8 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
       {&objects_t::btn_rh_range_all, &objects_t::label_btn_rh_range_all}},
      &UiController::rh_graph_range_,
      &UiController::set_rh_info_mode,
-     [](InfoSensor s) { return s == INFO_RH; },
+     // Derived humidity readings share the RH panel (UiControllerGraphsDerived.cpp).
+     [](InfoSensor s) { return s == INFO_RH || s == INFO_AH || s == INFO_MR || s == INFO_DP; },
      [](UiController &ui) { ui.select_humidity_info(INFO_RH); }},
     {{{&objects_t::btn_voc_range_month, &objects_t::label_btn_voc_range_month},
       {&objects_t::btn_voc_range_year, &objects_t::label_btn_voc_range_year},
@@ -124,8 +125,9 @@ const UiController::RangeGroup UiController::kRangeGroups[] = {
       {&objects_t::btn_hcho_range_year, &objects_t::label_btn_hcho_range_year},
       {&objects_t::btn_hcho_range_all, &objects_t::label_btn_hcho_range_all}},
      &UiController::hcho_graph_range_,
-     &UiController::set_hcho_info_mode,
-     [](InfoSensor s) { return s == INFO_HCHO; },
+     &UiController::set_hcho_page_mode,
+     // AQI shares the HCHO panel (UiControllerGraphsDerived.cpp).
+     [](InfoSensor s) { return s == INFO_HCHO || s == INFO_AQI; },
      [](UiController &ui) {
          ui.info_sensor = INFO_HCHO;
          ui.restore_sensor_info_selection();
@@ -262,8 +264,12 @@ UiController::PeriodChartStatus UiController::load_period_chart(LongRange range,
     }
     const uint32_t start = layout.start;
     const uint32_t end = layout.end;
-    const bool has_source = ChartsHistory::metricHasSource(static_cast<ChartsHistory::Metric>(metric_id));
-    const uint8_t source = chartsHistory.chartSource(static_cast<ChartsHistory::Metric>(metric_id));
+    // A derived reading's column has no source (docs/LONG_HISTORY.md).
+    DerivedMetrics::Id derived = DerivedMetrics::COUNT;
+    const bool is_derived = DerivedMetrics::idForMetric(metric_id, derived);
+    const bool has_source =
+        !is_derived && ChartsHistory::metricHasSource(static_cast<ChartsHistory::Metric>(metric_id));
+    const uint8_t source = is_derived ? 0U : chartsHistory.chartSource(static_cast<ChartsHistory::Metric>(metric_id));
     // The period in progress is read again each hour; a past one never changes.
     const time_t now = time(nullptr);
     const uint32_t hour = (now >= static_cast<time_t>(start) && now < static_cast<time_t>(end))

@@ -428,6 +428,7 @@
     "VISTA\nTOTAL",
     "ESCALA +\nRÓTULOS",
     "TELA\nCHEIA",
+    "DP AH MR AQI\nGRÁFICOS",
     "SERVIÇO\nCLIMA",
     "O histórico não pôde iniciar. Veja o log do aparelho.",
     "Chave e local do clima: na página web.",

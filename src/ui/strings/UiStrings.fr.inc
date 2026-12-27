@@ -428,6 +428,7 @@
     "VUE\nTOTALE",
     "ÉCHELLE +\nREPÈRES",
     "PLEIN\nÉCRAN",
+    "DP AH MR AQI\nGRAPHIQUES",
     "SERVICE\nMÉTÉO",
     "L'historique n'a pas pu démarrer. Voir le journal de l'appareil.",
     "Clé et lieu météo : sur la page web.",

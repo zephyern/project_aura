@@ -192,6 +192,7 @@ const CHART_KEYS = [
   ['multi_enabled', 'chartsMulti'],
   ['axis_enabled', 'chartsAxis'],
   ['fullscreen_enabled', 'chartsFullscreen'],
+  ['derived_enabled', 'chartsDerived'],
 ];
 const HISTORY_OFF = {log_enabled:false, full_action:'auto_delete', log_failed:false};
 const chartReply = values => ({success:true, ...Object.fromEntries(CHART_KEYS.map(([key]) => [key, values(key)]))});

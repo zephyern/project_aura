@@ -29,7 +29,11 @@ bool UiController::chart_fullscreen_enabled() const {
 bool UiController::active_chart_panel(lv_obj_t *&panel, lv_obj_t *&chart) const {
     switch (info_sensor) {
         case INFO_TEMP: panel = objects.temperature_info_graph; chart = objects.chart_temp_info; break;
-        case INFO_RH: panel = objects.rh_info_graph; chart = objects.chart_rh_info; break;
+        case INFO_RH:
+        case INFO_AH:
+        case INFO_MR:
+        case INFO_DP: panel = objects.rh_info_graph; chart = objects.chart_rh_info; break;
+        case INFO_AQI: panel = objects.hcho_info_graph; chart = objects.chart_hcho_info; break;
         case INFO_VOC: panel = objects.voc_info_graph; chart = objects.chart_voc_info; break;
         case INFO_NOX: panel = objects.nox_info_graph; chart = objects.chart_nox_info; break;
         case INFO_OPTIONAL_GAS:

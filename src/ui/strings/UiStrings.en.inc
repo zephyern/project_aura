@@ -428,6 +428,7 @@
     "LIFETIME\nVIEW",
     "SCALE +\nTAGS",
     "FULL\nSCREEN",
+    "DP AH MR AQI\nCHARTS",
     "WEATHER\nSERVICE",
     "The history log could not start. See the device log.",
     "Weather key and place: set on the web page.",

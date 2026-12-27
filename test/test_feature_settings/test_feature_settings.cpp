@@ -36,7 +36,7 @@ using FeatureSettings::Switch;
 
 constexpr Switch kAll[] = {Switch::HistoryLog, Switch::CardFullStop,  Switch::ChartBand, Switch::ChartMonth,
                            Switch::ChartYear,  Switch::ChartLifetime, Switch::ChartAxis, Switch::ChartFullScreen,
-                           Switch::Weather};
+                           Switch::ChartDerived, Switch::Weather};
 constexpr Switch kRanges[] = {Switch::ChartMonth, Switch::ChartYear, Switch::ChartLifetime};
 
 bool isRange(Switch which) {
@@ -55,13 +55,13 @@ bool fakeGet(const char *, int &http_status, char *body, size_t cap, size_t &len
 
 constexpr const char *kChartsOff =
     "{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":false,"
-    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false}";
+    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}";
 constexpr const char *kChartsMonth =
     "{\"band_enabled\":false,\"month_enabled\":true,\"year_enabled\":false,\"lifetime_enabled\":false,"
-    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false}";
+    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}";
 constexpr const char *kChartsBand =
     "{\"band_enabled\":true,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":false,"
-    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false}";
+    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}";
 constexpr const char *kLogOn = "{\"log_enabled\":true,\"full_action\":\"auto_delete\"}";
 constexpr const char *kLogOff = "{\"log_enabled\":false,\"full_action\":\"auto_delete\"}";
 
@@ -161,6 +161,8 @@ bool webShows(Harness &h, Switch which) {
         case Switch::ChartAxis: return h.get(WebChartsSettingsHandlers::handleGet)["axis_enabled"].as<bool>();
         case Switch::ChartFullScreen:
             return h.get(WebChartsSettingsHandlers::handleGet)["fullscreen_enabled"].as<bool>();
+        case Switch::ChartDerived:
+            return h.get(WebChartsSettingsHandlers::handleGet)["derived_enabled"].as<bool>();
         case Switch::Weather: return h.get(WebWeatherHandlers::handleSettingsGet)["enabled"].as<bool>();
     }
     TEST_FAIL_MESSAGE("unknown switch");
@@ -209,7 +211,7 @@ void test_web_changes_show_on_the_device() {
     Harness h;
     h.post("{\"log_enabled\":true,\"full_action\":\"stop_recording\"}", WebDailyHistoryHandlers::handleSettingsPost);
     h.post("{\"band_enabled\":true,\"month_enabled\":false,\"year_enabled\":true,\"lifetime_enabled\":false,"
-           "\"multi_enabled\":false,\"axis_enabled\":true,\"fullscreen_enabled\":true}",
+           "\"multi_enabled\":false,\"axis_enabled\":true,\"fullscreen_enabled\":true,\"derived_enabled\":true}",
            WebChartsSettingsHandlers::handlePost);
     h.post("{\"enabled\":true}", WebWeatherHandlers::handleSettingsPost);
     const Config::StoredConfig &cfg = h.storage.config();
@@ -221,6 +223,7 @@ void test_web_changes_show_on_the_device() {
     TEST_ASSERT_FALSE(FeatureSettings::isOn(cfg, Switch::ChartLifetime));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartAxis));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartFullScreen));
+    TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartDerived));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::Weather));
 }
 

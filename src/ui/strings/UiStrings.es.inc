@@ -428,6 +428,7 @@
     "VISTA\nTOTAL",
     "ESCALA +\nETIQUETAS",
     "PANTALLA\nCOMPLETA",
+    "DP AH MR AQI\nGRÁFICOS",
     "SERVICIO\nMETEO",
     "El historial no pudo iniciarse. Consulte el registro del equipo.",
     "Clave y lugar del tiempo: en la página web.",

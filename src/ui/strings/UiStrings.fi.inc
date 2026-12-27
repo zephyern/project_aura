@@ -436,6 +436,7 @@
     "KOKO AJAN\nNÄKYMÄ",
     "ASTEIKKO +\nMERKIT",
     "KOKO\nNÄYTTÖ",
+    "DP AH MR AQI\nKAAVIOT",
     "SÄÄ-\nPALVELU",
     "Historiaa ei voitu käynnistää. Katso laitteen loki.",
     "Sääavain ja paikka: verkkosivulla.",

@@ -36,6 +36,7 @@ const UiController::MoreSwitch UiController::kMoreSwitches[] = {
     {&objects_t::btn_more_lifetime, FeatureSettings::Switch::ChartLifetime},
     {&objects_t::btn_more_chart_axis, FeatureSettings::Switch::ChartAxis},
     {&objects_t::btn_more_chart_full, FeatureSettings::Switch::ChartFullScreen},
+    {&objects_t::btn_more_chart_derived, FeatureSettings::Switch::ChartDerived},
     {&objects_t::btn_more_weather, FeatureSettings::Switch::Weather},
 };
 const size_t UiController::kMoreSwitchCount = sizeof(kMoreSwitches) / sizeof(kMoreSwitches[0]);
@@ -172,6 +173,9 @@ void UiController::update_settings_more_texts() {
     }
     if (objects.label_btn_more_chart_full) {
         safe_label_set_text(objects.label_btn_more_chart_full, UiText::LabelMoreChartFull());
+    }
+    if (objects.label_btn_more_chart_derived) {
+        safe_label_set_text(objects.label_btn_more_chart_derived, UiText::LabelMoreChartDerived());
     }
     if (objects.label_btn_more_weather) safe_label_set_text(objects.label_btn_more_weather, UiText::LabelMoreWeather());
     if (objects.label_more_web_only) safe_label_set_text(objects.label_more_web_only, UiText::MsgMoreWebOnly());

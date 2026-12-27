@@ -428,6 +428,7 @@
     "TOTAAL-\nWEERGAVE",
     "SCHAAL +\nLABELS",
     "VOLLEDIG\nSCHERM",
+    "DP AH MR AQI\nGRAFIEKEN",
     "WEER-\nDIENST",
     "Het geschiedenislog kon niet starten. Zie het apparaatlog.",
     "Weersleutel en plaats: via de webpagina.",

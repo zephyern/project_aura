@@ -371,6 +371,7 @@ inline const char *LabelMoreYear() { return UiStrings::text(UiStrings::TextId::L
 inline const char *LabelMoreLifetime() { return UiStrings::text(UiStrings::TextId::LabelMoreLifetime); }
 inline const char *LabelMoreChartAxis() { return UiStrings::text(UiStrings::TextId::LabelMoreChartAxis); }
 inline const char *LabelMoreChartFull() { return UiStrings::text(UiStrings::TextId::LabelMoreChartFull); }
+inline const char *LabelMoreChartDerived() { return UiStrings::text(UiStrings::TextId::LabelMoreChartDerived); }
 inline const char *LabelMoreWeather() { return UiStrings::text(UiStrings::TextId::LabelMoreWeather); }
 inline const char *MsgMoreLogFailed() { return UiStrings::text(UiStrings::TextId::MsgMoreLogFailed); }
 inline const char *MsgMoreLogBusy() { return UiStrings::text(UiStrings::TextId::MsgMoreLogBusy); }
