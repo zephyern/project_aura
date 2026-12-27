@@ -56,6 +56,9 @@ Message buildWith(const StorageHealth::Status &status, time_t now, TextFn text) 
             snprintf(out.text, sizeof(out.text), text(TextId::MsgStorageRowsLostFormat), from, to);
             break;
         }
+        case StorageHealth::Kind::OldFormat:
+            snprintf(out.text, sizeof(out.text), text(TextId::MsgStorageOldFormatFormat), status.old_format_path);
+            break;
     }
     out.shown = true;
     return out;

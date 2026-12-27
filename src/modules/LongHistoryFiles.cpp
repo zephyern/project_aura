@@ -9,6 +9,13 @@
 #include <string.h>
 #include <vector>
 
+#ifdef UNIT_TEST
+#include <mutex>
+#else
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
+#endif
+
 #include "core/LocalDate.h"
 #include "core/Logger.h"
 
@@ -209,6 +216,118 @@ RepairResult repairTail(DailyHistoryStorage &storage, const char *path, const ch
 
 namespace {
 
+// Guards the older-format note: reads, appends and the alert bar run on
+// different tasks.
+class NoteMutex {
+public:
+#ifndef UNIT_TEST
+    NoteMutex() : mutex_(xSemaphoreCreateMutexStatic(&mutex_buffer_)) {}
+#endif
+    void lock() {
+#ifdef UNIT_TEST
+        mutex_.lock();
+#else
+        xSemaphoreTake(mutex_, portMAX_DELAY);
+#endif
+    }
+    void unlock() {
+#ifdef UNIT_TEST
+        mutex_.unlock();
+#else
+        xSemaphoreGive(mutex_);
+#endif
+    }
+
+private:
+#ifdef UNIT_TEST
+    std::mutex mutex_{};
+#else
+    StaticSemaphore_t mutex_buffer_{};
+    SemaphoreHandle_t mutex_ = nullptr;
+#endif
+};
+
+struct OldFormatNote {
+    NoteMutex mutex;
+    bool noted = false;
+    char path[kPathCapacity] = {};
+};
+
+OldFormatNote &oldFormatNote() {
+    // Function-local construction keeps the FreeRTOS mutex out of static
+    // initialization.
+    static OldFormatNote note;
+    return note;
+}
+
+}  // namespace
+
+void noteOldFormat(const char *path) {
+    if (!path) return;
+    OldFormatNote &note = oldFormatNote();
+    note.mutex.lock();
+    if (!note.noted) {
+        note.noted = true;
+        snprintf(note.path, sizeof(note.path), "%s", path);
+    }
+    note.mutex.unlock();
+}
+
+bool oldFormatNoted(char (&path)[kPathCapacity]) {
+    OldFormatNote &note = oldFormatNote();
+    note.mutex.lock();
+    const bool noted = note.noted;
+    if (noted) memcpy(path, note.path, sizeof(path));
+    note.mutex.unlock();
+    return noted;
+}
+
+void clearOldFormat() {
+    OldFormatNote &note = oldFormatNote();
+    note.mutex.lock();
+    note.noted = false;
+    note.path[0] = '\0';
+    note.mutex.unlock();
+}
+
+HeaderCheck checkHeader(const DailyHistoryStorage &storage, const char *path, bool span) {
+    if (!path) return HeaderCheck::Failed;
+    bool exists = false;
+    size_t size = 0;
+    if (!storage.fileInfo(path, exists, size)) return HeaderCheck::Failed;
+    if (!exists || size == 0) return HeaderCheck::Current;
+    std::unique_ptr<char[]> line(new (std::nothrow) char[kMaxLineBytes]);
+    if (!line) {
+        LOGE(kTag, "no memory to check %s", path);
+        return HeaderCheck::Failed;
+    }
+    const size_t want = size < kMaxLineBytes ? size : kMaxLineBytes;
+    size_t got = 0;
+    if (!storage.readRange(path, 0, line.get(), want, got) || got != want) return HeaderCheck::Failed;
+    const char *newline = static_cast<const char *>(memchr(line.get(), '\n', got));
+    if (!newline) {
+        LOGE(kTag, "%s: first line is no complete header; nothing appended", path);
+        return HeaderCheck::BadFile;
+    }
+    const size_t len = static_cast<size_t>(newline - line.get());
+    const QuarterHourRow::DecodeResult header = span ? QuarterHourRow::decodeSpanHeader(line.get(), len)
+                                                     : QuarterHourRow::decodeHeader(line.get(), len);
+    switch (header) {
+        case QuarterHourRow::DecodeResult::Ok:
+            return HeaderCheck::Current;
+        case QuarterHourRow::DecodeResult::UnsupportedVersion:
+            LOGE(kTag, "%s: older format this firmware does not read; nothing appended", path);
+            noteOldFormat(path);
+            return HeaderCheck::OldFormat;
+        default:
+            LOGE(kTag, "%s: not a long-term history header (%s); nothing appended", path,
+                 decodeReason(header));
+            return HeaderCheck::BadFile;
+    }
+}
+
+namespace {
+
 // The one line reader behind every long-term file: header check, then each
 // decodable row in order; bad lines skipped and logged.
 template <typename RowT, typename HeaderDecode, typename RowDecode, typename Deliver>
@@ -240,8 +359,15 @@ ReadResult readFile(const DailyHistoryStorage &storage, const char *path, ReadSt
         ++line_no;
         if (!header_done) {
             header_done = true;
-            if (overlong || !terminated ||
-                decode_header(line.get(), line_len) != QuarterHourRow::DecodeResult::Ok) {
+            const QuarterHourRow::DecodeResult header = overlong || !terminated
+                                                            ? QuarterHourRow::DecodeResult::BadHeader
+                                                            : decode_header(line.get(), line_len);
+            if (header == QuarterHourRow::DecodeResult::UnsupportedVersion) {
+                LOGE(kTag, "%s: older format this firmware does not read; file not read", path);
+                noteOldFormat(path);
+                return false;
+            }
+            if (header != QuarterHourRow::DecodeResult::Ok) {
                 LOGW(kTag, "%s: unsupported header, file not read", path);
                 return false;
             }

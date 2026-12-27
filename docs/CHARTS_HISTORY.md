@@ -13,10 +13,53 @@ stack read the long-term SD history ([LONG_HISTORY.md](LONG_HISTORY.md)).
 Each sensor page shows either its text (thresholds and explanation) or its chart, picked
 with the chart/text button in its top bar. The last pick applies to every sensor page and
 is saved in the config file (`ui` section, key `info_chart_view`, default `false` =
-text), so it survives a restart. A page with no chart (AH, MR, DP, AQI, and pressure before
-its altitude is set) shows its text and leaves the saved pick as it was. This is how the
+text), so it survives a restart. A page with no chart (AH, MR, DP and AQI unless
+`derived_enabled` is on, and pressure before its altitude is set) shows its text and leaves
+the saved pick as it was. This is how the
 device behaves, not an optional feature, so it has no switch. The rules are in
 `src/ui/InfoChartView.{h,cpp}`; host tests in `test/test_info_chart_view`.
+
+## Derived readings (`derived_enabled`)
+
+Dew point (DP), absolute humidity (AH), mold risk (MR) and the air quality index (AQI) are
+worked out from other readings; the device shows them on their own sensor pages. With
+`derived_enabled` on, those four pages get a chart like the other sensors: the chart/text
+button, the 1h/3h/24h ranges and, when turned on, Month, Year and Lifetime. The switch is
+off by default (Settings › MORE › DP AH MR AQI CHARTS on the device, or System › Device
+Charts on the web page). **Off**, the four pages are the text pages they always were: no
+chart/text button, no chart, nothing moved.
+
+- **Same numbers as the page.** Each point uses the formula the page itself shows:
+  `MathUtils::compute_dew_point_c`, `compute_absolute_humidity_gm3` and
+  `compute_mold_risk_index` on the temperature and humidity, and
+  `AirQualityEngine::evaluate` on the particle, CO2, VOC, NOx, HCHO and CO readings.
+  The shared calculation is `DerivedMetrics::fromEntry` (`src/core/DerivedMetrics.{h,cpp}`);
+  the web charts call the same function.
+- **1h, 3h and 24h are worked out when the chart is drawn**, one point per five-minute
+  entry of ChartsHistory, from that entry's averages. Nothing new is stored in
+  ChartsHistory: its entries, files and RAM are unchanged. An entry missing an input (its
+  valid bit clear) or with inputs the formula refuses is a gap in the line, never zero.
+  A derived point has no min/max band (it comes from averages). AQI is evaluated with
+  `gas_warmup` false: ChartsHistory never records VOC or NOx during the gas warm-up
+  (ChartsHistory.cpp), so an entry holds only readings the page would have used.
+- **Month, Year and Lifetime** read the four readings' own columns in the SD history log
+  ([LONG_HISTORY.md](LONG_HISTORY.md), "Quarter-hour row format"), so the log must be on,
+  as for every other sensor.
+- **Where the chart sits.** DP, AH and MR use the relative-humidity chart panel and its
+  range buttons; the panel moves into the page shown, and that page's four band lines give
+  way to the chart, as on the RH page. AQI uses the formaldehyde panel, on its own page
+  (the page shown when no HCHO sensor is fitted). The range picked is shared with RH, and
+  for AQI with HCHO.
+- **Colours** come from the author's thresholds: the dew point and absolute humidity bands
+  of DisplayThresholds (dew point in the unit the device shows), mold risk 0-2 green, 3-4
+  yellow, 5-7 orange, 8-10 red (the page's dot), AQI green up to 50, yellow up to 75, red
+  above (AirQualityEngine bands as the page colours them). The rules are in
+  `src/ui/DerivedChart.{h,cpp}`.
+- **Not on the multi-sensor chart**: the four stay out of its picker.
+
+Host tests: `test/test_derived_metrics` (formulas against published values, gaps, AQI
+against the engine), `test/test_derived_chart` (switch off means no chart, draw-time
+points, zones), `test/test_feature_settings`, `test/test_web_charts_settings_api_utils`.
 
 ## Full-screen chart (`fullscreen_enabled`)
 
@@ -90,6 +133,7 @@ saver and the web API all walk that list, so a new setting is one new row there.
 | `multi_enabled` | `false` | Multi-sensor chart, opened by holding a sensor chart |
 | `axis_enabled` | `false` | Value scale and pinned MAX/MIN/NOW tags on the single-sensor charts ("Value axis" below) |
 | `fullscreen_enabled` | `false` | Full-screen arrow on the sensor charts ("Full-screen chart" below) |
+| `derived_enabled` | `false` | Charts on the dew point, absolute humidity, mold risk and AQI pages ("Derived readings" below) |
 
 - A key missing from the stored config keeps its default (off), like every other setting.
 - `StorageManager::saveHistoryAndCharts` saves the whole section together with the history

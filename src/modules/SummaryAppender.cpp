@@ -16,6 +16,16 @@ Result prepare(DailyHistoryStorage &storage, const char *path, uint32_t &last_st
                uint32_t &last_end) {
     last_start = 0;
     last_end = 0;
+    // An older-format file is refused before anything touches it.
+    switch (LongHistoryFiles::checkHeader(storage, path, true)) {
+        case LongHistoryFiles::HeaderCheck::OldFormat:
+            return Result::OldFormat;
+        case LongHistoryFiles::HeaderCheck::Failed:
+            return Result::Failed;
+        case LongHistoryFiles::HeaderCheck::Current:
+        case LongHistoryFiles::HeaderCheck::BadFile: // a torn header: repaired below
+            break;
+    }
     String header;
     QuarterHourRow::appendSpanHeader(header);
     size_t removed = 0;
@@ -47,7 +57,21 @@ Result append(DailyHistoryStorage &storage, const char *path, const QuarterHourR
     size_t size = 0;
     if (!storage.fileInfo(path, exists, size)) return Result::Failed;
     String text;
-    if (!exists || size == 0) QuarterHourRow::appendSpanHeader(text);
+    if (!exists || size == 0) {
+        QuarterHourRow::appendSpanHeader(text);
+    } else {
+        // Never append to a file of another format (docs/LONG_HISTORY.md).
+        switch (LongHistoryFiles::checkHeader(storage, path, true)) {
+            case LongHistoryFiles::HeaderCheck::Current:
+                break;
+            case LongHistoryFiles::HeaderCheck::OldFormat:
+                return Result::OldFormat;
+            case LongHistoryFiles::HeaderCheck::BadFile:
+                return Result::BadFile;
+            case LongHistoryFiles::HeaderCheck::Failed:
+                return Result::Failed;
+        }
+    }
     const QuarterHourRow::EncodeResult encoded = QuarterHourRow::appendSpanRow(row, text);
     if (encoded != QuarterHourRow::EncodeResult::Ok) {
         LOGE(kTag, "%s: record %u could not be encoded (%u)", path,

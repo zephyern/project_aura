@@ -192,6 +192,7 @@ const CHART_KEYS = [
   ['multi_enabled', 'chartsMulti'],
   ['axis_enabled', 'chartsAxis'],
   ['fullscreen_enabled', 'chartsFullscreen'],
+  ['derived_enabled', 'chartsDerived'],
 ];
 const HISTORY_OFF = {log_enabled:false, full_action:'auto_delete', log_failed:false};
 const chartReply = values => ({success:true, ...Object.fromEntries(CHART_KEYS.map(([key]) => [key, values(key)]))});
@@ -523,6 +524,12 @@ test('the history log row shows the device storage line, red for errors, only wh
   assert.equal(h.get('sd-history-log-row').hidden, false);
   assert.equal(h.get('sd-history-log').textContent, 'SD card error \u2013 history 09:00\u201310:00 lost');
   assert.equal(h.get('sd-history-log').className, 'err');
+
+  h.payload.long_history.storage={state:'old_format',
+    text:'Old-format history file, not read: /aura/history/15min/2026/12/2026-12-27.csv', level:'error'};
+  h.context.renderSdHistoryStatus(h.payload);
+  assert.deepEqual([h.get('sd-history-log').textContent, h.get('sd-history-log').className],
+    ['Old-format history file, not read: /aura/history/15min/2026/12/2026-12-27.csv', 'err']);
 
   h.payload.long_history.storage={state:'low_space', text:'SD card: about 12 days left', level:'warn'};
   h.context.renderSdHistoryStatus(h.payload);

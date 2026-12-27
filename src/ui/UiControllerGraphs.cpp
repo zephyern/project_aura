@@ -405,7 +405,7 @@ UiController::GraphSeriesStats UiController::populate_info_chart_series(lv_obj_t
         return stats;
     }
 
-    read_recent_samples(static_cast<ChartsHistory::Metric>(metric_id), points, chart_samples_);
+    read_recent_samples(metric_id, points, chart_samples_);
 
     chart_line_values_.resize(points);
     ChartPlot::Stats plot = ChartPlot::plotLine(chart_samples_.data(), points, options, chart_line_values_.data());
@@ -430,7 +430,7 @@ UiController::GraphSeriesStats UiController::populate_info_chart_series(lv_obj_t
     return stats;
 }
 
-void UiController::read_recent_samples(ChartsHistory::Metric metric,
+void UiController::read_recent_samples(int metric_id,
                                        uint16_t points,
                                        std::vector<ChartPlot::Sample> &out) const {
     // The newest `points` five-minute entries, oldest first; missing ones stay invalid.
@@ -439,10 +439,25 @@ void UiController::read_recent_samples(ChartsHistory::Metric metric,
     const uint16_t missing_prefix = points - available;
     const uint16_t start_offset = total_count - available;
     out.assign(points, ChartPlot::Sample{});
+    DerivedMetrics::Id derived = DerivedMetrics::COUNT;
+    const bool is_derived = DerivedMetrics::idForMetric(metric_id, derived);
+    if (!is_derived && (metric_id < 0 || metric_id >= ChartsHistory::kMetricCount)) {
+        LOGE("Charts", "no chart metric %d", metric_id);
+        return;
+    }
+    const ChartsHistory::Metric metric =
+        is_derived ? ChartsHistory::METRIC_TEMPERATURE : static_cast<ChartsHistory::Metric>(metric_id);
     for (uint16_t i = missing_prefix; i < points; ++i) {
         ChartsHistory::Entry entry;
-        if (!chartsHistory.entryFromOldest(static_cast<uint16_t>(start_offset + (i - missing_prefix)), entry) ||
-            !chartsHistory.metricValid(entry, metric)) {
+        if (!chartsHistory.entryFromOldest(static_cast<uint16_t>(start_offset + (i - missing_prefix)), entry)) {
+            continue;
+        }
+        if (is_derived) {
+            // Worked out from the entry's means now; nothing is stored.
+            out[i] = DerivedChart::sample(entry, derived);
+            continue;
+        }
+        if (!chartsHistory.metricValid(entry, metric)) {
             continue;
         }
         ChartPlot::Sample &sample = out[i];
@@ -1184,6 +1199,11 @@ bool UiController::info_sensor_has_chart() const {
         case INFO_PRESSURE_3H:
         case INFO_PRESSURE_24H:
             return pressure_altitude_is_set();
+        case INFO_AH:
+        case INFO_MR:
+        case INFO_DP:
+        case INFO_AQI:
+            return derived_chart_sensor(info_sensor);
         default:
             return false;
     }
@@ -1241,6 +1261,7 @@ void UiController::set_rh_info_mode(bool graph_mode) {
     if (mode_changed) {
         invalidate_active_graph_refresh_cache();
     }
+    sync_humidity_chart_host(graph_mode);
     if (objects.btn_rh_range_1h) {
         lv_obj_add_flag(objects.btn_rh_range_1h, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_CHECKABLE));
         lv_obj_set_ext_click_area(objects.btn_rh_range_1h, 12);

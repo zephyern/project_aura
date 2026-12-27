@@ -48,14 +48,29 @@ gaps, untrusted time, backward clock, single listener).
 ## Quarter-hour row format
 
 `src/modules/QuarterHourRow.{h,cpp}` encodes and decodes one CSV row per UTC quarter hour
-(start a multiple of 900 seconds). The first header column, `start_utc_v1`, also carries
+(start a multiple of 900 seconds). The first header column, `start_utc_v2`, also carries
 the format version. Then, for each metric in ChartsHistory order with the keys
 DailyExtremaHistory already uses (`co2`, `temperature`, ... `optional_gas`), six columns:
 `<key>_sum,<key>_count,<key>_min,<key>_min_s,<key>_max,<key>_max_s` (the last metric is
 `outdoor_temp`). Then `optional_gas_type` names which optional gas sensor produced
-`optional_gas_*` (0 = none), so a reader can show the right unit, and the last column,
-`outdoor_temp_source`, is the word `api` when `outdoor_temp_*` has data and empty when it
-has none (any other word, or a mismatch, is refused).
+`optional_gas_*` (0 = none), so a reader can show the right unit, and
+`outdoor_temp_source` is the word `api` when `outdoor_temp_*` has data and empty when it
+has none (any other word, or a mismatch, is refused). Last come the four derived readings,
+six columns each in the same form: `dew_point`, `abs_humidity`, `mold_risk`, `aqi`
+(metric ids 15-18, `DerivedMetrics` in `src/core/DerivedMetrics.h`). They are not in
+ChartsHistory: `QuarterHourLogger` works each one out from every completed five-minute
+interval's averages with `DerivedMetrics::fromEntry` (the formula the device page shows)
+and adds it as one sample (count 1 per interval), so a quarter's mean, low and high are
+over those five-minute values, the same points the 1h/3h/24h charts draw. An interval
+missing an input adds nothing. They are written whenever the log is on, whatever
+`charts.derived_enabled` says, so the history is there when the charts are turned on.
+Summary files (hourly, daily, week ladder) carry the same columns after `end_utc`.
+
+**One format.** `start_utc_v2` is the only format this firmware reads or writes; the log
+has never been released, so nothing converts older files. A file whose header names
+another version (`start_utc_v1`, written by early test builds without the derived
+columns) is refused: never read, appended to, repaired or rewritten, and named on the
+alert bar and the web page ("Older-format files" below).
 
 - `_sum` is the exact double sum (`%.17g`); low and high are floats (`%.9g`); both round
   trip bit for bit. `_min_s`/`_max_s` are the seconds into the quarter (0-899) at which the
@@ -63,7 +78,7 @@ has none (any other word, or a mismatch, is refused).
 - A metric without samples has `_count` 0 and its other five fields empty.
 - Only plain numbers appear, so there is no quoting or escaping, and `.` is always the
   decimal separator.
-- Decoding is strict and typed: `UnsupportedVersion` (another `start_utc_vN`), `BadHeader`,
+- Decoding is strict and typed: `UnsupportedVersion` (a `start_utc_vN` other than 2), `BadHeader`,
   `UnknownColumn`, `Malformed` (wrong field count, which is what a row torn by a power cut
   looks like, or a field that is not a plain number), `NonFinite`, `BadValue`. Encoding
   refuses a bad row with a typed result and leaves the output untouched.
@@ -120,6 +135,19 @@ DailyExtremaHistory fake storage implements both operations from its in-memory f
   delivers every row that decodes; a bad line in the middle (or an unterminated last line)
   is skipped and logged with its line number and reason, and counted in `ReadStats`.
   `DailyHistoryStorage::readRange` reads the file in 4 KiB pieces.
+
+### Older-format files
+
+`LongHistoryFiles::checkHeader` runs before any append, and before `repairTail` when the
+15-minute logger or a summary prepares its newest file. A header of another version
+(`HeaderCheck::OldFormat`) is refused with nothing written, and so is any other header
+that is not ours. The shared reader refuses such a file the same way (`ReadResult::BadHeader`).
+Each refusal of an older-format file logs one line naming the file and notes its path
+(`noteOldFormat`); the storage verdict then becomes `OldFormat` naming it (below). A
+summary file of an older format is never deleted and rebuilt, unlike a damaged one. The
+15-minute rows meanwhile wait and are retried as after any write error, so once the
+retry queue is full they are counted as lost. The first file noted stays named until
+the log is switched off or the device restarts: move it off the card, then restart.
 
 Host tests: `test/test_long_history_files` (real SdCardManager on a temporary directory:
 torn row, torn header, untouched clean file, mid-file skip logged, unterminated last line,
@@ -378,6 +406,10 @@ not `Off`, `NoCard` or `RecordingStopped`). It stays until the log is switched o
 (current day or future-dated) or the device restarts, so a loss is never hidden by a later recovery.
 Card-full deletion still acts on the verdict without it.
 
+When an older-format file was met ("Older-format files" above), the verdict becomes
+`OldFormat` naming the file, replacing every verdict but `Off` and `NoCard`. It stays
+until the log is switched off or the device restarts.
+
 - The card is full when less than one day's data fits, or a write failed for lack of
   space.
 - Days left = free bytes / bytes per day, where bytes per day is measured on the card:
@@ -443,6 +475,7 @@ bar on the main screen, rotated with the sensor messages every 5 seconds
 | `ClockBehind` | Clock behind – recording paused |
 | `WriteError` | SD card error – history not saved |
 | `RowsLost` | SD card error – history 09:00–10:00 lost |
+| `OldFormat` | Old-format history file, not read: /aura/history/15min/2026/12/2026-12-27.csv |
 
 The `RowsLost` times run from the start of the first lost quarter to the end of the last,
 in local time; a time not on today's local date carries its date (`MM-DD HH:MM`).
@@ -466,8 +499,8 @@ Host tests: `test/test_storage_status_message`.
 
 While the log runs, `GET /api/history/daily/status` also carries `long_history.storage`:
 `state` (the verdict, snake case), `text` (the alert-bar line in English, or `OK`) and
-`level` (`error` for `NoCard`, `WriteError`, `RecordingStopped`, `ClockBehind` and
-`RowsLost`; `warn` for `Full` and `LowSpace`; else `ok`). The System tab's SD History
+`level` (`error` for `NoCard`, `WriteError`, `RecordingStopped`, `ClockBehind`,
+`RowsLost` and `OldFormat`; `warn` for `Full` and `LowSpace`; else `ok`). The System tab's SD History
 panel shows it as "History log", in red for errors and amber for warnings; the row is
 hidden while the log is off, so the page is as upstream. Host tests:
 `scripts/tests/dashboard-sd-recovery.test.mjs`.

@@ -21,7 +21,8 @@ constexpr const char *kDailyRoot = "/aura/history/days";
 // /aura/history/weeks/wN.csv, N-week UTC buckets (N = 1, 2, 4, ...).
 constexpr const char *kWeeklyRoot = "/aura/history/weeks";
 constexpr size_t kPathCapacity = 48;
-// A row is about 1 KB with every metric present; the header is a little longer.
+// A row is at most about 1.5 KB with every metric present; the header is
+// about 1.45 KB (both checked in test_quarter_hour_row).
 constexpr size_t kMaxLineBytes = 2048;
 
 // False if `utc_day_key` is not a valid YYYYMMDD from 2020 on.
@@ -50,11 +51,32 @@ enum class RepairResult : uint8_t {
 RepairResult repairTail(DailyHistoryStorage &storage, const char *path, const char *header,
                         size_t &removed_bytes);
 
+// The log has one file format (QuarterHourRow::kStartColumn). A file with
+// another start_utc_vN header (an older test build's) is never read, written
+// to or rewritten: it is refused, logged, and noted here so the alert bar and
+// the web page name it (docs/LONG_HISTORY.md, "Older-format files"). The
+// first file noted is kept until clearOldFormat(): the log is switched off,
+// or the device restarts.
+void noteOldFormat(const char *path);
+// True, with its path, if an older-format file has been noted.
+bool oldFormatNoted(char (&path)[kPathCapacity]);
+void clearOldFormat();
+
+enum class HeaderCheck : uint8_t {
+    Current,   // absent, empty, or the current header (layout `span`): append
+    OldFormat, // another start_utc_vN header: refused, logged, noted
+    BadFile,   // any other first line: refused, logged
+    Failed,    // storage failure or out of memory
+};
+// Appenders call it before appending to an existing file, so no file ever
+// mixes formats.
+HeaderCheck checkHeader(const DailyHistoryStorage &storage, const char *path, bool span);
+
 enum class ReadResult : uint8_t {
     Read,      // header valid; every good row delivered
     Absent,    // no such file
     Empty,     // zero bytes
-    BadHeader, // first line is not a supported header; no rows delivered
+    BadHeader, // first line is not a supported header (an older format is also noted); no rows delivered
     Failed,    // storage failure or out of memory
 };
 struct ReadStats {

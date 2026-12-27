@@ -62,6 +62,10 @@ bool SummaryWriter::prepareFile(const SummaryLevel::Bucket &bucket, uint32_t &la
             last_start = 0;
             last_end = 0;
             break;
+        case SummaryAppender::Result::OldFormat:
+            // Never deleted or rebuilt: named on the alert bar (logged).
+            fail(DailyStorageFailureKind::Invalid);
+            return false;
         default:
             fail(storage_.lastFailureKind());
             return false;
@@ -247,6 +251,8 @@ void SummaryWriter::close(bool rebuilding) {
             ++status_.refused;
             return;
         case SummaryAppender::Result::BadRecord:
+        case SummaryAppender::Result::BadFile:   // not our header (logged)
+        case SummaryAppender::Result::OldFormat: // an older-format file (logged, noted)
             fail(DailyStorageFailureKind::Invalid);
             return;
         default:

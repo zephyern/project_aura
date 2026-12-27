@@ -35,13 +35,14 @@ enum class Kind : uint8_t {
     Full,             // card full; AutoDelete is deleting the oldest detail
     LowSpace,         // fewer than kLowSpaceDays days left (days_left)
     RowsLost,         // 15-minute rows were lost to write errors (lost_first/last_epoch)
+    OldFormat,        // a history file of an older format was refused (old_format_path)
 };
 // "off", "ok", "no_card", "write_error", "recording_stopped", "clock_behind",
-// "full", "low_space", "rows_lost" (the web status).
+// "full", "low_space", "rows_lost", "old_format" (the web status).
 const char *kindName(Kind kind);
 // True for the verdicts that mean history is not being saved or was lost
 // (shown in red on the web page): NoCard, WriteError, RecordingStopped,
-// ClockBehind, RowsLost.
+// ClockBehind, RowsLost, OldFormat.
 bool isError(Kind kind);
 
 struct Inputs {
@@ -56,12 +57,16 @@ struct Inputs {
     bool nothing_left_to_delete = false; // AutoDelete found no whole month of 15-minute files
 };
 
+// Room for a long-term history file path (LongHistoryFiles::kPathCapacity).
+constexpr size_t kPathCapacity = 48;
+
 struct Status {
     Kind kind = Kind::Off;
     uint32_t days_left = 0;                                           // LowSpace only
     DailyStorageFailureKind failure_kind = DailyStorageFailureKind::None; // WriteError only
     uint32_t lost_first_epoch = 0; // RowsLost only: start of the earliest lost quarter
     uint32_t lost_last_epoch = 0;  // RowsLost only: start of the latest lost quarter
+    char old_format_path[kPathCapacity] = {}; // OldFormat only: the refused file
 };
 
 // The card counts as full when less than one day's data fits, or when a
@@ -76,6 +81,12 @@ Status evaluate(const Inputs &in);
 // card-full action, which acts on evaluate()'s verdict.
 Status withLostRows(const Status &status, uint32_t lost_first_epoch, uint32_t lost_last_epoch);
 
+// An older-format file was met (`path`; nullptr = none): the verdict becomes
+// OldFormat naming it, since nothing more can be saved to or read from that
+// file until it is moved off the card. It outranks every verdict but Off and
+// NoCard, and stays until the log is switched off or the device restarts.
+// Applied after withLostRows().
+Status withOldFormat(const Status &status, const char *path);
 // Days of data that fit in `free_bytes` at `bytes_per_day` (rounded down).
 uint32_t daysLeft(uint64_t free_bytes, uint32_t bytes_per_day);
 

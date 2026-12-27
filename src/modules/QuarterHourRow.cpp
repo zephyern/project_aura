@@ -19,6 +19,12 @@ constexpr const char *kSuffixes[kFieldsPerMetric] = {
 constexpr size_t kMaxNumberChars = 40;
 constexpr int kOptionalGas = ChartsHistory::METRIC_OPTIONAL_GAS;
 constexpr int kOutdoor = ChartsHistory::METRIC_OUTDOOR_TEMP;
+// The ChartsHistory metrics come first in a row; the derived readings follow
+// the optional gas type and outdoor source columns.
+constexpr int kStored = ChartsHistory::kMetricCount;
+static_assert(kMetricCount == kStored + DerivedMetrics::kCount, "row metrics: stored, then derived");
+// The columns of a metric without samples.
+constexpr const char *kEmptyMetric = ",,0,,,,";
 enum class Layout : uint8_t { Quarter, Span };
 // Every version of the first column starts with this; the suffix is the version.
 constexpr const char *kStartPrefix = "start_utc_v";
@@ -54,14 +60,20 @@ bool fieldEquals(const Field &field, const char *prefix, const char *suffix) {
            (suffix_len == 0 || memcmp(field.data + prefix_len, suffix, suffix_len) == 0);
 }
 
+// Column key of metric `m` of a row: a ChartsHistory metric, then a derived reading.
+const char *metricKey(int m) {
+    if (m < kStored) return DailyExtremaHistory::metricDef(static_cast<uint8_t>(m)).key;
+    return DerivedMetrics::key(static_cast<DerivedMetrics::Id>(m - kStored));
+}
+
 bool knownColumn(const Field &field) {
-    if (fieldEquals(field, kStartColumn, nullptr) || fieldEquals(field, kEndColumn, nullptr) ||
-        fieldEquals(field, kOptionalGasTypeColumn, nullptr) || fieldEquals(field, kOutdoorSourceColumn, nullptr)) {
+    if (fieldEquals(field, kStartColumn, nullptr) || fieldEquals(field, kEndColumn, nullptr) || fieldEquals(field, kOptionalGasTypeColumn, nullptr) ||
+        fieldEquals(field, kOutdoorSourceColumn, nullptr)) {
         return true;
     }
-    for (uint8_t m = 0; m < ChartsHistory::kMetricCount; ++m) {
+    for (int m = 0; m < kMetricCount; ++m) {
         for (const char *suffix : kSuffixes) {
-            if (fieldEquals(field, DailyExtremaHistory::metricDef(m).key, suffix)) {
+            if (fieldEquals(field, metricKey(m), suffix)) {
                 return true;
             }
         }
@@ -212,7 +224,24 @@ DecodeResult decodeMetric(const Field *f, uint32_t start, uint32_t length, Histo
 size_t leadingColumns(Layout layout) { return layout == Layout::Span ? 2 : 1; }
 
 size_t fieldCount(Layout layout) {
-    return leadingColumns(layout) + ChartsHistory::kMetricCount * kFieldsPerMetric + 2;
+    return leadingColumns(layout) + static_cast<size_t>(kMetricCount) * kFieldsPerMetric + 2;
+}
+
+// The first field of metric `m`: the stored metrics, the two source columns,
+// then the derived readings.
+size_t metricColumn(Layout layout, int m) {
+    const size_t lead = leadingColumns(layout);
+    if (m < kStored) return lead + static_cast<size_t>(m) * kFieldsPerMetric;
+    return lead + kStored * kFieldsPerMetric + 2 + static_cast<size_t>(m - kStored) * kFieldsPerMetric;
+}
+size_t gasColumn(Layout layout) { return leadingColumns(layout) + kStored * kFieldsPerMetric; }
+
+void appendMetricColumns(String &line, int m) {
+    for (const char *suffix : kSuffixes) {
+        line += ',';
+        line += metricKey(m);
+        line += suffix;
+    }
 }
 
 void appendHeaderFor(Layout layout, String &out) {
@@ -221,69 +250,79 @@ void appendHeaderFor(Layout layout, String &out) {
         line += ',';
         line += kEndColumn;
     }
-    for (uint8_t m = 0; m < ChartsHistory::kMetricCount; ++m) {
-        for (const char *suffix : kSuffixes) {
-            line += ',';
-            line += DailyExtremaHistory::metricDef(m).key;
-            line += suffix;
-        }
-    }
+    for (int m = 0; m < kStored; ++m) appendMetricColumns(line, m);
     line += ',';
     line += kOptionalGasTypeColumn;
     line += ',';
     line += kOutdoorSourceColumn;
+    for (int m = kStored; m < kMetricCount; ++m) appendMetricColumns(line, m);
     line += '\n';
     out += line;
 }
 
+EncodeResult appendMetric(String &line, int m, const HistoryAggregate &a, uint32_t start, uint32_t end) {
+    if (m != kOptionalGas && m != kOutdoor && a.source != 0) {
+        return EncodeResult::BadSource;
+    }
+    if (a.empty()) {
+        if (m == kOutdoor && a.source != 0) return EncodeResult::BadSource;
+        line += kEmptyMetric;
+        return EncodeResult::Ok;
+    }
+    if ((m == kOptionalGas && a.source == 0) ||
+        (m == kOutdoor && a.source != ChartsHistory::OUTDOOR_SOURCE_API)) {
+        return EncodeResult::BadSource;
+    }
+    if (!std::isfinite(a.sum) || !std::isfinite(a.min) || !std::isfinite(a.max)) {
+        return EncodeResult::NonFinite;
+    }
+    if (a.min_epoch < start || a.min_epoch >= end || a.max_epoch < start || a.max_epoch >= end) {
+        return EncodeResult::TimeOutside;
+    }
+    line += ',';
+    appendDouble(line, a.sum);
+    line += ',';
+    appendUnsigned(line, a.count);
+    line += ',';
+    appendFloat(line, a.min);
+    line += ',';
+    appendUnsigned(line, a.min_epoch - start);
+    line += ',';
+    appendFloat(line, a.max);
+    line += ',';
+    appendUnsigned(line, a.max_epoch - start);
+    return EncodeResult::Ok;
+}
+
 EncodeResult appendRowFor(Layout layout, uint32_t start, uint32_t end,
-                          const HistoryAggregate (&metrics)[ChartsHistory::kMetricCount], String &out) {
+                          const HistoryAggregate (&metrics)[kMetricCount], String &out) {
     String line;
     appendUnsigned(line, start);
     if (layout == Layout::Span) {
         line += ',';
         appendUnsigned(line, end);
     }
-    for (int m = 0; m < ChartsHistory::kMetricCount; ++m) {
-        const HistoryAggregate &a = metrics[m];
-        if (m != kOptionalGas && m != kOutdoor && a.source != 0) {
-            return EncodeResult::BadSource;
-        }
-        if (a.empty()) {
-            if (m == kOutdoor && a.source != 0) return EncodeResult::BadSource;
-            line += ",,0,,,,";
-            continue;
-        }
-        if ((m == kOptionalGas && a.source == 0) ||
-            (m == kOutdoor && a.source != ChartsHistory::OUTDOOR_SOURCE_API)) {
-            return EncodeResult::BadSource;
-        }
-        if (!std::isfinite(a.sum) || !std::isfinite(a.min) || !std::isfinite(a.max)) {
-            return EncodeResult::NonFinite;
-        }
-        if (a.min_epoch < start || a.min_epoch >= end || a.max_epoch < start || a.max_epoch >= end) {
-            return EncodeResult::TimeOutside;
-        }
-        line += ',';
-        appendDouble(line, a.sum);
-        line += ',';
-        appendUnsigned(line, a.count);
-        line += ',';
-        appendFloat(line, a.min);
-        line += ',';
-        appendUnsigned(line, a.min_epoch - start);
-        line += ',';
-        appendFloat(line, a.max);
-        line += ',';
-        appendUnsigned(line, a.max_epoch - start);
+    for (int m = 0; m < kStored; ++m) {
+        const EncodeResult r = appendMetric(line, m, metrics[m], start, end);
+        if (r != EncodeResult::Ok) return r;
     }
     line += ',';
     appendUnsigned(line, metrics[kOptionalGas].source);
     line += ',';
     if (!metrics[kOutdoor].empty()) line += kOutdoorSourceApi;
+    for (int m = kStored; m < kMetricCount; ++m) {
+        const EncodeResult r = appendMetric(line, m, metrics[m], start, end);
+        if (r != EncodeResult::Ok) return r;
+    }
     line += '\n';
     out += line;
     return EncodeResult::Ok;
+}
+
+// The first field of a line (the whole line if it has no comma).
+Field firstField(const char *line, size_t len) {
+    const char *comma = static_cast<const char *>(memchr(line, ',', len));
+    return Field{line, comma ? static_cast<size_t>(comma - line) : len};
 }
 
 DecodeResult decodeHeaderFor(Layout layout, const char *line, size_t len) {
@@ -291,10 +330,9 @@ DecodeResult decodeHeaderFor(Layout layout, const char *line, size_t len) {
     if (!line) {
         return DecodeResult::BadHeader;
     }
-    // Check the version before the column count: another version may have
-    // a different set of columns.
-    const char *comma = static_cast<const char *>(memchr(line, ',', len));
-    const Field first{line, comma ? static_cast<size_t>(comma - line) : len};
+    // Check the version before the column count: another version (an older
+    // file) has another set of columns.
+    const Field first = firstField(line, len);
     const size_t prefix_len = strlen(kStartPrefix);
     if (first.len > prefix_len && memcmp(first.data, kStartPrefix, prefix_len) == 0 &&
         !fieldEquals(first, kStartColumn, nullptr)) {
@@ -309,17 +347,17 @@ DecodeResult decodeHeaderFor(Layout layout, const char *line, size_t len) {
             return DecodeResult::UnknownColumn;
         }
     }
-    const size_t lead = leadingColumns(layout);
+    const size_t gas = gasColumn(layout);
     if (!fieldEquals(fields[0], kStartColumn, nullptr) ||
         (layout == Layout::Span && !fieldEquals(fields[1], kEndColumn, nullptr)) ||
-        !fieldEquals(fields[count - 2], kOptionalGasTypeColumn, nullptr) ||
-        !fieldEquals(fields[count - 1], kOutdoorSourceColumn, nullptr)) {
+        !fieldEquals(fields[gas], kOptionalGasTypeColumn, nullptr) ||
+        !fieldEquals(fields[gas + 1], kOutdoorSourceColumn, nullptr)) {
         return DecodeResult::BadHeader;
     }
-    for (uint8_t m = 0; m < ChartsHistory::kMetricCount; ++m) {
+    for (int m = 0; m < kMetricCount; ++m) {
+        const size_t column = metricColumn(layout, m);
         for (size_t i = 0; i < kFieldsPerMetric; ++i) {
-            if (!fieldEquals(fields[lead + m * kFieldsPerMetric + i],
-                             DailyExtremaHistory::metricDef(m).key, kSuffixes[i])) {
+            if (!fieldEquals(fields[column + i], metricKey(m), kSuffixes[i])) {
                 return DecodeResult::BadHeader;
             }
         }
@@ -328,7 +366,7 @@ DecodeResult decodeHeaderFor(Layout layout, const char *line, size_t len) {
 }
 
 DecodeResult decodeRowFor(Layout layout, const char *line, size_t len, uint32_t &start_out,
-                          uint32_t &end_out, HistoryAggregate (&metrics_out)[ChartsHistory::kMetricCount]) {
+                          uint32_t &end_out, HistoryAggregate (&metrics_out)[kMetricCount]) {
     Field fields[kSpanFieldCount];
     const size_t count = fieldCount(layout);
     if (!splitFields(line, len, fields, count)) {
@@ -352,17 +390,17 @@ DecodeResult decodeRowFor(Layout layout, const char *line, size_t len, uint32_t 
             return DecodeResult::BadValue;
         }
     }
-    const size_t lead = leadingColumns(layout);
-    HistoryAggregate metrics[ChartsHistory::kMetricCount];
-    for (int m = 0; m < ChartsHistory::kMetricCount; ++m) {
+    HistoryAggregate metrics[kMetricCount];
+    for (int m = 0; m < kMetricCount; ++m) {
         const DecodeResult result =
-            decodeMetric(&fields[lead + m * kFieldsPerMetric], start, end - start, metrics[m]);
+            decodeMetric(&fields[metricColumn(layout, m)], start, end - start, metrics[m]);
         if (result != DecodeResult::Ok) {
             return result;
         }
     }
+    const size_t gas_column = gasColumn(layout);
     uint32_t gas_type = 0;
-    if (!parseUnsigned(fields[count - 2], UINT8_MAX, gas_type)) {
+    if (!parseUnsigned(fields[gas_column], UINT8_MAX, gas_type)) {
         return DecodeResult::Malformed;
     }
     HistoryAggregate &gas = metrics[kOptionalGas];
@@ -372,14 +410,14 @@ DecodeResult decodeRowFor(Layout layout, const char *line, size_t len, uint32_t 
     gas.source = static_cast<uint8_t>(gas_type);
     // The outdoor source word must match the data: "api" with data, empty without.
     HistoryAggregate &outdoor = metrics[kOutdoor];
-    const Field &word = fields[count - 1];
+    const Field &word = fields[gas_column + 1];
     if (outdoor.empty() ? word.len != 0 : !fieldEquals(word, kOutdoorSourceApi, nullptr)) {
         return DecodeResult::BadValue;
     }
     outdoor.source = outdoor.empty() ? ChartsHistory::OUTDOOR_SOURCE_NONE : ChartsHistory::OUTDOOR_SOURCE_API;
     start_out = start;
     end_out = end;
-    for (int m = 0; m < ChartsHistory::kMetricCount; ++m) metrics_out[m] = metrics[m];
+    for (int m = 0; m < kMetricCount; ++m) metrics_out[m] = metrics[m];
     return DecodeResult::Ok;
 }
 

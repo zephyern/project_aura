@@ -3,6 +3,7 @@
 
 #include "modules/StorageHealth.h"
 
+#include <stdio.h>
 #include <string.h>
 
 namespace StorageHealth {
@@ -42,13 +43,22 @@ const char *kindName(Kind kind) {
         case Kind::Full: return "full";
         case Kind::LowSpace: return "low_space";
         case Kind::RowsLost: return "rows_lost";
+        case Kind::OldFormat: return "old_format";
     }
     return "unknown";
 }
 
 bool isError(Kind kind) {
     return kind == Kind::NoCard || kind == Kind::WriteError || kind == Kind::RecordingStopped ||
-           kind == Kind::ClockBehind || kind == Kind::RowsLost;
+           kind == Kind::ClockBehind || kind == Kind::RowsLost || kind == Kind::OldFormat;
+}
+
+Status withOldFormat(const Status &status, const char *path) {
+    if (!path || status.kind == Kind::Off || status.kind == Kind::NoCard) return status;
+    Status out;
+    out.kind = Kind::OldFormat;
+    snprintf(out.old_format_path, sizeof(out.old_format_path), "%s", path);
+    return out;
 }
 
 Status withLostRows(const Status &status, uint32_t lost_first_epoch, uint32_t lost_last_epoch) {

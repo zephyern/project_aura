@@ -43,6 +43,21 @@ std::string row(uint32_t quarter, float value) {
     return out;
 }
 
+// The empty columns of the four derived readings at the end of a row.
+const std::string kEmptyDerived = ",,0,,,,,,0,,,,,,0,,,,,,0,,,,";
+
+// An older-format file (start_utc_v1), as early test builds wrote it.
+std::string headerV1() {
+    std::string h = header();
+    h.replace(0, strlen("start_utc_v2"), "start_utc_v1");
+    return h.substr(0, h.find(",dew_point_sum")) + "\n";
+}
+
+std::string rowV1(uint32_t quarter, float value) {
+    const std::string r = row(quarter, value);
+    return r.substr(0, r.size() - 1 - kEmptyDerived.size()) + "\n";
+}
+
 int warningsContaining(const char *text) {
     Logger::RecentEntry entries[64];
     const size_t n = Logger::copyRecent(entries, 64);
@@ -69,6 +84,7 @@ void setUp() {
     setMillis(0);
     WakePowerGuard::resetForTest();
     Logger::resetRecentForTest();
+    clearOldFormat();
     g_root = new SdTempRoot();
 }
 
@@ -230,6 +246,52 @@ void test_range_read_and_truncate_atomic_on_the_card() {
                       static_cast<int>(sd.lastFailureKind()));
 }
 
+// The one format is start_utc_v2: an older-format file is refused by the
+// reader and by the append check, left byte for byte, and named.
+void test_older_format_file_is_refused_untouched_and_named() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    const std::string old = headerV1() + rowV1(0, 20) + rowV1(1, 21);
+    g_root->write(kPath, old);
+    char path[kPathCapacity];
+    TEST_ASSERT_FALSE(oldFormatNoted(path));
+    Collected c;
+    ReadStats stats;
+    TEST_ASSERT_EQUAL(static_cast<int>(ReadResult::BadHeader),
+                      static_cast<int>(readQuarterFile(sd, kPath, &Collected::add, &c, stats)));
+    TEST_ASSERT_EQUAL(0, c.starts.size());
+    TEST_ASSERT_TRUE(oldFormatNoted(path));
+    TEST_ASSERT_EQUAL_STRING(kPath, path);
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::OldFormat), static_cast<int>(checkHeader(sd, kPath, false)));
+    TEST_ASSERT_TRUE(old == g_root->read(kPath));
+    TEST_ASSERT_TRUE(warningsContaining("older format") >= 2);
+    // The first file noted stays named; clearing forgets it.
+    oldFormatNoted(path);
+    noteOldFormat("/aura/history/days/2026.csv");
+    TEST_ASSERT_TRUE(oldFormatNoted(path));
+    TEST_ASSERT_EQUAL_STRING(kPath, path);
+    clearOldFormat();
+    TEST_ASSERT_FALSE(oldFormatNoted(path));
+}
+
+void test_header_check_before_appending() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    char path[kPathCapacity];
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::Current),
+                      static_cast<int>(checkHeader(sd, "/aura/none.csv", false)));
+    g_root->write(kPath, header() + row(0, 20));
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::Current), static_cast<int>(checkHeader(sd, kPath, false)));
+    // A quarter file is not a summary file, and a foreign or torn header is
+    // not ours: refused, but not an older format.
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::BadFile), static_cast<int>(checkHeader(sd, kPath, true)));
+    g_root->write(kPath, "date,metric,unit\n");
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::BadFile), static_cast<int>(checkHeader(sd, kPath, false)));
+    g_root->write(kPath, "start_utc_v2,co2_s");
+    TEST_ASSERT_EQUAL(static_cast<int>(HeaderCheck::BadFile), static_cast<int>(checkHeader(sd, kPath, false)));
+    TEST_ASSERT_FALSE(oldFormatNoted(path));
+}
+
 int main() {
     UNITY_BEGIN();
     RUN_TEST(test_quarter_file_path_is_named_by_utc_date);
@@ -241,5 +303,7 @@ int main() {
     RUN_TEST(test_reader_treats_unterminated_last_line_as_torn_and_can_stop_early);
     RUN_TEST(test_reader_rejects_a_foreign_header_and_reports_absent_and_empty);
     RUN_TEST(test_range_read_and_truncate_atomic_on_the_card);
+    RUN_TEST(test_older_format_file_is_refused_untouched_and_named);
+    RUN_TEST(test_header_check_before_appending);
     return UNITY_END();
 }

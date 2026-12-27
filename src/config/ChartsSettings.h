@@ -19,6 +19,7 @@ struct Values {
     bool multi_enabled = false;    // multi-sensor chart on the device
     bool axis_enabled = false;     // value scale and MAX/MIN/NOW tags on their points
     bool fullscreen_enabled = false; // full-screen arrow on the device charts
+    bool derived_enabled = false;  // charts for dew point, abs. humidity, mold risk and AQI
 };
 
 struct Field {
@@ -34,6 +35,7 @@ constexpr Field kFields[] = {
     {"multi_enabled", &Values::multi_enabled},
     {"axis_enabled", &Values::axis_enabled},
     {"fullscreen_enabled", &Values::fullscreen_enabled},
+    {"derived_enabled", &Values::derived_enabled},
 };
 constexpr size_t kFieldCount = sizeof(kFields) / sizeof(kFields[0]);
 

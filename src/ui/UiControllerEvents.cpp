@@ -1077,6 +1077,22 @@ void UiController::apply_info_chart_view() {
         case INFO_CO: set_co_info_mode(shown); break;
         case INFO_PRESSURE_3H:
         case INFO_PRESSURE_24H: set_pressure_info_mode(shown); break;
+        case INFO_AH:
+        case INFO_MR:
+        case INFO_DP:
+            if (derived_chart_sensor(info_sensor)) {
+                set_rh_info_mode(shown);
+            } else {
+                sync_info_graph_button_state();
+            }
+            break;
+        case INFO_AQI:
+            if (derived_chart_sensor(info_sensor)) {
+                set_aqi_info_mode(shown);
+            } else {
+                sync_info_graph_button_state();
+            }
+            break;
         default: sync_info_graph_button_state(); break;
     }
 }
@@ -1132,7 +1148,7 @@ void UiController::on_rh_range_1h_event(lv_event_t *e) {
         return;
     }
     LOGD("UI", "rh range 1h pressed, code=%d", static_cast<int>(code));
-    if (info_sensor != INFO_RH) {
+    if (!humidity_chart_sensor(info_sensor)) {
         select_humidity_info(INFO_RH);
     }
     rh_graph_range_ = TEMP_GRAPH_RANGE_1H;
@@ -1146,7 +1162,7 @@ void UiController::on_rh_range_3h_event(lv_event_t *e) {
         return;
     }
     LOGD("UI", "rh range 3h pressed, code=%d", static_cast<int>(code));
-    if (info_sensor != INFO_RH) {
+    if (!humidity_chart_sensor(info_sensor)) {
         select_humidity_info(INFO_RH);
     }
     rh_graph_range_ = TEMP_GRAPH_RANGE_3H;
@@ -1160,7 +1176,7 @@ void UiController::on_rh_range_24h_event(lv_event_t *e) {
         return;
     }
     LOGD("UI", "rh range 24h pressed, code=%d", static_cast<int>(code));
-    if (info_sensor != INFO_RH) {
+    if (!humidity_chart_sensor(info_sensor)) {
         select_humidity_info(INFO_RH);
     }
     rh_graph_range_ = TEMP_GRAPH_RANGE_24H;
@@ -1306,12 +1322,12 @@ void UiController::on_hcho_range_1h_event(lv_event_t *e) {
         return;
     }
     LOGD("UI", "hcho range 1h pressed, code=%d", static_cast<int>(code));
-    if (info_sensor != INFO_HCHO) {
+    if (info_sensor != INFO_HCHO && !(info_sensor == INFO_AQI && derived_chart_sensor(info_sensor))) {
         info_sensor = INFO_HCHO;
         restore_sensor_info_selection();
     }
     hcho_graph_range_ = TEMP_GRAPH_RANGE_1H;
-    set_hcho_info_mode(true);
+    set_hcho_page_mode(true);
     update_sensor_info_ui();
 }
 
@@ -1321,12 +1337,12 @@ void UiController::on_hcho_range_3h_event(lv_event_t *e) {
         return;
     }
     LOGD("UI", "hcho range 3h pressed, code=%d", static_cast<int>(code));
-    if (info_sensor != INFO_HCHO) {
+    if (info_sensor != INFO_HCHO && !(info_sensor == INFO_AQI && derived_chart_sensor(info_sensor))) {
         info_sensor = INFO_HCHO;
         restore_sensor_info_selection();
     }
     hcho_graph_range_ = TEMP_GRAPH_RANGE_3H;
-    set_hcho_info_mode(true);
+    set_hcho_page_mode(true);
     update_sensor_info_ui();
 }
 
@@ -1336,12 +1352,12 @@ void UiController::on_hcho_range_24h_event(lv_event_t *e) {
         return;
     }
     LOGD("UI", "hcho range 24h pressed, code=%d", static_cast<int>(code));
-    if (info_sensor != INFO_HCHO) {
+    if (info_sensor != INFO_HCHO && !(info_sensor == INFO_AQI && derived_chart_sensor(info_sensor))) {
         info_sensor = INFO_HCHO;
         restore_sensor_info_selection();
     }
     hcho_graph_range_ = TEMP_GRAPH_RANGE_24H;
-    set_hcho_info_mode(true);
+    set_hcho_page_mode(true);
     update_sensor_info_ui();
 }
 

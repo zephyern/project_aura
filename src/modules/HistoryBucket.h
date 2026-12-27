@@ -45,7 +45,7 @@ public:
     // False (and nothing changes) for an empty or reversed interval.
     bool begin(uint32_t start, uint32_t end);
     AddResult add(uint32_t start, uint32_t end,
-                  const HistoryAggregate (&metrics)[ChartsHistory::kMetricCount]);
+                  const HistoryAggregate (&metrics)[QuarterHourRow::kMetricCount]);
     AddResult add(const QuarterHourRow::Row &row);
     AddResult add(const Record &record);
     // Moves the end of the open bucket. False (nothing changes) when the new

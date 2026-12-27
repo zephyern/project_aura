@@ -79,6 +79,7 @@ enum class Switch : uint8_t {
     ChartLifetime,
     ChartAxis,
     ChartFullScreen,
+    ChartDerived,
     Weather,
 };
 
