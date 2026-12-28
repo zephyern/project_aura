@@ -202,6 +202,62 @@ void test_settings_change_during_check_drops_that_result() {
     TEST_ASSERT_TRUE(m.due(1));
 }
 
+void test_check_now_skips_the_slot_wait() {
+    WeatherManager m;
+    ready(m);
+    TEST_ASSERT_TRUE(m.due(1000));
+    m.check(1000, 1794380401, true, true);  // next mark 299 s on
+    TEST_ASSERT_FALSE(m.due(2000));
+    TEST_ASSERT_TRUE(m.requestCheckNow());
+    TEST_ASSERT_TRUE(m.requestCheckNow());  // a second press before it starts shares it
+    TEST_ASSERT_TRUE(m.due(2000));
+    TEST_ASSERT_FALSE(m.due(2000));  // one check, not two
+    m.check(2000, 1794380402, true, true);
+    TEST_ASSERT_EQUAL(2, fake.calls);
+    TEST_ASSERT_FALSE(m.due(3000));  // back to the 5-minute marks
+    TEST_ASSERT_EQUAL_UINT32(2000 + 298000, m.nextDueMsForTest());
+}
+
+void test_check_now_during_a_check_runs_one_more_after_it() {
+    WeatherManager m;
+    ready(m);
+    TEST_ASSERT_TRUE(m.due(0));  // a check is now running
+    TEST_ASSERT_TRUE(m.requestCheckNow());
+    TEST_ASSERT_FALSE(m.due(0));  // never two at once
+    m.check(0, 1794380401, true, true);
+    TEST_ASSERT_TRUE(m.due(1));  // the press gets its own check
+    m.check(1, 1794380401, true, true);
+    TEST_ASSERT_FALSE(m.due(2));
+}
+
+void test_check_now_refused_while_off_or_not_set_up() {
+    fake = Fake{};
+    WeatherManager m;
+    m.setHttpGet(fakeGet);
+    TEST_ASSERT_FALSE(m.requestCheckNow());
+    m.configure(false, String("abc"), true, 1, 2);
+    TEST_ASSERT_FALSE(m.requestCheckNow());
+    m.configure(true, String("abc"), false, 0, 0);
+    TEST_ASSERT_FALSE(m.requestCheckNow());
+    TEST_ASSERT_FALSE(m.due(0));
+    TEST_ASSERT_EQUAL(0, fake.calls);
+}
+
+void test_settings_saved_during_a_check_get_their_own_check_at_once() {
+    WeatherManager m;
+    ready(m);
+    TEST_ASSERT_TRUE(m.due(0));  // the worker was told to run a check
+    // Saved before that check finished. (Host tests are single-threaded, so the
+    // check below reads the new settings; on the device it may have started
+    // with the old ones, whose result is then dropped.)
+    m.configure(true, String("k2"), true, 1, 2);
+    m.check(0, 1794380401, true, true);
+    TEST_ASSERT_TRUE(m.due(1));  // either way a check follows at once, not at the next 5-minute mark
+    m.check(1, 1794380401, true, true);
+    TEST_ASSERT_NOT_NULL(strstr(fake.last_url, "appid=k2"));
+    TEST_ASSERT_FALSE(m.due(2));
+}
+
 void test_seq_bumps_on_every_result() {
     WeatherManager m;
     ready(m);
@@ -277,6 +333,10 @@ int main(int, char **) {
     RUN_TEST(test_no_wifi_makes_no_request);
     RUN_TEST(test_transport_failure_keeps_its_reason_and_logs_it);
     RUN_TEST(test_settings_change_during_check_drops_that_result);
+    RUN_TEST(test_check_now_skips_the_slot_wait);
+    RUN_TEST(test_check_now_during_a_check_runs_one_more_after_it);
+    RUN_TEST(test_check_now_refused_while_off_or_not_set_up);
+    RUN_TEST(test_settings_saved_during_a_check_get_their_own_check_at_once);
     RUN_TEST(test_seq_bumps_on_every_result);
     RUN_TEST(test_geocode_paths);
     RUN_TEST(test_key_never_reaches_the_log);

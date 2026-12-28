@@ -56,6 +56,7 @@ void charts_settings_post_handle();
 void weather_settings_get_handle();
 void weather_settings_post_handle();
 void weather_geocode_handle();
+void weather_check_now_handle();
 void state_handle_data();
 void events_handle_data();
 void diag_handle_data();

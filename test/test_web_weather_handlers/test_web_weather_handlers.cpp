@@ -175,12 +175,46 @@ void test_failed_check_names_its_reason() {
     TEST_ASSERT_TRUE(doc["detail"].isNull());
 }
 
+void test_check_now_starts_a_check_and_reports_it_through_seq() {
+    Harness h;
+    h.post("{}", WebWeatherHandlers::handleCheckNow);
+    TEST_ASSERT_EQUAL(409, h.request.response_status);  // off
+    TEST_ASSERT_NOT_NULL(strstr(h.request.response.c_str(), "off or not set up"));
+
+    h.post("{\"enabled\":true,\"api_key\":\"abc123\",\"location\":{\"lat\":1,\"lon\":2,\"label\":\"X\"}}",
+           WebWeatherHandlers::handleSettingsPost);
+    TEST_ASSERT_TRUE(h.weather.due(0));
+    h.weather.check(0, 1794380401, true, true);
+    TEST_ASSERT_FALSE(h.weather.due(1000));  // next check waits for the 5-minute mark
+
+    h.post("{\"now\":true}", WebWeatherHandlers::handleCheckNow);
+    TEST_ASSERT_EQUAL(400, h.request.response_status);
+    TEST_ASSERT_NOT_NULL(strstr(h.request.response.c_str(), "Unknown field: now"));
+
+    h.post("{}", WebWeatherHandlers::handleCheckNow);
+    TEST_ASSERT_EQUAL_MESSAGE(202, h.request.response_status, h.request.response.c_str());
+    ArduinoJson::JsonDocument doc = h.request.json();
+    const uint32_t seq = doc["seq"].as<uint32_t>();
+    TEST_ASSERT_TRUE(h.weather.due(1000));  // due at once
+    g_transport = WeatherApi::Status::Timeout;
+    g_detail = "connect ESP_ERR_HTTP_CONNECT; tls ESP_ERR_ESP_TLS_CONNECTION_TIMEOUT";
+    h.weather.check(1000, 1794380402, true, true);
+    WebWeatherHandlers::handleSettingsGet(h.context);
+    doc = h.request.json();
+    TEST_ASSERT_TRUE(doc["seq"].as<uint32_t>() != seq);
+    TEST_ASSERT_EQUAL_STRING("timeout", doc["status"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING(g_detail, doc["detail"].as<const char *>());
+}
+
 void test_ota_busy_blocks_writes() {
     Harness h;
     h.request.args["plain"] = "{\"enabled\":true}";
     WebWeatherHandlers::handleSettingsPost(h.context, true, "{\"busy\":true}");
     TEST_ASSERT_EQUAL(503, h.request.response_status);
     TEST_ASSERT_FALSE(h.storage.config().weather_enabled);
+    h.request.args["plain"] = "{}";
+    WebWeatherHandlers::handleCheckNow(h.context, true, "{\"busy\":true}");
+    TEST_ASSERT_EQUAL(503, h.request.response_status);
 }
 
 int main(int, char **) {
@@ -190,6 +224,7 @@ int main(int, char **) {
     RUN_TEST(test_settings_post_is_strict);
     RUN_TEST(test_geocode_needs_a_key_then_lists_matches);
     RUN_TEST(test_failed_check_names_its_reason);
+    RUN_TEST(test_check_now_starts_a_check_and_reports_it_through_seq);
     RUN_TEST(test_ota_busy_blocks_writes);
     return UNITY_END();
 }

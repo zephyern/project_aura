@@ -365,6 +365,12 @@ void weather_geocode_handle() {
     });
 }
 
+void weather_check_now_handle() {
+    with_ota_busy([](WebHandlerContext &context, bool ota_busy) {
+        WebWeatherHandlers::handleCheckNow(context, ota_busy, WebHandlersSupport::otaBusyJson());
+    });
+}
+
 void state_handle_data() {
     with_context([](WebHandlerContext &context) {
         const WebOtaSnapshot ota_snapshot =

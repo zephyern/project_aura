@@ -30,6 +30,9 @@ void WeatherManager::configure(bool enabled, const String &api_key, bool locatio
     lon_ = lon;
     ++generation_;
     due_now_ = true;
+    // A check running now is for the old settings and its result is dropped;
+    // the new settings get their own check right after it.
+    check_again_ = in_flight_;
     const uint32_t seq = snapshot_.seq + 1;
     snapshot_ = Snapshot{};
     snapshot_.seq = seq;
@@ -40,6 +43,17 @@ void WeatherManager::configure(bool enabled, const String &api_key, bool locatio
     } else {
         snapshot_.status = WeatherApi::Status::Waiting;
     }
+}
+
+bool WeatherManager::requestCheckNow() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!enabled_ || !keySet(api_key_) || !location_set_) return false;
+    if (in_flight_) {
+        check_again_ = true;
+    } else {
+        due_now_ = true;
+    }
+    return true;
 }
 
 bool WeatherManager::due(uint32_t now_ms) {
@@ -119,7 +133,8 @@ void WeatherManager::check(uint32_t now_ms, time_t wall_now, bool time_trusted, 
 
     std::lock_guard<std::mutex> lock(mutex_);
     in_flight_ = false;
-    due_now_ = false;
+    due_now_ = check_again_;
+    check_again_ = false;
     const uint32_t delay_s = time_trusted
                                  ? static_cast<uint32_t>(WeatherApi::nextSlot(wall_now) - wall_now)
                                  : WeatherApi::kPollPeriodS;

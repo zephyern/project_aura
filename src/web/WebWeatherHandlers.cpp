@@ -96,6 +96,8 @@ void fill_settings(ArduinoJson::JsonObject root, const WebHandlerContext &contex
     }
     const WeatherManager::Snapshot snap = context.weather->snapshot();
     root["status"] = WeatherApi::statusName(snap.status);
+    // Bumps with every new result; "Check now" waits for it to move.
+    root["seq"] = snap.seq;
     root["status_text"] = status_text(snap.status);
     // String(): `snap` is a local copy, so the document must own the text.
     if (snap.detail.text[0] != '\0') root["detail"] = String(snap.detail.text);
@@ -189,6 +191,27 @@ void handleSettingsPost(WebHandlerContext &context, bool ota_busy, const char *o
     root["success"] = true;
     fill_settings(root, context);
     send_json(server, 200, doc);
+}
+
+void handleCheckNow(WebHandlerContext &context, bool ota_busy, const char *ota_busy_json) {
+    if (!context.server) return;
+    WebRequest &server = *context.server;
+    if (ota_blocked(server, ota_busy, ota_busy_json)) return;
+    if (!require_ready(context)) return;
+    ArduinoJson::JsonDocument body;
+    if (!parse_object(server, body)) return;
+    if (!only_known_fields(server, body.as<ArduinoJson::JsonObjectConst>(), nullptr, 0, "none")) return;
+    if (!context.weather->requestCheckNow()) {
+        send_error(server, 409, "Weather is off or not set up");
+        return;
+    }
+    // Answers at once with the current state; the check runs on the weather
+    // task and the page reads the result when "seq" moves.
+    ArduinoJson::JsonDocument doc;
+    ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
+    root["success"] = true;
+    fill_settings(root, context);
+    send_json(server, 202, doc);
 }
 
 void handleGeocode(WebHandlerContext &context, bool ota_busy, const char *ota_busy_json) {

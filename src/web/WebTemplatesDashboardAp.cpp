@@ -844,6 +844,7 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
               <div class="toggle-sw" id="weatherEnabledSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="sd-note" id="weatherState" role="status" aria-live="polite"></div>
+            <button class="btn" type="button" id="weatherCheckBtn" disabled>Check now</button>
             <div class="text-field-row">
               <label class="text-field-lbl" for="weatherApiKey">OpenWeatherMap API key</label>
               <input class="text-input" type="password" id="weatherApiKey" autocomplete="off" maxlength="64" />
@@ -2963,8 +2964,67 @@ function setWeatherEnabledSwitch(on) {
 function renderWeatherSettings(settings) {
   deviceWeatherOn = settings.status !== 'off';
   deviceWeatherError = '';
+  weatherDeviceSeq = settings.seq;
   setWeatherEnabledSwitch(settings.enabled === true);
   setSettingsNote('weatherState', weatherStateText(settings), '');
+  syncWeatherCheckBtn(settings);
+}
+// "Check now" (POST /api/weather/check): the device checks at once instead of
+// at the next 5-minute mark; the page then reads the settings until the
+// result counter (seq) moves and shows that result. Only while the saved
+// settings are on and set up, like the device's own checks.
+let weatherDeviceSeq = null;
+let weatherCheckBusy = false;
+const WEATHER_CHECK_WAIT_MS = 30000;  // the device's request timeout is 10 s
+const WEATHER_CHECK_POLL_MS = 1000;
+function syncWeatherCheckBtn(settings) {
+  const btn = document.getElementById('weatherCheckBtn');
+  if (!btn) return;
+  const ready = !!settings && settings.status !== 'off' && settings.status !== 'not_set_up';
+  btn.disabled = weatherCheckBusy || !ready;
+}
+function weatherCheckResultText(settings) {
+  if (settings.status === 'ok' && isNum(settings.temp_c)) {
+    return 'Check worked: ' + settings.temp_c.toFixed(1) + ' \u00b0C.';
+  }
+  let text = 'Check failed: ' + settings.status_text;
+  if (settings.detail) text += ' (' + settings.detail + ')';
+  return text + '.';
+}
+async function checkWeatherNow() {
+  if (weatherCheckBusy) return;
+  weatherCheckBusy = true;
+  document.getElementById('weatherCheckBtn').disabled = true;
+  setSettingsNote('weatherNote', 'Checking...', '');
+  const started = await writeSettingsJson('/api/weather/check', {});
+  let last = started.value || null;
+  if (started.error) {
+    setSettingsNote('weatherNote', 'Check did not start: ' + started.error, 'err');
+  } else {
+    const startSeq = started.value.seq;
+    const deadline = Date.now() + WEATHER_CHECK_WAIT_MS;
+    let done = false;
+    let readError = '';
+    while (!done && Date.now() < deadline) {
+      await new Promise(resolve => setTimeout(resolve, WEATHER_CHECK_POLL_MS));
+      const read = await readSettingsJson('/api/weather/settings');
+      if (read.error) { readError = read.error; continue; }
+      readError = '';
+      last = read.value;
+      done = last.seq !== startSeq;
+    }
+    if (done) {
+      setSettingsNote('weatherNote', weatherCheckResultText(last), last.status === 'ok' ? '' : 'err');
+    } else if (readError) {
+      setSettingsNote('weatherNote', 'No result: the settings did not load: ' + readError, 'err');
+    } else {
+      setSettingsNote('weatherNote', 'No result after ' + (WEATHER_CHECK_WAIT_MS / 1000) +
+        ' s; the status above is the last one the device had.', 'warn');
+    }
+  }
+  weatherCheckBusy = false;
+  if (last) renderWeatherSettings(last);
+  else syncWeatherCheckBtn(null);
 }
 function renderWeatherMatches(matches) {
   weatherMatches = Array.isArray(matches) ? matches : [];
@@ -3070,6 +3130,9 @@ function initWeatherSettingsUI() {
   });
   document.getElementById('weatherFindBtn').addEventListener('click', () => {
     findWeatherPlace();
+  });
+  document.getElementById('weatherCheckBtn').addEventListener('click', () => {
+    checkWeatherNow();
   });
   document.getElementById('weatherSaveBtn').addEventListener('click', () => {
     saveWeatherSettings();
