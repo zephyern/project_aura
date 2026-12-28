@@ -3,6 +3,7 @@
 
 #include <unity.h>
 
+#include <initializer_list>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -26,117 +27,245 @@ constexpr const char *kNewYork = "EST5EDT,M3.2.0,M11.1.0";
 void setUp() { useZone(kNewYork); }
 void tearDown() {}
 
-void test_month_index_round_trips() {
-    const int32_t oct = ChartPeriod::monthIndex(2026, 10);
-    TEST_ASSERT_EQUAL_INT32(2026, ChartPeriod::monthYear(oct));
-    TEST_ASSERT_EQUAL_INT32(10, ChartPeriod::monthOfYear(oct));
-    TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2027, 1), oct + 3);
-    TEST_ASSERT_EQUAL_INT32(oct, ChartPeriod::monthIndexOfDayKey(20261031));
-    TEST_ASSERT_EQUAL_INT32(2026, ChartPeriod::yearOfDayKey(20261031));
-}
 
 void test_arrows_stop_at_oldest_and_current() {
-    Navigator nav = ChartPeriod::make(10, 12, 12);
+    Navigator nav = ChartPeriod::make(-2, 0, 0);
     TEST_ASSERT_FALSE(ChartPeriod::canStep(nav, Step::Forward)); // never into the future
     TEST_ASSERT_TRUE(ChartPeriod::step(nav, Step::Back));
     TEST_ASSERT_TRUE(ChartPeriod::step(nav, Step::Back));
-    TEST_ASSERT_EQUAL_INT32(10, nav.current);
+    TEST_ASSERT_EQUAL_INT32(-2, nav.current);
     TEST_ASSERT_FALSE(ChartPeriod::step(nav, Step::Back));
-    TEST_ASSERT_EQUAL_INT32(10, nav.current);
+    TEST_ASSERT_EQUAL_INT32(-2, nav.current);
     TEST_ASSERT_TRUE(ChartPeriod::step(nav, Step::Forward));
-    TEST_ASSERT_EQUAL_INT32(11, nav.current);
+    TEST_ASSERT_EQUAL_INT32(-1, nav.current);
 }
 
 void test_navigator_clamps_and_handles_one_period() {
-    Navigator nav = ChartPeriod::make(10, 12, 40);
-    TEST_ASSERT_EQUAL_INT32(12, nav.current);
-    nav = ChartPeriod::make(10, 12, 3);
-    TEST_ASSERT_EQUAL_INT32(10, nav.current);
-    nav = ChartPeriod::make(15, 12, 12); // data dated after now
-    TEST_ASSERT_EQUAL_INT32(12, nav.oldest);
+    Navigator nav = ChartPeriod::make(-2, 0, 30);
+    TEST_ASSERT_EQUAL_INT32(0, nav.current);
+    nav = ChartPeriod::make(-2, 0, -9);
+    TEST_ASSERT_EQUAL_INT32(-2, nav.current);
+    nav = ChartPeriod::make(3, 0, 0); // data dated after now
+    TEST_ASSERT_EQUAL_INT32(0, nav.oldest);
     TEST_ASSERT_FALSE(ChartPeriod::canStep(nav, Step::Back));
     TEST_ASSERT_FALSE(ChartPeriod::canStep(nav, Step::Forward));
 }
 
-void test_local_month_bounds_follow_the_zone() {
-    uint32_t start = 0;
-    uint32_t end = 0;
-    TEST_ASSERT_TRUE(ChartPeriod::localMonthBounds(ChartPeriod::monthIndex(2026, 10), start, end));
-    TEST_ASSERT_EQUAL_UINT32(1790827200U, start); // 2026-10-01T00:00-04:00
-    TEST_ASSERT_EQUAL_UINT32(31U * 86400U, end - start);
-    // November has the fall-back day: 30 days plus one hour.
-    uint32_t nov_start = 0;
-    uint32_t nov_end = 0;
-    TEST_ASSERT_TRUE(ChartPeriod::localMonthBounds(ChartPeriod::monthIndex(2026, 11), nov_start, nov_end));
-    TEST_ASSERT_EQUAL_UINT32(end, nov_start);
-    TEST_ASSERT_EQUAL_UINT32(30U * 86400U + 3600U, nov_end - nov_start);
-    // December -> January crosses the year.
-    TEST_ASSERT_TRUE(ChartPeriod::localMonthBounds(ChartPeriod::monthIndex(2026, 12), start, end));
-    TEST_ASSERT_EQUAL_UINT32(31U * 86400U, end - start);
+
+namespace {
+
+int64_t localAt(int y, int m, int d, int hour) {
+    tm t{};
+    t.tm_year = y - 1900;
+    t.tm_mon = m - 1;
+    t.tm_mday = d;
+    t.tm_hour = hour;
+    t.tm_isdst = -1;
+    return static_cast<int64_t>(mktime(&t));
 }
 
-void test_local_year_bounds() {
-    uint32_t start = 0;
-    uint32_t end = 0;
-    TEST_ASSERT_TRUE(ChartPeriod::localYearBounds(2026, start, end));
-    TEST_ASSERT_EQUAL_UINT32(1767243600U, start); // 2026-01-01T00:00-05:00
-    TEST_ASSERT_EQUAL_UINT32(365U * 86400U, end - start);
-    TEST_ASSERT_TRUE(ChartPeriod::localYearBounds(2028, start, end));
-    TEST_ASSERT_EQUAL_UINT32(366U * 86400U, end - start);
+time_t nowAt(int y, int m, int d, int hour) { return static_cast<time_t>(localAt(y, m, d, hour)); }
+
+ChartPeriod::Window windowOf(ChartPeriod::Rolling kind, time_t now, int32_t period) {
+    ChartPeriod::Window w;
+    TEST_ASSERT_TRUE(ChartPeriod::rollingWindow(kind, now, period, w));
+    return w;
 }
 
-void test_period_at_time_uses_local_zone() {
-    int32_t month = 0;
-    int32_t year = 0;
-    // 2027-01-01T03:00Z is still 2026-12-31 in New York.
-    TEST_ASSERT_TRUE(ChartPeriod::localMonthIndexAt(1798772400, month));
-    TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2026, 12), month);
-    TEST_ASSERT_TRUE(ChartPeriod::localYearAt(1798772400, year));
-    TEST_ASSERT_EQUAL_INT32(2026, year);
-    useZone("UTC0");
-    TEST_ASSERT_TRUE(ChartPeriod::localMonthIndexAt(1798772400, month));
-    TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2027, 1), month);
+int32_t oldestOf(ChartPeriod::Rolling kind, time_t now, uint32_t first_day) {
+    int32_t oldest = 1;
+    TEST_ASSERT_TRUE(ChartPeriod::oldestPeriod(kind, now, first_day, oldest));
+    return oldest;
 }
 
-void test_period_needs_trusted_time() {
-    int32_t month = 0;
-    int32_t year = 0;
-    TEST_ASSERT_FALSE(ChartPeriod::localMonthIndexAt(1000, month));
-    TEST_ASSERT_FALSE(ChartPeriod::localYearAt(1000, year));
+const char *englishShort(int month) {
+    static const char *const kNames[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    return month >= 1 && month <= 12 ? kNames[month - 1] : nullptr;
 }
 
-void test_year_ticks_name_every_second_month_at_its_middle() {
-    ChartPeriod::MonthTick ticks[ChartPeriod::kYearTickCount];
-    TEST_ASSERT_TRUE(ChartPeriod::yearMonthTicks(2026, ticks));
-    const int32_t expected[] = {1, 3, 5, 7, 9, 11};
-    TEST_ASSERT_EQUAL_UINT8(6, ChartPeriod::kYearTickCount);
-    int64_t previous = 0;
-    for (uint8_t i = 0; i < ChartPeriod::kYearTickCount; ++i) {
-        TEST_ASSERT_EQUAL_INT32(expected[i], ticks[i].month);
-        // The tick sits inside its own month, so the name under it is right.
-        int32_t month_index = 0;
-        TEST_ASSERT_TRUE(ChartPeriod::localMonthIndexAt(static_cast<time_t>(ticks[i].at), month_index));
-        TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2026, expected[i]), month_index);
-        TEST_ASSERT_TRUE(ticks[i].at > previous);
-        previous = ticks[i].at;
+const char *germanShort(int month) {
+    static const char *const kNames[] = {"Jan", "Feb", "Mär", "Apr", "Mai", "Jun",
+                                         "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"};
+    return month >= 1 && month <= 12 ? kNames[month - 1] : nullptr;
+}
+
+const char *japaneseShort(int month) {
+    static const char *const kNames[] = {"1月", "2月", "3月", "4月", "5月", "6月",
+                                         "7月", "8月", "9月", "10月", "11月", "12月"};
+    return month >= 1 && month <= 12 ? kNames[month - 1] : nullptr;
+}
+
+constexpr ChartPeriod::Rolling kMonth = ChartPeriod::Rolling::Month;
+constexpr ChartPeriod::Rolling kYear = ChartPeriod::Rolling::Year;
+
+} // namespace
+
+void test_month_window_is_the_last_30_days_ending_today() {
+    const time_t now = nowAt(2026, 12, 28, 15);
+    const ChartPeriod::Window w = windowOf(kMonth, now, 0);
+    TEST_ASSERT_EQUAL_UINT32(20261129U, w.first_day);
+    TEST_ASSERT_EQUAL_UINT32(20261228U, w.last_day);
+    TEST_ASSERT_EQUAL_INT64(localAt(2026, 11, 29, 0), w.start);
+    TEST_ASSERT_EQUAL_INT64(localAt(2026, 12, 29, 0), w.end); // the end of today
+    TEST_ASSERT_EQUAL_INT64(30LL * 86400LL, static_cast<int64_t>(w.end) - w.start);
+    // The window before ends the day before this one starts: no gap, no overlap.
+    const ChartPeriod::Window before = windowOf(kMonth, now, -1);
+    TEST_ASSERT_EQUAL_UINT32(20261030U, before.first_day);
+    TEST_ASSERT_EQUAL_UINT32(20261128U, before.last_day);
+    TEST_ASSERT_EQUAL_UINT32(w.start, before.end);
+    // Any time of day gives the same window; the next day moves it on a day.
+    TEST_ASSERT_EQUAL_UINT32(w.start, windowOf(kMonth, nowAt(2026, 12, 28, 0), 0).start);
+    TEST_ASSERT_EQUAL_UINT32(w.start, windowOf(kMonth, nowAt(2026, 12, 28, 23), 0).start);
+    TEST_ASSERT_EQUAL_UINT32(20261130U, windowOf(kMonth, nowAt(2026, 12, 29, 9), 0).first_day);
+}
+
+void test_month_window_crossing_daylight_saving_keeps_whole_local_days() {
+    // Oct 17 - Nov 15, 2026 holds the Nov 1 fall back: 30 days and an hour.
+    ChartPeriod::Window w = windowOf(kMonth, nowAt(2026, 11, 15, 10), 0);
+    TEST_ASSERT_EQUAL_UINT32(20261017U, w.first_day);
+    TEST_ASSERT_EQUAL_UINT32(20261115U, w.last_day);
+    TEST_ASSERT_EQUAL_INT64(localAt(2026, 10, 17, 0), w.start);
+    TEST_ASSERT_EQUAL_INT64(localAt(2026, 11, 16, 0), w.end);
+    TEST_ASSERT_EQUAL_INT64(30LL * 86400LL + 3600LL, static_cast<int64_t>(w.end) - w.start);
+    // Feb 19 - Mar 20, 2026 holds the Mar 8 spring forward: an hour short.
+    w = windowOf(kMonth, nowAt(2026, 3, 20, 10), 0);
+    TEST_ASSERT_EQUAL_UINT32(20260219U, w.first_day);
+    TEST_ASSERT_EQUAL_INT64(30LL * 86400LL - 3600LL, static_cast<int64_t>(w.end) - w.start);
+}
+
+void test_year_window_is_the_last_12_months_by_date() {
+    const time_t now = nowAt(2026, 12, 28, 15);
+    const ChartPeriod::Window w = windowOf(kYear, now, 0);
+    TEST_ASSERT_EQUAL_UINT32(20251229U, w.first_day);
+    TEST_ASSERT_EQUAL_UINT32(20261228U, w.last_day);
+    TEST_ASSERT_EQUAL_INT64(localAt(2025, 12, 29, 0), w.start);
+    TEST_ASSERT_EQUAL_INT64(localAt(2026, 12, 29, 0), w.end);
+    TEST_ASSERT_EQUAL_INT64(365LL * 86400LL, static_cast<int64_t>(w.end) - w.start); // both DST shifts inside
+    const ChartPeriod::Window before = windowOf(kYear, now, -1);
+    TEST_ASSERT_EQUAL_UINT32(20241229U, before.first_day);
+    TEST_ASSERT_EQUAL_UINT32(20251228U, before.last_day);
+    TEST_ASSERT_EQUAL_UINT32(w.start, before.end);
+}
+
+void test_year_window_on_the_29th_of_february() {
+    const time_t now = nowAt(2028, 2, 29, 12);
+    const ChartPeriod::Window w = windowOf(kYear, now, 0);
+    TEST_ASSERT_EQUAL_UINT32(20270301U, w.first_day); // the day after Feb 28, 2027
+    TEST_ASSERT_EQUAL_UINT32(20280229U, w.last_day);
+    TEST_ASSERT_EQUAL_INT64(366LL * 86400LL, static_cast<int64_t>(w.end) - w.start);
+    const ChartPeriod::Window before = windowOf(kYear, now, -1);
+    TEST_ASSERT_EQUAL_UINT32(20260301U, before.first_day);
+    TEST_ASSERT_EQUAL_UINT32(20270228U, before.last_day);
+    TEST_ASSERT_EQUAL_UINT32(w.start, before.end);
+}
+
+void test_windows_need_a_trusted_clock_and_a_past_period() {
+    ChartPeriod::Window w;
+    TEST_ASSERT_FALSE(ChartPeriod::rollingWindow(kMonth, static_cast<time_t>(1000), 0, w));
+    TEST_ASSERT_FALSE(ChartPeriod::rollingWindow(kMonth, nowAt(2026, 12, 28, 15), 1, w));
+    TEST_ASSERT_FALSE(ChartPeriod::rollingWindow(kYear, nowAt(2026, 12, 28, 15), 1, w));
+    TEST_ASSERT_FALSE(ChartPeriod::rollingWindow(kMonth, nowAt(2026, 12, 28, 15), -100000, w)); // before 1970
+    TEST_ASSERT_FALSE(ChartPeriod::clockTrusted(static_cast<time_t>(1000)));
+    TEST_ASSERT_TRUE(ChartPeriod::clockTrusted(nowAt(2026, 12, 28, 15)));
+    int32_t oldest = 0;
+    TEST_ASSERT_FALSE(ChartPeriod::oldestPeriod(kMonth, static_cast<time_t>(1000), 20261201U, oldest));
+}
+
+void test_oldest_period_is_the_window_holding_the_first_day() {
+    const time_t now = nowAt(2026, 12, 28, 15);
+    TEST_ASSERT_EQUAL_INT32(0, oldestOf(kMonth, now, 20261201U));
+    TEST_ASSERT_EQUAL_INT32(0, oldestOf(kMonth, now, 20261129U));  // window 0's first day
+    TEST_ASSERT_EQUAL_INT32(-1, oldestOf(kMonth, now, 20261128U)); // window -1's last day
+    TEST_ASSERT_EQUAL_INT32(-1, oldestOf(kMonth, now, 20261030U));
+    TEST_ASSERT_EQUAL_INT32(-2, oldestOf(kMonth, now, 20261029U));
+    TEST_ASSERT_EQUAL_INT32(0, oldestOf(kMonth, now, 20270105U));  // dated after today
+    TEST_ASSERT_EQUAL_INT32(0, oldestOf(kYear, now, 20251229U));
+    TEST_ASSERT_EQUAL_INT32(-1, oldestOf(kYear, now, 20251228U));
+    TEST_ASSERT_EQUAL_INT32(-2, oldestOf(kYear, now, 20231229U));
+    TEST_ASSERT_EQUAL_INT32(-3, oldestOf(kYear, now, 20231228U));
+    int32_t oldest = 0;
+    TEST_ASSERT_FALSE(ChartPeriod::oldestPeriod(kMonth, now, 20261340U, oldest));
+    TEST_ASSERT_FALSE(ChartPeriod::oldestPeriod(kYear, now, 20230229U, oldest)); // 2023 is not a leap year
+}
+
+void test_oldest_window_starts_before_the_first_record() {
+    // History from Dec 1: the oldest window (the current one) starts Nov 29,
+    // two days before anything was recorded; it holds the first day.
+    const time_t now = nowAt(2026, 12, 28, 15);
+    for (const ChartPeriod::Rolling kind : {kMonth, kYear}) {
+        for (const uint32_t first_day : {20261201U, 20260704U, 20250102U, 20241231U}) {
+            const int32_t oldest = oldestOf(kind, now, first_day);
+            const ChartPeriod::Window w = windowOf(kind, now, oldest);
+            TEST_ASSERT_TRUE(w.first_day <= first_day);
+            TEST_ASSERT_TRUE(w.last_day >= first_day);
+        }
     }
-    // Middle of local September 2026 in New York: Sep 1 00:00 EDT + 15 days.
-    TEST_ASSERT_EQUAL_INT64(1788235200LL + 15LL * 86400LL, ticks[4].at);
-    // Middle of local March (23 h DST day included): 30 days 11.5 h after Mar 1.
-    TEST_ASSERT_EQUAL_INT64(1772341200LL + (31LL * 86400LL - 3600LL) / 2, ticks[1].at);
+    TEST_ASSERT_EQUAL_UINT32(20261129U, windowOf(kMonth, now, oldestOf(kMonth, now, 20261201U)).first_day);
 }
 
-void test_year_ticks_hold_in_a_leap_year_and_other_zone() {
-    useZone("UTC0");
-    ChartPeriod::MonthTick ticks[ChartPeriod::kYearTickCount];
-    TEST_ASSERT_TRUE(ChartPeriod::yearMonthTicks(2028, ticks));
-    for (uint8_t i = 0; i < ChartPeriod::kYearTickCount; ++i) {
-        int32_t month_index = 0;
-        TEST_ASSERT_TRUE(ChartPeriod::localMonthIndexAt(static_cast<time_t>(ticks[i].at), month_index));
-        TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2028, 1 + 2 * i), month_index);
+void test_month_ticks_every_fifth_day_ending_today() {
+    const time_t now = nowAt(2026, 12, 28, 15);
+    const ChartPeriod::Window w = windowOf(kMonth, now, 0);
+    // The chart's first and last points: the middles of its 3 h slots.
+    const int64_t first = static_cast<int64_t>(w.start) + 5400;
+    const int64_t last = static_cast<int64_t>(w.end) - 5400;
+    ChartPeriod::SpanTick ticks[ChartPeriod::kMaxSpanTicks];
+    uint8_t count = 0;
+    TEST_ASSERT_TRUE(ChartPeriod::monthWindowTicks(first, last, 7, ticks, count));
+    TEST_ASSERT_EQUAL_UINT8(6, count);
+    const int expected[] = {3, 8, 13, 18, 23, 28};
+    for (uint8_t i = 0; i < count; ++i) {
+        TEST_ASSERT_EQUAL_INT32(12, ticks[i].month);
+        TEST_ASSERT_EQUAL_INT32(expected[i], ticks[i].day);
+        TEST_ASSERT_EQUAL_INT64(localAt(2026, 12, expected[i], 12), ticks[i].at);
     }
-    TEST_ASSERT_EQUAL_INT64(1830297600LL + 31LL * 86400LL / 2, ticks[0].at); // 2028-01-16T12:00Z
+    TEST_ASSERT_FALSE(ChartPeriod::monthWindowTicks(first, last, 5, ticks, count)); // six do not fit in five
 }
+
+void test_month_ticks_across_daylight_saving_name_their_days() {
+    const ChartPeriod::Window w = windowOf(kMonth, nowAt(2026, 11, 15, 10), 0);
+    ChartPeriod::SpanTick ticks[ChartPeriod::kMaxSpanTicks];
+    uint8_t count = 0;
+    TEST_ASSERT_TRUE(ChartPeriod::monthWindowTicks(static_cast<int64_t>(w.start) + 5400,
+                                                   static_cast<int64_t>(w.end) - 5400, 7, ticks, count));
+    TEST_ASSERT_EQUAL_UINT8(6, count);
+    const int months[] = {10, 10, 10, 11, 11, 11};
+    const int days[] = {21, 26, 31, 5, 10, 15};
+    for (uint8_t i = 0; i < count; ++i) {
+        TEST_ASSERT_EQUAL_INT32(months[i], ticks[i].month);
+        TEST_ASSERT_EQUAL_INT32(days[i], ticks[i].day);
+        const time_t at = static_cast<time_t>(ticks[i].at);
+        tm local{};
+        TEST_ASSERT_NOT_NULL(localtime_r(&at, &local));
+        TEST_ASSERT_EQUAL_INT32(days[i], local.tm_mday);
+    }
+}
+
+void test_year_ticks_every_second_month_inside_the_window() {
+    ChartPeriod::Window w = windowOf(kYear, nowAt(2026, 12, 28, 15), 0);
+    ChartPeriod::SpanTick ticks[ChartPeriod::kMaxSpanTicks];
+    uint8_t count = 0;
+    TEST_ASSERT_TRUE(ChartPeriod::yearWindowTicks(static_cast<int64_t>(w.start) + 43200,
+                                                  static_cast<int64_t>(w.end) - 43200, 7, ticks, count));
+    TEST_ASSERT_EQUAL_UINT8(6, count);
+    for (uint8_t i = 0; i < count; ++i) {
+        TEST_ASSERT_EQUAL_INT32(2026, ticks[i].year);
+        TEST_ASSERT_EQUAL_INT32(1 + 2 * i, ticks[i].month);
+    }
+    // Jun 16, 2025 - Jun 15, 2026: Jul, Sep, Nov, Jan, Mar, May.
+    w = windowOf(kYear, nowAt(2026, 6, 15, 15), 0);
+    TEST_ASSERT_TRUE(ChartPeriod::yearWindowTicks(static_cast<int64_t>(w.start) + 43200,
+                                                  static_cast<int64_t>(w.end) - 43200, 7, ticks, count));
+    TEST_ASSERT_EQUAL_UINT8(6, count);
+    const int years[] = {2025, 2025, 2025, 2026, 2026, 2026};
+    const int months[] = {7, 9, 11, 1, 3, 5};
+    for (uint8_t i = 0; i < count; ++i) {
+        TEST_ASSERT_EQUAL_INT32(years[i], ticks[i].year);
+        TEST_ASSERT_EQUAL_INT32(months[i], ticks[i].month);
+    }
+}
+
 
 namespace {
 
@@ -275,38 +404,75 @@ void test_span_ticks_reject_bad_input_and_format() {
     TEST_ASSERT_FALSE(ChartPeriod::formatSpanTick(day, text, 7)); // "2026-12" needs 8
 }
 
-void test_title_fills_both_tokens_in_either_order() {
+void test_template_fills_every_token_in_any_order() {
     char out[32];
-    TEST_ASSERT_TRUE(ChartPeriod::formatTitle("{month} {year}", "Oct", 2026, out, sizeof(out)));
+    const ChartPeriod::Token tokens[] = {{"{month}", "Oct"}, {"{year}", "2026"}};
+    TEST_ASSERT_TRUE(ChartPeriod::fillTemplate("{month} {year}", tokens, 2, out, sizeof(out)));
     TEST_ASSERT_EQUAL_STRING("Oct 2026", out);
-    TEST_ASSERT_TRUE(ChartPeriod::formatTitle("{year}年{month}", "10月", 2026, out, sizeof(out)));
-    TEST_ASSERT_EQUAL_STRING("2026年10月", out);
+    TEST_ASSERT_TRUE(ChartPeriod::fillTemplate("{year}年{month}", tokens, 2, out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("2026年Oct", out);
 }
 
-void test_title_rejects_bad_templates_and_short_buffers() {
-    char out[8];
-    TEST_ASSERT_FALSE(ChartPeriod::formatTitle("{month}", "Oct", 2026, out, sizeof(out)));
-    TEST_ASSERT_FALSE(ChartPeriod::formatTitle("{year} {year} {month}", "Oct", 2026, out, sizeof(out)));
-    TEST_ASSERT_FALSE(ChartPeriod::formatTitle("{month} {year}", "October", 2026, out, sizeof(out)));
-    TEST_ASSERT_TRUE(ChartPeriod::formatTitle("{month} {year}", "Oct", 2026, out, 9));
+void test_template_rejects_bad_templates_and_short_buffers() {
+    char out[9];
+    const ChartPeriod::Token tokens[] = {{"{month}", "Oct"}, {"{year}", "2026"}};
+    TEST_ASSERT_FALSE(ChartPeriod::fillTemplate("{month}", tokens, 2, out, sizeof(out)));
+    TEST_ASSERT_FALSE(ChartPeriod::fillTemplate("{year} {year} {month}", tokens, 2, out, sizeof(out)));
+    TEST_ASSERT_FALSE(ChartPeriod::fillTemplate("{month} {year}", tokens, 2, out, 8));
+    TEST_ASSERT_TRUE(ChartPeriod::fillTemplate("{month} {year}", tokens, 2, out, 9));
+}
+
+void test_window_titles_in_three_languages() {
+    const time_t now = nowAt(2026, 12, 28, 15);
+    const ChartPeriod::Window month = windowOf(kMonth, now, 0);
+    const ChartPeriod::Window year = windowOf(kYear, now, 0);
+    char out[48];
+    TEST_ASSERT_TRUE(ChartPeriod::formatWindowTitle(kMonth, month, "{month} {day}", "{month} {year}", &englishShort,
+                                                    out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("Nov 29 \u2013 Dec 28", out);
+    TEST_ASSERT_TRUE(ChartPeriod::formatWindowTitle(kYear, year, "{month} {day}", "{month} {year}", &englishShort,
+                                                    out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("Dec 2025 \u2013 Dec 2026", out);
+    TEST_ASSERT_TRUE(ChartPeriod::formatWindowTitle(kMonth, month, "{day}. {month}", "{month} {year}", &germanShort,
+                                                    out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("29. Nov \u2013 28. Dez", out);
+    TEST_ASSERT_TRUE(ChartPeriod::formatWindowTitle(kMonth, month, "{month}{day}日", "{year}年{month}", &japaneseShort,
+                                                    out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("11月29日 \u2013 12月28日", out);
+    TEST_ASSERT_TRUE(ChartPeriod::formatWindowTitle(kYear, year, "{month}{day}日", "{year}年{month}", &japaneseShort,
+                                                    out, sizeof(out)));
+    TEST_ASSERT_EQUAL_STRING("2025年12月 \u2013 2026年12月", out);
+    // Too small, a bad template, a bad day key.
+    TEST_ASSERT_FALSE(ChartPeriod::formatWindowTitle(kMonth, month, "{month} {day}", "{month} {year}", &englishShort,
+                                                     out, 10));
+    TEST_ASSERT_FALSE(ChartPeriod::formatWindowTitle(kMonth, month, "{month}", "{month} {year}", &englishShort, out,
+                                                     sizeof(out)));
+    ChartPeriod::Window bad = month;
+    bad.first_day = 20261131U;
+    TEST_ASSERT_FALSE(ChartPeriod::formatWindowTitle(kMonth, bad, "{month} {day}", "{month} {year}", &englishShort,
+                                                     out, sizeof(out)));
 }
 
 int main(int, char **) {
     UNITY_BEGIN();
-    RUN_TEST(test_month_index_round_trips);
     RUN_TEST(test_arrows_stop_at_oldest_and_current);
     RUN_TEST(test_navigator_clamps_and_handles_one_period);
-    RUN_TEST(test_local_month_bounds_follow_the_zone);
-    RUN_TEST(test_local_year_bounds);
-    RUN_TEST(test_period_at_time_uses_local_zone);
-    RUN_TEST(test_period_needs_trusted_time);
-    RUN_TEST(test_year_ticks_name_every_second_month_at_its_middle);
-    RUN_TEST(test_year_ticks_hold_in_a_leap_year_and_other_zone);
+    RUN_TEST(test_month_window_is_the_last_30_days_ending_today);
+    RUN_TEST(test_month_window_crossing_daylight_saving_keeps_whole_local_days);
+    RUN_TEST(test_year_window_is_the_last_12_months_by_date);
+    RUN_TEST(test_year_window_on_the_29th_of_february);
+    RUN_TEST(test_windows_need_a_trusted_clock_and_a_past_period);
+    RUN_TEST(test_oldest_period_is_the_window_holding_the_first_day);
+    RUN_TEST(test_oldest_window_starts_before_the_first_record);
+    RUN_TEST(test_month_ticks_every_fifth_day_ending_today);
+    RUN_TEST(test_month_ticks_across_daylight_saving_name_their_days);
+    RUN_TEST(test_year_ticks_every_second_month_inside_the_window);
     RUN_TEST(test_span_ticks_13_months_name_every_second_month);
     RUN_TEST(test_span_ticks_pick_the_shortest_step_that_fits);
     RUN_TEST(test_span_ticks_hold_for_many_spans_and_zones);
     RUN_TEST(test_span_ticks_reject_bad_input_and_format);
-    RUN_TEST(test_title_fills_both_tokens_in_either_order);
-    RUN_TEST(test_title_rejects_bad_templates_and_short_buffers);
+    RUN_TEST(test_template_fills_every_token_in_any_order);
+    RUN_TEST(test_template_rejects_bad_templates_and_short_buffers);
+    RUN_TEST(test_window_titles_in_three_languages);
     return UNITY_END();
 }

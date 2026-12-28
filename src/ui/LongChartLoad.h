@@ -52,18 +52,24 @@ struct Metric {
 // The view's name for the log and the web ("month", "year", "lifetime").
 const char *name(Range range);
 
-// Month and Year show one calendar period at a time, stepped with ‹ ›;
-// Lifetime has a single period, 0: everything recorded.
+// Month and Year show one rolling window at a time (the last 30 days, the
+// last 12 months), stepped a whole window with ‹ ›; Lifetime has a single
+// period, 0: everything recorded.
 bool hasPeriods(Range range);
 
-// The periods that can be shown, at `now`: back to the period of the first
-// record (the current one alone before any), forward to the current one.
-// `first` is the UTC start of the oldest record (`now` before any) for
-// Lifetime, and 0 for the others. False when the clock is not set.
+// The periods that can be shown, at `now`: back to the window holding the
+// first record's day (the current one alone before any), forward to the
+// current one, 0 (ChartPeriod). `first` is the UTC start of the oldest record
+// (`now` before any) for Lifetime, and 0 for the others. False when the clock
+// is not set or the history's first day is not a date (logged).
 bool navigator(Range range, const LongHistory &history, time_t now, ChartPeriod::Navigator &nav, uint32_t &first);
 
-// [start, end) and slot sizes of period `period` of a view (a month index or
-// a year, ChartPeriod; Lifetime: from `first` to `now`), false without one.
+// The days and [start, end) of window `period` of Month or Year at `now`
+// (ChartPeriod::rollingWindow); false for Lifetime or without one.
+bool window(Range range, int32_t period, time_t now, ChartPeriod::Window &out);
+
+// [start, end) and slot sizes of period `period` of a view at `now` (Month,
+// Year: its rolling window; Lifetime: from `first` to `now`), false without one.
 bool layout(Range range, int32_t period, uint32_t first, time_t now, LongChartSeries::Layout &out);
 
 // One period of a view, laid out by layout(). Month: a line of one point per

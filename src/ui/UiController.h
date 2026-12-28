@@ -363,8 +363,8 @@ private:
     static bool long_range_of(TempGraphRange graph_range, LongRange &range);
     enum class PeriodChartStatus : uint8_t { Ready, ClockNotSet, HistoryOff, NoCard, Unreadable, Busy };
     // What the time labels under the chart show: clock times back from the
-    // newest five-minute entry, or the day of the month / the month / the
-    // year and month across [first, last].
+    // newest five-minute entry, or the day of the month (every fifth day) /
+    // every second month / the calendar periods across [first, last].
     struct ChartAxis {
         enum class Kind : uint8_t { Recent, Days, Months, YearMonths };
         Kind kind = Kind::Recent;
@@ -375,7 +375,7 @@ private:
     // The period on show for one long range and how far ‹ › may go.
     struct PeriodNav {
         ChartPeriod::Navigator nav{};
-        bool valid = false; // false until the clock gave a local period
+        bool valid = false; // false until the clock gave a local date
         uint32_t first = 0; // Lifetime: UTC start of the oldest record
     };
     bool long_ranges_enabled() const;
@@ -472,9 +472,8 @@ private:
     void sync_long_range_buttons();
     void sync_chart_period_header();
     void update_long_range_texts();
-    bool format_period_tick(int64_t epoch, char *buf, size_t len) const;
-    // The Year and Lifetime charts' time labels: each calendar period's
-    // middle and name (ChartPeriod), at most label_count of them.
+    // The Month, Year and Lifetime charts' time labels: each calendar
+    // period's middle and name (ChartPeriod), at most label_count of them.
     static constexpr size_t kCalendarTickTextLen = 24;
     bool fill_calendar_ticks(uint8_t label_count,
                              int64_t (&at)[ChartPeriod::kMaxSpanTicks],
@@ -1433,6 +1432,9 @@ private:
         int metric = -1;
         uint8_t source = 0;
         int32_t period = 0;
+        // A window follows today, so the same period covers other days after
+        // midnight: the cache holds for one start only.
+        uint32_t start = 0;
         uint32_t hour = 0;
         LongChartSeries::Grid line_grid{};
         LongChartSeries::Grid band_grid{};

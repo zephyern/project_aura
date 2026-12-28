@@ -51,16 +51,19 @@ ParseResult parseRequest(const String &range, const String &metric, const String
     if (period == "latest") {
         result.request.latest = true;
     } else {
-        bool digits = period.length() > 0 && period.length() <= 9;
-        for (size_t i = 0; digits && i < period.length(); ++i) digits = period[i] >= '0' && period[i] <= '9';
+        // "0" or a minus sign and digits: the periods are 0 and below.
+        const bool negative = period.length() > 1 && period[0] == '-';
+        const size_t digits_from = negative ? 1U : 0U;
+        bool digits = period.length() > digits_from && period.length() <= digits_from + 9U;
+        for (size_t i = digits_from; digits && i < period.length(); ++i) digits = period[i] >= '0' && period[i] <= '9';
         if (!digits) {
-            result.error = "Invalid period (a month index, a year or latest)";
+            result.error = "Invalid period (0, -1, -2, ... or latest)";
             return result;
         }
         errno = 0;
         const long parsed = strtol(period.c_str(), nullptr, 10);
         if (errno == ERANGE) {
-            result.error = "Invalid period (a month index, a year or latest)";
+            result.error = "Invalid period (0, -1, -2, ... or latest)";
             return result;
         }
         result.request.period = static_cast<int32_t>(parsed);
@@ -90,13 +93,13 @@ Failure clockNotSet() { return Failure{503, "clock_not_set", deviceText(UiString
 Failure noSuchPeriod(LongChartLoad::Range range) {
     switch (range) {
         case LongChartLoad::Range::Year:
-            return Failure{400, "no_period", "No such year in the long-term history"};
+            return Failure{400, "no_period", "No such 12-month window in the long-term history"};
         case LongChartLoad::Range::Lifetime:
             return Failure{400, "no_period", "The Lifetime chart has one period: 0 or latest"};
         case LongChartLoad::Range::Month:
             break;
     }
-    return Failure{400, "no_period", "No such month in the long-term history"};
+    return Failure{400, "no_period", "No such 30-day window in the long-term history"};
 }
 
 void fillFailureJson(ArduinoJson::JsonObject root, const Failure &failure, const Periods *periods) {
@@ -108,23 +111,16 @@ void fillFailureJson(ArduinoJson::JsonObject root, const Failure &failure, const
 
 void fillChartJson(ArduinoJson::JsonObject root, LongChartLoad::Range range,
                    const char *metric_key, const char *unit, float scale, int32_t period,
-                   const Periods &periods, const LongChartLoad::Chart &chart) {
+                   const ChartPeriod::Window *window, const Periods &periods, const LongChartLoad::Chart &chart) {
     root["success"] = true;
     root["status"] = "ok";
     root["range"] = LongChartLoad::name(range);
     root["metric"] = metric_key;
     root["unit"] = unit;
     root["period"] = period;
-    switch (range) {
-        case LongChartLoad::Range::Month:
-            root["year"] = ChartPeriod::monthYear(period);
-            root["month"] = ChartPeriod::monthOfYear(period);
-            break;
-        case LongChartLoad::Range::Year:
-            root["year"] = period;
-            break;
-        case LongChartLoad::Range::Lifetime:
-            break; // one period, from the oldest record to now
+    if (window) {
+        root["first_day"] = window->first_day;
+        root["last_day"] = window->last_day;
     }
     fillPeriods(root, periods);
 

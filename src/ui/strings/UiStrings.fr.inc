@@ -433,3 +433,4 @@
     "L'historique est occupé. Réessayez dans un instant.",
     "Erreur carte SD – historique %s–%s perdu",
     "Fichier d'historique ancien format, non lu : %s",
+    "{day} {month}",

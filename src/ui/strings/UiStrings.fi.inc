@@ -441,3 +441,4 @@
     "Historia on varattu. Yritä hetken päästä uudelleen.",
     "SD-korttivirhe – historia %s–%s menetetty",
     "Vanhan muodon historiatiedosto, ei luettu: %s",
+    "{day}. {month}",

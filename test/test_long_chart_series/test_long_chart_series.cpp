@@ -3,6 +3,7 @@
 
 #include <unity.h>
 
+#include <initializer_list>
 #include <math.h>
 #include <stdlib.h>
 #include <time.h>
@@ -112,34 +113,65 @@ void test_other_gas_sensor_is_left_out() {
     TEST_ASSERT_TRUE(s[1].valid);
 }
 
+namespace {
+
+time_t localNoon(int y, int m, int d) {
+    tm t{};
+    t.tm_year = y - 1900;
+    t.tm_mon = m - 1;
+    t.tm_mday = d;
+    t.tm_hour = 12;
+    t.tm_isdst = -1;
+    return mktime(&t);
+}
+
+// The rolling Month window ending on y-m-d (ChartPeriod).
+ChartPeriod::Window monthWindowEnding(int y, int m, int d) {
+    ChartPeriod::Window w;
+    TEST_ASSERT_TRUE(ChartPeriod::rollingWindow(ChartPeriod::Rolling::Month, localNoon(y, m, d), 0, w));
+    return w;
+}
+
+// Local midnight after day `day` (1-based) of the window starting on day key `first_day`.
+uint32_t midnightAfterDay(uint32_t first_day, int day) {
+    tm local{};
+    local.tm_year = static_cast<int>(first_day / 10000U) - 1900;
+    local.tm_mon = static_cast<int>((first_day / 100U) % 100U) - 1;
+    local.tm_mday = static_cast<int>(first_day % 100U) + day;
+    local.tm_isdst = -1;
+    return static_cast<uint32_t>(mktime(&local));
+}
+
+} // namespace
+
 // The Month layout: a three-hour line over a band of one 24-hour slot per
-// local day, both anchored at local midnight on the 1st.
+// local day, both anchored at local midnight on the window's first day.
 void test_month_layout_has_three_hour_line_and_one_day_band_slots() {
     TEST_ASSERT_EQUAL_UINT32(3 * kHour, LongChartSeries::kMonthLineSlotSeconds);
     TEST_ASSERT_EQUAL_UINT32(24 * kHour, LongChartSeries::kMonthBandSlotSeconds);
     setenv("TZ", "EST5EDT,M3.2.0,M11.1.0", 1);
     tzset();
-    uint32_t start = 0;
-    uint32_t end = 0;
-    TEST_ASSERT_TRUE(ChartPeriod::localMonthBounds(ChartPeriod::monthIndex(2026, 10), start, end));
-    TEST_ASSERT_EQUAL_UINT32(31 * 24 * kHour, end - start);
-    TEST_ASSERT_EQUAL_UINT32(248, LongChartSeries::slotsCovering(start, end, LongChartSeries::kMonthLineSlotSeconds));
-    TEST_ASSERT_EQUAL_UINT32(31, LongChartSeries::slotsCovering(start, end, LongChartSeries::kMonthBandSlotSeconds));
+    const ChartPeriod::Window w = monthWindowEnding(2026, 12, 28);
+    const uint32_t start = w.start;
+    const uint32_t end = w.end;
+    TEST_ASSERT_EQUAL_UINT32(30 * 24 * kHour, end - start);
+    TEST_ASSERT_EQUAL_UINT32(240, LongChartSeries::slotsCovering(start, end, LongChartSeries::kMonthLineSlotSeconds));
+    TEST_ASSERT_EQUAL_UINT32(30, LongChartSeries::slotsCovering(start, end, LongChartSeries::kMonthBandSlotSeconds));
 }
 
 // Daylight saving days are 23 and 25 hours long, but a daily record goes to
-// the slot holding its middle: in March (spring forward) and November (fall
-// back) every local day of the month lands in its own one-day band slot.
+// the slot holding its middle: in a window holding March 8 (spring forward)
+// or November 1 (fall back) every local day lands in its own one-day band slot.
 void test_month_band_gives_every_local_day_its_own_slot_across_dst() {
     setenv("TZ", "EST5EDT,M3.2.0,M11.1.0", 1);
     tzset();
-    const int32_t months[] = {3, 11};
-    const uint32_t days_in_month[] = {31, 30};
-    const uint32_t band_slots[] = {31, 31}; // 743 hours; 721 hours (one empty last slot)
+    // Feb 19 - Mar 20 and Oct 17 - Nov 15, 2026.
+    const ChartPeriod::Window windows[] = {monthWindowEnding(2026, 3, 20), monthWindowEnding(2026, 11, 15)};
+    const uint32_t days_in_month[] = {30, 30};
+    const uint32_t band_slots[] = {30, 31}; // 719 hours; 721 hours (one empty last slot)
     for (size_t m = 0; m < 2; ++m) {
-        uint32_t start = 0;
-        uint32_t end = 0;
-        TEST_ASSERT_TRUE(ChartPeriod::localMonthBounds(ChartPeriod::monthIndex(2026, months[m]), start, end));
+        const uint32_t start = windows[m].start;
+        const uint32_t end = windows[m].end;
         const uint32_t slots = LongChartSeries::slotsCovering(start, end, LongChartSeries::kMonthBandSlotSeconds);
         TEST_ASSERT_EQUAL_UINT32(band_slots[m], slots);
         Grid g;
@@ -152,12 +184,7 @@ void test_month_band_gives_every_local_day_its_own_slot_across_dst() {
         std::vector<uint32_t> day_starts;
         for (uint32_t day = 1; day <= days_in_month[m]; ++day) {
             day_starts.push_back(day_start);
-            tm local{};
-            local.tm_year = 2026 - 1900;
-            local.tm_mon = months[m] - 1;
-            local.tm_mday = static_cast<int>(day) + 1; // midnight after this day
-            local.tm_isdst = -1;
-            const uint32_t day_end = static_cast<uint32_t>(mktime(&local));
+            const uint32_t day_end = midnightAfterDay(windows[m].first_day, static_cast<int>(day));
             TEST_ASSERT_EQUAL(static_cast<int>(AddResult::Added),
                               static_cast<int>(b.add(day_start, day_end, aggregate(day, 1, day, day))));
             day_start = day_end;
@@ -271,16 +298,16 @@ void collectRect(const ChartBand::Rect &rect, void *context) {
 // Hourly and daily records made from the same readings, as the device makes
 // them: every 3-hour line point lies inside its day's step, both in value and
 // in the pixels ChartBand fills, and the band reaches the edges of the chart.
-// October has no clock change; in November the grid's 3-hour slots run an
-// hour off local midnight after the change, so a slot holding hours of two
+// Sep 21 - Oct 20 has no clock change; in Oct 17 - Nov 15 the grid's 3-hour
+// slots run an hour off local midnight after the fall back, so a slot holding hours of two
 // days is checked against neither (its mean mixes two days).
 void test_month_line_points_sit_inside_their_days_band() {
     setenv("TZ", "EST5EDT,M3.2.0,M11.1.0", 1);
     tzset();
-    for (int32_t month : {10, 11}) {
-        uint32_t start = 0;
-        uint32_t end = 0;
-        TEST_ASSERT_TRUE(ChartPeriod::localMonthBounds(ChartPeriod::monthIndex(2026, month), start, end));
+    // Sep 21 - Oct 20 and Oct 17 - Nov 15 (the fall back), 2026.
+    for (const ChartPeriod::Window &w : {monthWindowEnding(2026, 10, 20), monthWindowEnding(2026, 11, 15)}) {
+        const uint32_t start = w.start;
+        const uint32_t end = w.end;
         const uint32_t line_slot = LongChartSeries::kMonthLineSlotSeconds;
         const uint32_t band_slot = LongChartSeries::kMonthBandSlotSeconds;
         const Grid line_grid{start, line_slot, LongChartSeries::slotsCovering(start, end, line_slot)};
@@ -295,12 +322,7 @@ void test_month_line_points_sit_inside_their_days_band() {
         }
         uint32_t day_start = start;
         for (int day = 1; day_start < end; ++day) {
-            tm local{};
-            local.tm_year = 2026 - 1900;
-            local.tm_mon = month - 1;
-            local.tm_mday = day + 1;
-            local.tm_isdst = -1;
-            const uint32_t day_end = static_cast<uint32_t>(mktime(&local));
+            const uint32_t day_end = midnightAfterDay(w.first_day, day);
             TEST_ASSERT_EQUAL(static_cast<int>(AddResult::Added),
                               static_cast<int>(band.add(day_start, day_end, readingsBetween(day_start, day_end))));
             day_start = day_end;
@@ -338,9 +360,9 @@ void test_month_line_points_sit_inside_their_days_band() {
             if (r.x2 > right) right = r.x2;
         }
         TEST_ASSERT_EQUAL_INT32(frame.x0, left);
-        // The band runs to the right edge, except where the month's last 3-hour
-        // slot is partial (November, 721 hours): its point sits past midnight
-        // at the month's end, and the band stops at that midnight.
+        // The band runs to the right edge, except where the window's last 3-hour
+        // slot is partial (across the fall back, 721 hours): its point sits past
+        // midnight at the window's end, and the band stops at that midnight.
         if (static_cast<int64_t>(end) >= frame.pos_last) {
             TEST_ASSERT_EQUAL_INT32(frame.x0 + frame.width, right);
         } else {
@@ -368,8 +390,9 @@ void test_month_line_points_sit_inside_their_days_band() {
             TEST_ASSERT_TRUE_MESSAGE(inside, "a 3-hour line point is outside its day's band");
             ++checked;
         }
-        // October: all 248 points; November: all but the slots astride midnight.
-        TEST_ASSERT_TRUE(checked >= (month == 10 ? 248U : 200U));
+        // Without a daylight saving change: all 240 points; across the fall
+        // back: all but the slots astride midnight.
+        TEST_ASSERT_TRUE(checked >= (w.last_day == 20261020U ? 240U : 200U));
     }
 }
 
@@ -433,14 +456,17 @@ void test_feed_hands_records_only_to_the_builders_it_names() {
 }
 
 // The Year view puts each local day (23, 24 or 25 hours) on a 24-hour slot of
-// a grid anchored at local midnight on January 1st: every day of a year with
-// both daylight saving changes lands in its own slot.
+// a grid anchored at local midnight on the window's first day: every day of
+// a 12-month window with both daylight saving changes lands in its own slot
+// (the window ending Dec 31, 2026 starts Jan 1).
 void test_year_days_each_get_their_own_day_slot() {
     setenv("TZ", "EST5EDT,M3.2.0,M11.1.0", 1);
     tzset();
-    uint32_t start = 0;
-    uint32_t end = 0;
-    TEST_ASSERT_TRUE(ChartPeriod::localYearBounds(2026, start, end));
+    ChartPeriod::Window w;
+    TEST_ASSERT_TRUE(ChartPeriod::rollingWindow(ChartPeriod::Rolling::Year, localNoon(2026, 12, 31), 0, w));
+    TEST_ASSERT_EQUAL_UINT32(20260101U, w.first_day);
+    const uint32_t start = w.start;
+    const uint32_t end = w.end;
     constexpr uint32_t kDay = 24 * kHour;
     const uint32_t slots = LongChartSeries::slotsCovering(start, end, kDay);
     TEST_ASSERT_EQUAL_UINT32(365, slots);

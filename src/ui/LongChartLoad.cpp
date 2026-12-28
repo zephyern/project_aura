@@ -18,27 +18,24 @@ constexpr const char *kTag = "Charts";
 // shift of one hour cannot move out of its 24-hour slot.
 constexpr uint32_t kYearSlotSeconds = 24U * HourlySummary::kHourSeconds;
 
-int32_t yearOfDayKey(uint32_t day_key) { return ChartPeriod::yearOfDayKey(day_key); }
-int32_t monthOfDayKey(uint32_t day_key) { return ChartPeriod::monthIndexOfDayKey(day_key); }
-// Lifetime has a single period, 0, once the clock is trusted.
-bool lifetimeAt(time_t epoch, int32_t &period) {
-    int32_t year = 0;
-    if (!ChartPeriod::localYearAt(epoch, year)) return false;
-    period = 0;
+bool rollingLayout(ChartPeriod::Rolling kind, int32_t period, time_t now, LongChartSeries::Layout &out) {
+    ChartPeriod::Window window;
+    if (!ChartPeriod::rollingWindow(kind, now, period, window)) return false;
+    out.start = window.start;
+    out.end = window.end;
     return true;
 }
-int32_t lifetimeOfDayKey(uint32_t) { return 0; }
 
-bool monthLayout(int32_t month_index, uint32_t, time_t, LongChartSeries::Layout &out) {
+bool monthLayout(int32_t period, uint32_t, time_t now, LongChartSeries::Layout &out) {
     out.line_slot_seconds = LongChartSeries::kMonthLineSlotSeconds;
     out.band_slot_seconds = LongChartSeries::kMonthBandSlotSeconds;
-    return ChartPeriod::localMonthBounds(month_index, out.start, out.end);
+    return rollingLayout(ChartPeriod::Rolling::Month, period, now, out);
 }
 
-bool yearLayout(int32_t year, uint32_t, time_t, LongChartSeries::Layout &out) {
+bool yearLayout(int32_t period, uint32_t, time_t now, LongChartSeries::Layout &out) {
     out.line_slot_seconds = kYearSlotSeconds;
     out.band_slot_seconds = kYearSlotSeconds;
-    return ChartPeriod::localYearBounds(year, out.start, out.end);
+    return rollingLayout(ChartPeriod::Rolling::Year, period, now, out);
 }
 
 bool lifetimeLayout(int32_t, uint32_t first, time_t now, LongChartSeries::Layout &out) {
@@ -80,16 +77,19 @@ struct Spec {
     ReadFn read;
     // The band's own read (Month: the daily records), or nullptr.
     ReadFn band_read;
-    bool (*period_at)(time_t epoch, int32_t &period);
-    int32_t (*period_of_day)(uint32_t day_key);
-    bool has_periods;
+    // The rolling window of Month and Year; nullptr for Lifetime, which has
+    // a single period (hasPeriods).
+    const ChartPeriod::Rolling *rolling;
 };
+
+constexpr ChartPeriod::Rolling kMonthWindow = ChartPeriod::Rolling::Month;
+constexpr ChartPeriod::Rolling kYearWindow = ChartPeriod::Rolling::Year;
 
 // Indexed by Range.
 const Spec kSpecs[kRangeCount] = {
-    {"month", &monthLayout, &readHourly, &readDaily, &ChartPeriod::localMonthIndexAt, &monthOfDayKey, true},
-    {"year", &yearLayout, &readDaily, nullptr, &ChartPeriod::localYearAt, &yearOfDayKey, true},
-    {"lifetime", &lifetimeLayout, &readWeekly, nullptr, &lifetimeAt, &lifetimeOfDayKey, false},
+    {"month", &monthLayout, &readHourly, &readDaily, &kMonthWindow},
+    {"year", &yearLayout, &readDaily, nullptr, &kYearWindow},
+    {"lifetime", &lifetimeLayout, &readWeekly, nullptr, nullptr},
 };
 
 const Spec &specOf(Range range) { return kSpecs[static_cast<size_t>(range)]; }
@@ -98,25 +98,33 @@ const Spec &specOf(Range range) { return kSpecs[static_cast<size_t>(range)]; }
 
 const char *name(Range range) { return specOf(range).name; }
 
-bool hasPeriods(Range range) { return specOf(range).has_periods; }
+bool hasPeriods(Range range) { return specOf(range).rolling != nullptr; }
 
 bool navigator(Range range, const LongHistory &history, time_t now, ChartPeriod::Navigator &nav, uint32_t &first) {
     const Spec &spec = specOf(range);
-    int32_t now_period = 0;
-    if (!spec.period_at(now, now_period)) return false;
+    if (!ChartPeriod::clockTrusted(now)) return false;
     first = 0;
-    if (!spec.has_periods) {
+    if (!spec.rolling) {
         // No periods: the chart runs from the oldest record (or from now
         // when nothing is recorded yet) to the present.
         uint32_t start = 0;
         first = history.firstRecordStart(start) ? start : static_cast<uint32_t>(now);
-        nav = ChartPeriod::make(now_period, now_period, now_period);
+        nav = ChartPeriod::make(0, 0, 0);
         return true;
     }
+    int32_t oldest = 0;
     uint32_t first_day = 0;
-    const int32_t oldest = history.firstDayKey(first_day) ? spec.period_of_day(first_day) : now_period;
-    nav = ChartPeriod::make(oldest, now_period, now_period);
+    if (history.firstDayKey(first_day) && !ChartPeriod::oldestPeriod(*spec.rolling, now, first_day, oldest)) {
+        LOGE(kTag, "first day %lu of the history is not a date", static_cast<unsigned long>(first_day));
+        return false;
+    }
+    nav = ChartPeriod::make(oldest, 0, 0);
     return true;
+}
+
+bool window(Range range, int32_t period, time_t now, ChartPeriod::Window &out) {
+    const Spec &spec = specOf(range);
+    return spec.rolling && ChartPeriod::rollingWindow(*spec.rolling, now, period, out);
 }
 
 bool layout(Range range, int32_t period, uint32_t first, time_t now, LongChartSeries::Layout &out) {
