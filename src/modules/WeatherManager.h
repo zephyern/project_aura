@@ -18,16 +18,20 @@
 // directly with a fake GET.
 class WeatherManager {
 public:
-    // Fetches `url`. Returns false when no HTTP status arrived (no Wi-Fi,
-    // DNS, TLS, timeout). `truncated` is set when the body did not fit `cap`.
-    using HttpGet = bool (*)(const char *url, int &http_status, char *body, size_t cap, size_t &len,
-                             bool &truncated);
+    // Fetches `url`. Returns Ok when an HTTP status arrived (any status),
+    // otherwise why none did — a transport failure (WeatherApi::isTransportFailure),
+    // or ServiceError for a call it cannot make — with the reason in words in
+    // `detail`. The status is shown as returned.
+    // `truncated` is set when the body did not fit `cap`.
+    using HttpGet = WeatherApi::Status (*)(const char *url, int &http_status, char *body, size_t cap,
+                                           size_t &len, bool &truncated, WeatherApi::Detail &detail);
 
     struct Snapshot {
         WeatherApi::Status status = WeatherApi::Status::Off;
         float temp_c = 0.0f;  // valid only when status == Ok
         time_t dt = 0;        // OWM measurement time of that reading
         uint32_t seq = 0;     // bumps on every new result, for "changed" checks
+        WeatherApi::Detail detail;  // why the last check failed, in words; empty otherwise
     };
 
     // Body buffers. A direct-geocoding answer carries every place's
@@ -51,13 +55,15 @@ public:
 
     // Web setup lookup with the saved key. KeyRejected/ServiceError/... as for
     // a check; NotSetUp when no key is saved. `zip` picks geo/1.0/zip.
-    WeatherApi::Status geocode(bool zip, const char *query, const char *country, WeatherApi::Matches &out);
+    // `detail` gets the failed request's reason in words (empty otherwise).
+    WeatherApi::Status geocode(bool zip, const char *query, const char *country, WeatherApi::Matches &out,
+                               WeatherApi::Detail &detail);
 
     // Test seams.
     uint32_t nextDueMsForTest() const { return next_due_ms_; }
 
 private:
-    WeatherApi::Status fetchCurrent(WeatherApi::Reading &reading);
+    WeatherApi::Status fetchCurrent(WeatherApi::Reading &reading, bool time_trusted, WeatherApi::Detail &detail);
 
     mutable std::mutex mutex_;
     HttpGet get_ = nullptr;

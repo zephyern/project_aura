@@ -22,6 +22,9 @@ constexpr size_t kMaxCountryLen = 2;  // ISO 3166 alpha-2
 constexpr size_t kMaxLabelLen = 96;
 constexpr size_t kMaxMatches = 5;     // OWM direct geocoding returns at most 5
 constexpr size_t kUrlCap = 384;
+// A failed request's own reason in words (error names, codes, free memory),
+// for the log and the web page. Never holds the URL or the key.
+constexpr size_t kDetailCap = 192;
 
 // Why a weather check produced no reading. Each one is shown at once on the
 // card (no grace period, Daniel Nov 10 08:20) and leaves a gap in the chart.
@@ -30,7 +33,13 @@ enum class Status : uint8_t {
     Off,           // the weather setting is off
     NotSetUp,      // on, but no key or no confirmed location
     Waiting,       // on and set up, first check not done yet
-    NoNetwork,     // Wi-Fi down, DNS/TLS/connect failure or timeout
+    NoWifi,        // Wi-Fi not connected: no request was made
+    DnsFailed,     // the weather server's name did not resolve
+    ConnectFailed, // no TCP connection to the weather server (or no socket for one)
+    Timeout,       // the connection or the TLS handshake took too long
+    TlsFailed,     // the TLS handshake or certificate check failed
+    NoMemory,      // the device ran out of memory for the request (often TLS buffers)
+    ConnectionLost,// connected, then the connection broke before a full answer
     KeyRejected,   // HTTP 401
     ServiceError,  // any other HTTP status
     BadJson,       // body is not JSON
@@ -39,8 +48,18 @@ enum class Status : uint8_t {
 
 const char *statusName(Status status);
 
-// HTTP outcome → Status. `transport_ok` is false when no HTTP status arrived.
-Status classifyHttp(bool transport_ok, int http_status);
+// True for the statuses that mean no HTTP answer arrived (NoWifi through
+// ConnectionLost).
+bool isTransportFailure(Status status);
+
+// Request outcome → Status. `transport` is Ok when an HTTP status arrived,
+// otherwise the transport failure the request reported (returned unchanged).
+Status classifyHttp(Status transport, int http_status);
+
+// Words for a failed request, filled by whoever saw the failure.
+struct Detail {
+    char text[kDetailCap] = {};
+};
 
 struct Reading {
     float temp_c = 0.0f;

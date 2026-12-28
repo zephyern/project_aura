@@ -68,7 +68,13 @@ const char *status_text(WeatherApi::Status status) {
         case WeatherApi::Status::Off: return "Off";
         case WeatherApi::Status::NotSetUp: return "Not set up";
         case WeatherApi::Status::Waiting: return "Waiting for the first reading";
-        case WeatherApi::Status::NoNetwork: return "No internet";
+        case WeatherApi::Status::NoWifi: return "No Wi-Fi connection";
+        case WeatherApi::Status::DnsFailed: return "Weather server name not found (DNS)";
+        case WeatherApi::Status::ConnectFailed: return "Can't connect to the weather server";
+        case WeatherApi::Status::Timeout: return "Weather server timed out";
+        case WeatherApi::Status::TlsFailed: return "Secure connection (TLS) failed";
+        case WeatherApi::Status::NoMemory: return "Out of memory for the request";
+        case WeatherApi::Status::ConnectionLost: return "Connection to the weather server dropped";
         case WeatherApi::Status::KeyRejected: return "Bad API key";
         case WeatherApi::Status::ServiceError:
         case WeatherApi::Status::BadJson:
@@ -91,6 +97,8 @@ void fill_settings(ArduinoJson::JsonObject root, const WebHandlerContext &contex
     const WeatherManager::Snapshot snap = context.weather->snapshot();
     root["status"] = WeatherApi::statusName(snap.status);
     root["status_text"] = status_text(snap.status);
+    // String(): `snap` is a local copy, so the document must own the text.
+    if (snap.detail.text[0] != '\0') root["detail"] = String(snap.detail.text);
     if (snap.status == WeatherApi::Status::Ok) {
         root["temp_c"] = snap.temp_c;
         root["dt"] = static_cast<long long>(snap.dt);
@@ -212,9 +220,12 @@ void handleGeocode(WebHandlerContext &context, bool ota_busy, const char *ota_bu
         return;
     }
     WeatherApi::Matches matches;
-    const WeatherApi::Status status = context.weather->geocode(zip, query, country, matches);
+    WeatherApi::Detail detail;
+    const WeatherApi::Status status = context.weather->geocode(zip, query, country, matches, detail);
     if (status != WeatherApi::Status::Ok) {
-        send_error(server, 502, status_text(status));
+        String message = status_text(status);
+        if (detail.text[0] != '\0') message += String(" (") + detail.text + ")";
+        send_error(server, 502, message.c_str());
         return;
     }
     ArduinoJson::JsonDocument doc;

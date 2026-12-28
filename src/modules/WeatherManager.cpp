@@ -3,6 +3,7 @@
 
 #include "modules/WeatherManager.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "core/Logger.h"
@@ -50,7 +51,8 @@ bool WeatherManager::due(uint32_t now_ms) {
     return true;
 }
 
-WeatherApi::Status WeatherManager::fetchCurrent(WeatherApi::Reading &reading) {
+WeatherApi::Status WeatherManager::fetchCurrent(WeatherApi::Reading &reading, bool time_trusted,
+                                                WeatherApi::Detail &detail) {
     HttpGet get = nullptr;
     char url[WeatherApi::kUrlCap];
     {
@@ -59,28 +61,38 @@ WeatherApi::Status WeatherManager::fetchCurrent(WeatherApi::Reading &reading) {
         if (!WeatherApi::currentUrl(lat_, lon_, api_key_.c_str(), url, sizeof(url))) {
             // Cannot happen with a validated key; refuse rather than send a cut URL.
             LOGE(kTag, "weather URL does not fit; check skipped");
+            snprintf(detail.text, sizeof(detail.text), "weather URL does not fit");
             return WeatherApi::Status::ServiceError;
         }
     }
     if (!get) {
         LOGE(kTag, "no HTTP client attached");
-        return WeatherApi::Status::NoNetwork;
+        snprintf(detail.text, sizeof(detail.text), "no HTTP client attached");
+        return WeatherApi::Status::ServiceError;
     }
     char *body = static_cast<char *>(malloc(kCurrentBodyCap));
     if (!body) {
         LOGE(kTag, "no memory for the weather response");
-        return WeatherApi::Status::ServiceError;
+        snprintf(detail.text, sizeof(detail.text), "no memory for the %u-byte response buffer",
+                 static_cast<unsigned>(kCurrentBodyCap));
+        return WeatherApi::Status::NoMemory;
     }
     int http_status = 0;
     size_t len = 0;
     bool truncated = false;
-    const bool transport_ok = get(url, http_status, body, kCurrentBodyCap, len, truncated);
-    WeatherApi::Status status = WeatherApi::classifyHttp(transport_ok, http_status);
+    const WeatherApi::Status transport = get(url, http_status, body, kCurrentBodyCap, len, truncated, detail);
+    WeatherApi::Status status = WeatherApi::classifyHttp(transport, http_status);
     if (status == WeatherApi::Status::Ok) {
         status = truncated ? WeatherApi::Status::BadJson : WeatherApi::parseCurrent(body, len, reading);
     }
     if (status != WeatherApi::Status::Ok) {
-        LOGW(kTag, "weather check failed: %s (HTTP %d)", WeatherApi::statusName(status), http_status);
+        if (WeatherApi::isTransportFailure(status)) {
+            // The clock state is logged because an unset clock is a common TLS suspect.
+            LOGW(kTag, "weather check failed: %s (clock %s; %s)", WeatherApi::statusName(status),
+                 time_trusted ? "set" : "not set", detail.text);
+        } else {
+            LOGW(kTag, "weather check failed: %s (HTTP %d)", WeatherApi::statusName(status), http_status);
+        }
     }
     free(body);
     return status;
@@ -97,7 +109,13 @@ void WeatherManager::check(uint32_t now_ms, time_t wall_now, bool time_trusted, 
         }
     }
     WeatherApi::Reading reading;
-    const WeatherApi::Status status = wifi_connected ? fetchCurrent(reading) : WeatherApi::Status::NoNetwork;
+    WeatherApi::Detail detail;
+    WeatherApi::Status status = WeatherApi::Status::NoWifi;
+    if (wifi_connected) {
+        status = fetchCurrent(reading, time_trusted, detail);
+    } else {
+        snprintf(detail.text, sizeof(detail.text), "Wi-Fi not connected; no request made");
+    }
 
     std::lock_guard<std::mutex> lock(mutex_);
     in_flight_ = false;
@@ -110,6 +128,7 @@ void WeatherManager::check(uint32_t now_ms, time_t wall_now, bool time_trusted, 
     snapshot_.status = status;
     snapshot_.temp_c = status == WeatherApi::Status::Ok ? reading.temp_c : 0.0f;
     snapshot_.dt = status == WeatherApi::Status::Ok ? reading.dt : 0;
+    snapshot_.detail = status == WeatherApi::Status::Ok ? WeatherApi::Detail{} : detail;
     ++snapshot_.seq;
     if (status == WeatherApi::Status::Ok) {
         // dt is logged on purpose: it shows how often the plan refreshes (docs/WEATHER.md).
@@ -124,8 +143,9 @@ WeatherManager::Snapshot WeatherManager::snapshot() const {
 }
 
 WeatherApi::Status WeatherManager::geocode(bool zip, const char *query, const char *country,
-                                           WeatherApi::Matches &out) {
+                                           WeatherApi::Matches &out, WeatherApi::Detail &detail) {
     out = WeatherApi::Matches{};
+    detail = WeatherApi::Detail{};
     HttpGet get = nullptr;
     char url[WeatherApi::kUrlCap];
     {
@@ -134,21 +154,30 @@ WeatherApi::Status WeatherManager::geocode(bool zip, const char *query, const ch
         get = get_;
         const bool built = zip ? WeatherApi::zipGeocodeUrl(query, country, api_key_.c_str(), url, sizeof(url))
                                : WeatherApi::directGeocodeUrl(query, country, api_key_.c_str(), url, sizeof(url));
-        if (!built) return WeatherApi::Status::ServiceError;
+        if (!built) {
+            snprintf(detail.text, sizeof(detail.text), "geocoding URL does not fit");
+            return WeatherApi::Status::ServiceError;
+        }
     }
-    if (!get) return WeatherApi::Status::NoNetwork;
+    if (!get) {
+        LOGE(kTag, "no HTTP client attached");
+        snprintf(detail.text, sizeof(detail.text), "no HTTP client attached");
+        return WeatherApi::Status::ServiceError;
+    }
     char *body = static_cast<char *>(malloc(kGeocodeBodyCap));
     if (!body) {
         LOGE(kTag, "no memory for the geocoding response");
-        return WeatherApi::Status::ServiceError;
+        snprintf(detail.text, sizeof(detail.text), "no memory for the %u-byte response buffer",
+                 static_cast<unsigned>(kGeocodeBodyCap));
+        return WeatherApi::Status::NoMemory;
     }
     int http_status = 0;
     size_t len = 0;
     bool truncated = false;
-    const bool transport_ok = get(url, http_status, body, kGeocodeBodyCap, len, truncated);
-    WeatherApi::Status status = WeatherApi::classifyHttp(transport_ok, http_status);
+    const WeatherApi::Status transport = get(url, http_status, body, kGeocodeBodyCap, len, truncated, detail);
+    WeatherApi::Status status = WeatherApi::classifyHttp(transport, http_status);
     // geo/1.0/zip answers 404 for an unknown code: that is "no match", not a fault.
-    if (zip && transport_ok && http_status == 404) {
+    if (zip && transport == WeatherApi::Status::Ok && http_status == 404) {
         status = WeatherApi::Status::Ok;
     } else if (status == WeatherApi::Status::Ok) {
         if (truncated) {
@@ -158,7 +187,11 @@ WeatherApi::Status WeatherManager::geocode(bool zip, const char *query, const ch
         }
     }
     if (status != WeatherApi::Status::Ok) {
-        LOGW(kTag, "geocoding failed: %s (HTTP %d)", WeatherApi::statusName(status), http_status);
+        if (WeatherApi::isTransportFailure(status)) {
+            LOGW(kTag, "geocoding failed: %s (%s)", WeatherApi::statusName(status), detail.text);
+        } else {
+            LOGW(kTag, "geocoding failed: %s (HTTP %d)", WeatherApi::statusName(status), http_status);
+        }
     }
     free(body);
     return status;

@@ -13,7 +13,8 @@ using WeatherApi::Status;
 namespace {
 
 struct Fake {
-    bool transport_ok = true;
+    Status transport = Status::Ok;
+    const char *detail = "";
     int http_status = 200;
     const char *body = "";
     bool truncated = false;
@@ -21,7 +22,8 @@ struct Fake {
     char last_url[WeatherApi::kUrlCap] = {};
 } fake;
 
-bool fakeGet(const char *url, int &http_status, char *body, size_t cap, size_t &len, bool &truncated) {
+Status fakeGet(const char *url, int &http_status, char *body, size_t cap, size_t &len, bool &truncated,
+               WeatherApi::Detail &detail) {
     ++fake.calls;
     snprintf(fake.last_url, sizeof(fake.last_url), "%s", url);
     http_status = fake.http_status;
@@ -30,7 +32,8 @@ bool fakeGet(const char *url, int &http_status, char *body, size_t cap, size_t &
     memcpy(body, fake.body, len);
     body[len] = '\0';
     truncated = fake.truncated;
-    return fake.transport_ok;
+    snprintf(detail.text, sizeof(detail.text), "%s", fake.detail);
+    return fake.transport;
 }
 
 const char *kGood = "{\"main\":{\"temp\":7.5},\"dt\":1794380400}";
@@ -107,16 +110,21 @@ void test_due_survives_millis_wrap() {
 }
 
 void test_each_failure_shows_at_once_and_drops_the_old_value() {
-    struct Case { bool transport; int http; const char *body; bool truncated; bool wifi; Status want; };
+    struct Case { Status transport; int http; const char *body; bool truncated; bool wifi; Status want; };
     const Case cases[] = {
-        {true, 200, kGood, false, false, Status::NoNetwork},
-        {false, 0, "", false, true, Status::NoNetwork},
-        {true, 401, "{\"cod\":401}", false, true, Status::KeyRejected},
-        {true, 500, "oops", false, true, Status::ServiceError},
-        {true, 429, "{}", false, true, Status::ServiceError},
-        {true, 200, "<html>", false, true, Status::BadJson},
-        {true, 200, kGood, true, true, Status::BadJson},
-        {true, 200, "{\"dt\":1}", false, true, Status::MissingField},
+        {Status::Ok, 200, kGood, false, false, Status::NoWifi},
+        {Status::DnsFailed, 0, "", false, true, Status::DnsFailed},
+        {Status::ConnectFailed, 0, "", false, true, Status::ConnectFailed},
+        {Status::Timeout, 0, "", false, true, Status::Timeout},
+        {Status::TlsFailed, 0, "", false, true, Status::TlsFailed},
+        {Status::NoMemory, 0, "", false, true, Status::NoMemory},
+        {Status::ConnectionLost, 200, "{\"ma", false, true, Status::ConnectionLost},
+        {Status::Ok, 401, "{\"cod\":401}", false, true, Status::KeyRejected},
+        {Status::Ok, 500, "oops", false, true, Status::ServiceError},
+        {Status::Ok, 429, "{}", false, true, Status::ServiceError},
+        {Status::Ok, 200, "<html>", false, true, Status::BadJson},
+        {Status::Ok, 200, kGood, true, true, Status::BadJson},
+        {Status::Ok, 200, "{\"dt\":1}", false, true, Status::MissingField},
     };
     for (const Case &c : cases) {
         WeatherManager m;
@@ -124,7 +132,7 @@ void test_each_failure_shows_at_once_and_drops_the_old_value() {
         TEST_ASSERT_TRUE(m.due(0));
         m.check(0, 0, false, true);
         TEST_ASSERT_EQUAL(Status::Ok, m.snapshot().status);
-        fake.transport_ok = c.transport;
+        fake.transport = c.transport;
         fake.http_status = c.http;
         fake.body = c.body;
         fake.truncated = c.truncated;
@@ -143,7 +151,39 @@ void test_no_wifi_makes_no_request() {
     TEST_ASSERT_TRUE(m.due(0));
     m.check(0, 0, false, false);
     TEST_ASSERT_EQUAL(0, fake.calls);
-    TEST_ASSERT_EQUAL(Status::NoNetwork, m.snapshot().status);
+    TEST_ASSERT_EQUAL(Status::NoWifi, m.snapshot().status);
+    TEST_ASSERT_EQUAL_STRING("Wi-Fi not connected; no request made", m.snapshot().detail.text);
+}
+
+void test_transport_failure_keeps_its_reason_and_logs_it() {
+    Logger::resetRecentForTest();
+    WeatherManager m;
+    ready(m);
+    TEST_ASSERT_TRUE(m.due(0));
+    m.check(0, 0, false, true);
+    TEST_ASSERT_EQUAL_STRING("", m.snapshot().detail.text);  // a good check carries no reason
+    fake.transport = Status::TlsFailed;
+    fake.detail = "connect ESP_ERR_HTTP_CONNECT; tls ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED mbedtls -0x008D";
+    TEST_ASSERT_TRUE(m.due(300000));
+    m.check(300000, 1794380401, true, true);
+    const WeatherManager::Snapshot s = m.snapshot();
+    TEST_ASSERT_EQUAL(Status::TlsFailed, s.status);
+    TEST_ASSERT_EQUAL_STRING(fake.detail, s.detail.text);
+    Logger::RecentEntry entries[16];
+    const size_t n = Logger::copyRecent(entries, 16);
+    bool logged = false;
+    for (size_t i = 0; i < n; ++i) {
+        logged = logged || (strstr(entries[i].message, "weather check failed: tls_failed") &&
+                            strstr(entries[i].message, "ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED") &&
+                            strstr(entries[i].message, "clock set"));
+    }
+    TEST_ASSERT_TRUE_MESSAGE(logged, "the failure, its reason and the clock state reach the log");
+    // The next good check clears the reason.
+    fake.transport = Status::Ok;
+    TEST_ASSERT_TRUE(m.due(600000));
+    m.check(600000, 1794380701, true, true);
+    TEST_ASSERT_EQUAL(Status::Ok, m.snapshot().status);
+    TEST_ASSERT_EQUAL_STRING("", m.snapshot().detail.text);
 }
 
 void test_settings_change_during_check_drops_that_result() {
@@ -175,22 +215,28 @@ void test_geocode_paths() {
     WeatherManager m;
     ready(m);
     WeatherApi::Matches out;
+    WeatherApi::Detail detail;
     fake.body = "[{\"name\":\"Denver\",\"lat\":39.74,\"lon\":-104.99,\"country\":\"US\",\"state\":\"Colorado\"}]";
-    TEST_ASSERT_EQUAL(Status::Ok, m.geocode(false, "Denver,CO", "US", out));
+    TEST_ASSERT_EQUAL(Status::Ok, m.geocode(false, "Denver,CO", "US", out, detail));
     TEST_ASSERT_EQUAL_UINT32(1, out.count);
     TEST_ASSERT_NOT_NULL(strstr(fake.last_url, "/geo/1.0/direct?q=Denver%2CCO%2CUS&limit=5"));
     fake.http_status = 404;
     fake.body = "{\"cod\":\"404\",\"message\":\"not found\"}";
-    TEST_ASSERT_EQUAL(Status::Ok, m.geocode(true, "00000", "US", out));
+    TEST_ASSERT_EQUAL(Status::Ok, m.geocode(true, "00000", "US", out, detail));
     TEST_ASSERT_EQUAL_UINT32(0, out.count);
     fake.http_status = 401;
-    TEST_ASSERT_EQUAL(Status::KeyRejected, m.geocode(true, "80202", "US", out));
+    TEST_ASSERT_EQUAL(Status::KeyRejected, m.geocode(true, "80202", "US", out, detail));
     fake.http_status = 404;  // 404 on direct geocoding is a service error
-    TEST_ASSERT_EQUAL(Status::ServiceError, m.geocode(false, "x", "US", out));
+    TEST_ASSERT_EQUAL(Status::ServiceError, m.geocode(false, "x", "US", out, detail));
+    fake.transport = Status::DnsFailed;  // a lookup that never reached the service keeps its reason
+    fake.detail = "connect ESP_ERR_HTTP_CONNECT; tls ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME";
+    TEST_ASSERT_EQUAL(Status::DnsFailed, m.geocode(false, "x", "US", out, detail));
+    TEST_ASSERT_EQUAL_STRING(fake.detail, detail.text);
+    fake.transport = Status::Ok;
     WeatherManager nokey;
     nokey.setHttpGet(fakeGet);
     nokey.configure(true, String(""), false, 0, 0);
-    TEST_ASSERT_EQUAL(Status::NotSetUp, nokey.geocode(false, "x", "US", out));
+    TEST_ASSERT_EQUAL(Status::NotSetUp, nokey.geocode(false, "x", "US", out, detail));
 }
 
 void test_key_never_reaches_the_log() {
@@ -208,8 +254,9 @@ void test_key_never_reaches_the_log() {
         m.check(static_cast<uint32_t>(i) * 300000U, 0, false, true);
     }
     WeatherApi::Matches out;
+    WeatherApi::Detail detail;
     fake.http_status = 401;
-    m.geocode(false, "x", "US", out);
+    m.geocode(false, "x", "US", out, detail);
     Logger::RecentEntry entries[64];
     const size_t n = Logger::copyRecent(entries, 64);
     TEST_ASSERT_TRUE(n >= 3);  // the failures were logged
@@ -228,6 +275,7 @@ int main(int, char **) {
     RUN_TEST(test_due_survives_millis_wrap);
     RUN_TEST(test_each_failure_shows_at_once_and_drops_the_old_value);
     RUN_TEST(test_no_wifi_makes_no_request);
+    RUN_TEST(test_transport_failure_keeps_its_reason_and_logs_it);
     RUN_TEST(test_settings_change_during_check_drops_that_result);
     RUN_TEST(test_seq_bumps_on_every_result);
     RUN_TEST(test_geocode_paths);
