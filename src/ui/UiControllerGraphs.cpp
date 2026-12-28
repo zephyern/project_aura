@@ -764,7 +764,7 @@ void UiController::update_graph_time_labels(lv_obj_t *graph_container,
     int64_t tick_at[ChartPeriod::kMaxSpanTicks] = {};
     char tick_text[ChartPeriod::kMaxSpanTicks][kCalendarTickTextLen] = {};
     uint8_t tick_count = 0;
-    if (period_axis && chart_axis_.valid && !fill_period_axis(label_count, tick_at, tick_text, tick_count)) {
+    if (period_axis && chart_axis_.valid && !fill_calendar_ticks(label_count, tick_at, tick_text, tick_count)) {
         for (uint8_t i = 0; i < label_count; ++i) {
             if (labels[i]) {
                 safe_label_set_text(labels[i], "");
