@@ -919,6 +919,14 @@ Everything below describes the switch **on**.
   points (our pick; it replaces the earlier tags that showed both values side by side).
 - **Spacing constants** (ours): 8 px between a point and its tag, 3 px between a tag and a
   line, 4 px between tags. NOW to the up-left first and the solid colour are ours.
+- **Each chart's own edges.** Before the labels move a chart's left edge, its edges as the
+  layout made them are remembered so switching the scale off can put them back
+  (`src/ui/ChartFrameTable.h`, 16 slots). A chart's entry is forgotten when the chart is
+  deleted (`LV_EVENT_DELETE`). Until Dec 29, 2026 entries were never forgotten: the sensor
+  screen's 12 charts are deleted when you leave it and built new on the next visit, so
+  the second visit filled the table, every later chart logged
+  `ChartAxis: no room to remember chart 17's edges` and that chart's scale, colour zones and
+  tags were skipped on every refresh, and a new chart at a freed address could pick up an old chart's edges.
 
 ### Value scale on the web dashboard
 

@@ -29,6 +29,7 @@
 #include "ui/ChartFullScreenView.h"
 #include "ui/RangeRowView.h"
 #include "ui/ChartAxisView.h"
+#include "ui/ChartFrameTable.h"
 #include "ui/ChartStockAxis.h"
 #include "ui/ChartValueAxis.h"
 #include "ui/MultiChartAxis.h"
@@ -331,6 +332,7 @@ private:
     void clear_chart_band(ChartLine line);
     void hide_chart_band();
     static void on_chart_band_draw_cb(lv_event_t *e);
+    static void on_chart_frame_deleted_cb(lv_event_t *e);
     void draw_chart_band(lv_layer_t *layer);
     // The long ranges (docs/CHARTS_HISTORY.md), read from the long-term
     // history: one calendar month or one calendar year, stepped with ‹ ›, or
@@ -1524,13 +1526,9 @@ private:
     // Single-sensor value axis: only the open chart has one, so one set.
     lv_obj_t *value_axis_labels_[ChartValueAxis::kLabels] = {};
     lv_obj_t *graph_tag_dots_[ChartTags::kMaxTags] = {};
-    // Each chart's left and right edges before the axis moved it, by chart.
-    struct ChartFrameEntry {
-        lv_obj_t *chart = nullptr;
-        ChartAxisView::Frame frame;
-    };
-    static constexpr size_t kChartFrameCount = 16;
-    ChartFrameEntry chart_frames_[kChartFrameCount] = {};
+    // Each live chart's left and right edges before the axis moved it; a
+    // chart's entry goes when the chart is deleted (on_chart_frame_deleted_cb).
+    ChartFrameTable<ChartAxisView::Frame, 16> chart_frames_;
     // Two-line temperature chart: the outdoor line's own MAX/MIN/NOW tags.
     lv_obj_t *temp_out_label_min_ = nullptr;
     lv_obj_t *temp_out_label_now_ = nullptr;
