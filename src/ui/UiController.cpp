@@ -6,6 +6,7 @@
 
 #include "ui/UiController.h"
 #include "ui/DiagLogText.h"
+#include "core/PsramAlloc.h"
 #include "ui/BootDiagPolicy.h"
 #include "ui/UiLocalization.h"
 #include "ui/VersionLabelLayout.h"
@@ -1923,8 +1924,14 @@ void UiController::update_diag_log_ui() {
 
     const size_t count = Logger::copyRecentAlerts(g_diag_log_snapshot, UI_DIAG_LOG_RECENT_MAX);
 
-    // Static: up to 17 lines of 200+ characters is too much for the UI task's stack.
-    static char text[DiagLogText::kTextCapacity];
+    // Up to 17 lines of 200+ characters: too much for the UI task's stack and,
+    // as a static array, 3.5 KB of internal RAM. Made once, in PSRAM.
+    static PsramAlloc::Array<char> text_buffer = PsramAlloc::array<char>(DiagLogText::kTextCapacity);
+    if (!text_buffer) {
+        safe_label_set_text_static(objects.system_logs, "No memory for the log");
+        return;
+    }
+    char *text = text_buffer.get();
     text[0] = '\0';
     size_t used = 0;
     size_t emitted = 0;
@@ -1935,7 +1942,7 @@ void UiController::update_diag_log_ui() {
             continue;
         }
         if (!DiagLogText::appendLine(text,
-                                  sizeof(text),
+                                  DiagLogText::kTextCapacity,
                                   used,
                                   diag_log_level_char(entry.level),
                                   entry.tag,
