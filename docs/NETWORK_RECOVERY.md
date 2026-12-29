@@ -78,3 +78,39 @@ RTC) only catch stuck code (ESP-IDF Programming Guide, "Watchdogs"). Write-ups
 of the "connected but no data" state on ESP32 recommend the same ladder used
 here: watch real application traffic, reconnect the station first, restart
 only as the last step.
+
+## Joining the network
+
+When Aura cannot join its Wi-Fi network it tries 3 quick times, then retries
+in the background every 30 seconds for as long as it takes. Every retry
+restarts the station from scratch (`WiFi.mode(WIFI_OFF)`, then a full
+all-channel scan with no saved BSSID or channel), so nothing from a failed
+attempt is carried into the next one. The background retry only runs while
+Wi-Fi is off; `InternetWatchdog` only acts while connected, so the two never
+overlap.
+
+The System Log screen lists warnings and errors only. Until Dec 29, 2026 a
+failed join showed up there as two lines every 30 seconds that never said why:
+
+```
+W WiFi  STA disconnected (reason=36 STA_LEAVING, rssi=-128 dBm, ...)
+W WiFi  connect transient failed early, enter error state; background retry in 30 seconds
+```
+
+The driver's real reasons were logged at Info (hidden), and reason 36 was
+Aura's own `WiFi.disconnect()` ending the attempt. `core/WifiJoinLog.{h,cpp}`
+now decides the wording:
+
+- Every disconnect reason the driver reports during an attempt is counted, and
+  the failure line names them with plain words, most frequent first:
+  `connect failed early: 1x NO_AP_FOUND (network not seen); 4 failed tries over 1 min, retry in 30 s`.
+- A "leaving" disconnect (8 ASSOC_LEAVE, 36 STA_LEAVING) within 5 s after Aura
+  itself disconnected is logged at Info as `STA stopped by Aura (...)`. The
+  same reason without a recent request (a router can send it) stays a warning.
+- The first 3 background failures are warnings; after that each failure goes
+  to Info and one summary warning appears every 10 minutes:
+  `still can't join Wi-Fi: 40 failed tries over 20 min (40x NO_AP_FOUND (network not seen)); retrying every 30 s`.
+- When it finally joins after failures that reached the screen, a warning
+  closes the story: `connected after 41 failed tries over 20 min, IP: ...`.
+
+The retry timing is unchanged. Tests: `test/test_wifi_join_log`.
