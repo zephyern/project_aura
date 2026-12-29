@@ -508,24 +508,8 @@ void UiController::sync_chart_period_header() {
     bool has_period = false;
     bool clock_set = false;
     if (period) {
-        const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
-        const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
-        clock_set = nav.valid;
-        char from[ChartPeriod::kWindowEndCapacity];
-        char to[ChartPeriod::kWindowEndCapacity];
-        ChartPeriod::Window window;
-        if (!clock_set) {
-            has_period = !full && ChartHeaderTitle::plainText(spec.button_text(), period_text);
-        } else if (!LongChartLoad::window(spec.load, nav.nav.current, time(nullptr), window)) {
-            LOGE(kTag, "no %s window %ld for the title", LongChartLoad::name(spec.load),
-                 static_cast<long>(nav.nav.current));
-        } else if (spec.title(window, from, sizeof(from), to, sizeof(to)) &&
-                   ChartHeaderTitle::periodText(from, to, period_text)) {
-            has_period = true;
-        } else {
-            LOGE(kTag, "%s title does not fit or its template is invalid for this language",
-                 LongChartLoad::name(spec.load));
-        }
+        clock_set = period_navs_[static_cast<size_t>(range)].valid;
+        has_period = (clock_set || !full) && period_title(range, period_text);
     }
 
     ChartHeaderTitle::Text text;
@@ -574,6 +558,38 @@ void UiController::sync_chart_period_header() {
         LOGE(kTag, "top bar title does not fit in %d px: %s", static_cast<int>(span.width()), text.one_line);
     }
     lv_obj_clear_flag(chart_period_title_, LV_OBJ_FLAG_HIDDEN);
+}
+
+bool UiController::long_range_has_periods(LongRange range) {
+    return kLongRangeSpecs[static_cast<size_t>(range)].title != nullptr;
+}
+
+UiController::ChartAxis::Kind UiController::long_range_ticks(LongRange range) {
+    return kLongRangeSpecs[static_cast<size_t>(range)].ticks;
+}
+
+LongChartLoad::Range UiController::long_range_load(LongRange range) {
+    return kLongRangeSpecs[static_cast<size_t>(range)].load;
+}
+
+bool UiController::period_title(LongRange range, ChartHeaderTitle::Text &out) const {
+    const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
+    if (!spec.title) return false;
+    const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+    if (!nav.valid) return ChartHeaderTitle::plainText(spec.button_text(), out);
+    char from[ChartPeriod::kWindowEndCapacity];
+    char to[ChartPeriod::kWindowEndCapacity];
+    ChartPeriod::Window window;
+    if (!LongChartLoad::window(spec.load, nav.nav.current, time(nullptr), window)) {
+        LOGE(kTag, "no %s window %ld for the title", LongChartLoad::name(spec.load),
+             static_cast<long>(nav.nav.current));
+        return false;
+    }
+    if (spec.title(window, from, sizeof(from), to, sizeof(to)) && ChartHeaderTitle::periodText(from, to, out)) {
+        return true;
+    }
+    LOGE(kTag, "%s title does not fit or its template is invalid for this language", LongChartLoad::name(spec.load));
+    return false;
 }
 
 const char *UiController::graph_range_text(TempGraphRange graph_range) {

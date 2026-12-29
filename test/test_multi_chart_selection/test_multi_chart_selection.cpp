@@ -129,9 +129,8 @@ void test_bad_input_is_refused() {
 void test_sensor_series_use_the_units_table_and_the_fitted_gas_unit() {
     Series series[MultiChartSelection::kMaxSeries];
     size_t count = 0;
-    TEST_ASSERT_TRUE(MultiChartSelection::sensorSeries("ppb", series, MultiChartSelection::kMaxSeries, count));
-    // Every sensor metric; outdoor temperature is not a sensor series (device
-    // charts only, Daniel Nov 9 2026), so it is the one left out.
+    TEST_ASSERT_TRUE(MultiChartSelection::sensorSeries("ppb", false, series, MultiChartSelection::kMaxSeries, count));
+    // Weather off: every sensor metric, without the outdoor temperature.
     TEST_ASSERT_EQUAL_UINT32(ChartsHistory::kMetricCount - 1, count);
     bool seen[ChartsHistory::kMetricCount] = {};
     for (size_t i = 0; i < count; ++i) {
@@ -147,8 +146,36 @@ void test_sensor_series_use_the_units_table_and_the_fitted_gas_unit() {
     TEST_ASSERT_TRUE(s.init(series, count));
     // ppm, C, %, hPa, idx, ppb, #/cm3, ug/m3 (HCHO and the ozone sensor share ppb).
     TEST_ASSERT_EQUAL_UINT32(8, s.groupCount());
-    TEST_ASSERT_FALSE(MultiChartSelection::sensorSeries("ppb", series, count - 1, count));
-    TEST_ASSERT_FALSE(MultiChartSelection::sensorSeries(nullptr, series, MultiChartSelection::kMaxSeries, count));
+    TEST_ASSERT_FALSE(MultiChartSelection::sensorSeries("ppb", false, series, count - 1, count));
+    TEST_ASSERT_FALSE(MultiChartSelection::sensorSeries(nullptr, false, series, MultiChartSelection::kMaxSeries, count));
+}
+
+// Weather on: the outdoor temperature comes last, in the temperature's unit
+// group, so it goes on the same axis as the indoor temperature.
+void test_sensor_series_add_the_outdoor_temperature_with_weather_on() {
+    Series series[MultiChartSelection::kMaxSeries];
+    size_t count = 0;
+    TEST_ASSERT_TRUE(MultiChartSelection::sensorSeries("ppb", true, series, MultiChartSelection::kMaxSeries, count));
+    TEST_ASSERT_EQUAL_UINT32(ChartsHistory::kMetricCount, count);
+    TEST_ASSERT_EQUAL(ChartsHistory::METRIC_OUTDOOR_TEMP, series[count - 1].id);
+    TEST_ASSERT_EQUAL_STRING("C", series[count - 1].unit);
+    Selection s;
+    TEST_ASSERT_TRUE(s.init(series, count));
+    TEST_ASSERT_EQUAL_UINT32(8, s.groupCount());
+    size_t temp = count;
+    for (size_t i = 0; i < count; ++i) {
+        if (series[i].id == ChartsHistory::METRIC_TEMPERATURE) temp = i;
+    }
+    TEST_ASSERT_EQUAL(s.groupOf(temp), s.groupOf(count - 1));
+    TEST_ASSERT_EQUAL(static_cast<int>(MultiChartSelection::Toggle::Added), static_cast<int>(s.toggle(temp)));
+    TEST_ASSERT_EQUAL(static_cast<int>(MultiChartSelection::Toggle::Added), static_cast<int>(s.toggle(count - 1)));
+    MultiChartSelection::Axis a = MultiChartSelection::Axis::Right;
+    MultiChartSelection::Axis b = MultiChartSelection::Axis::Right;
+    TEST_ASSERT_TRUE(s.axisOf(temp, a));
+    TEST_ASSERT_TRUE(s.axisOf(count - 1, b));
+    TEST_ASSERT_EQUAL(static_cast<int>(a), static_cast<int>(b));
+    // One fewer slot than the list needs is refused.
+    TEST_ASSERT_FALSE(MultiChartSelection::sensorSeries("ppb", true, series, count - 1, count));
 }
 
 int main(int, char **) {
@@ -160,5 +187,6 @@ int main(int, char **) {
     RUN_TEST(test_removing_the_last_series_of_a_unit_frees_only_its_axis);
     RUN_TEST(test_bad_input_is_refused);
     RUN_TEST(test_sensor_series_use_the_units_table_and_the_fitted_gas_unit);
+    RUN_TEST(test_sensor_series_add_the_outdoor_temperature_with_weather_on);
     return UNITY_END();
 }

@@ -22,7 +22,9 @@
 #include "ui/DerivedChart.h"
 #include "ui/ChartPeriod.h"
 #include "ui/LongChartSeries.h"
+#include "ui/LongChartLoad.h"
 #include "ui/ChartHoldHint.h"
+#include "ui/ChartHeaderTitle.h"
 #include "ui/ChartFullScreen.h"
 #include "ui/ChartFullScreenView.h"
 #include "ui/RangeRowView.h"
@@ -366,6 +368,10 @@ private:
     static bool long_range_of(TempGraphRange graph_range, LongRange &range);
     // A range's name as its button shows it ("24h", "Month"); null for an unknown range.
     static const char *graph_range_text(TempGraphRange graph_range);
+    // What one long range shows, for the multi-sensor chart, which has its
+    // own drawing (kLongRangeSpecs lives in UiControllerLongCharts.cpp).
+    static bool long_range_has_periods(LongRange range);
+    static LongChartLoad::Range long_range_load(LongRange range);
     enum class PeriodChartStatus : uint8_t { Ready, ClockNotSet, HistoryOff, NoCard, Unreadable, Busy };
     // What the time labels under the chart show: clock times back from the
     // newest five-minute entry, or the day of the month (every fifth day) /
@@ -383,6 +389,11 @@ private:
         bool valid = false; // false until the clock gave a local date
         uint32_t first = 0; // Lifetime: UTC start of the oldest record
     };
+    static ChartAxis::Kind long_range_ticks(LongRange range);
+    // The title between ‹ ›: the window on show ("Nov 30 – Dec 29"), or the
+    // range's name before the clock is set. False (logged) when it cannot be
+    // made, or for a range without periods (All).
+    bool period_title(LongRange range, ChartHeaderTitle::Text &out) const;
     bool long_ranges_enabled() const;
     const RangeGroup *active_range_group() const;
     bool active_long_range(LongRange &range) const;
@@ -431,6 +442,15 @@ private:
     MultiAxisFit fit_multi_axis(MultiChartSelection::Axis axis, uint16_t points);
     void plot_multi_axis(MultiChartSelection::Axis axis, const MultiAxisFit &fit, uint16_t points);
     void place_multi_axis_labels(MultiChartSelection::Axis axis, const MultiAxisFit &fit);
+    // Month, Year and All (docs/CHARTS_HISTORY.md, "Multi-sensor chart"):
+    // every selected line from one read of the long-term history, into
+    // multi_long_ (PSRAM); the samples one line draws, null when it has none.
+    PeriodChartStatus load_multi_long(LongRange range);
+    const ChartPlot::Sample *multi_series_samples(size_t index, uint16_t points);
+    void release_multi_long();
+    void show_multi_long_message(const char *text);
+    void sync_multi_period_row();
+    void step_multi_period(ChartPeriod::Step step);
     lv_obj_t *add_multi_series_chip(lv_obj_t *parent, size_t index, lv_event_cb_t cb);
     void update_multi_chart_texts();
     // The MORE settings page (second Settings page): on-device switches for
@@ -1149,6 +1169,8 @@ private:
     static void on_multi_chart_lines_event_cb(lv_event_t *e);
     static void on_multi_chart_row_event_cb(lv_event_t *e);
     static void on_multi_chart_chip_event_cb(lv_event_t *e);
+    static void on_multi_chart_period_prev_event_cb(lv_event_t *e);
+    static void on_multi_chart_period_next_event_cb(lv_event_t *e);
     static void on_chart_period_next_event_cb(lv_event_t *e);
     static void on_rh_range_1h_event_cb(lv_event_t *e);
     static void on_rh_range_3h_event_cb(lv_event_t *e);
@@ -1471,6 +1493,23 @@ private:
     lv_obj_t *multi_time_labels_[7] = {};
     std::vector<ChartPlot::Sample> multi_samples_;
     std::vector<int32_t> multi_values_;
+    bool multi_outdoor_listed_ = false; // the selection lists the outdoor temperature (weather on)
+    // The lines of a Month, Year or All drawing, for the selected series of
+    // one window; the samples are in PSRAM (LongChartLoad::Lines).
+    struct MultiLongCache {
+        bool loaded = false;
+        LongRange range = LongRange::Month;
+        int32_t period = 0;
+        uint32_t start = 0; // a window follows today: one start only
+        uint32_t hour = 0;  // the window holding now is read again each hour
+        size_t count = 0;
+        int metrics[MultiChartSelection::kMaxSeries] = {};
+        uint8_t sources[MultiChartSelection::kMaxSeries] = {};
+        LongChartLoad::Lines lines;
+    };
+    MultiLongCache multi_long_;
+    lv_obj_t *multi_long_message_ = nullptr;
+    lv_obj_t *multi_period_title_ = nullptr;
     lv_obj_t *chart_message_label_ = nullptr;
     ChartHoldHint::Hint chart_hold_hint_;
     lv_obj_t *chart_hold_hint_label_ = nullptr;

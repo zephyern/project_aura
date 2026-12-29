@@ -35,8 +35,10 @@ enum class Toggle : uint8_t {
 
 // Every sensor series in the dashboard's order (WebChartsUtils), with the
 // optional gas in `optional_gas_unit` (it depends on the fitted sensor, e.g.
-// ppb for ozone). False when `capacity` is too small or the unit is missing.
-bool sensorSeries(const char *optional_gas_unit, Series *out, size_t capacity, size_t &count);
+// ppb for ozone), then the outdoor temperature when `outdoor` is true
+// (weather on, docs/WEATHER.md), in the indoor temperature's unit so the two
+// share an axis. False when `capacity` is too small or the unit is missing.
+bool sensorSeries(const char *optional_gas_unit, bool outdoor, Series *out, size_t capacity, size_t &count);
 
 class Selection {
 public:

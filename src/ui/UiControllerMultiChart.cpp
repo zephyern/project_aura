@@ -5,6 +5,9 @@
 // holding a sensor chart opens a full-screen chart of several sensors at
 // once, one Y axis per unit (left and right). LINES opens the list of every
 // sensor grouped by unit; tapping a legend chip hides or shows that line.
+// 1h, 3h and 24h read the five-minute history in RAM; Month, Year and All
+// read every selected line from the SD long-term history in one pass
+// (LongChartLoad::loadLines), as the sensor charts' long ranges do.
 
 #include "ui/UiController.h"
 
@@ -12,10 +15,15 @@
 #include <stdio.h>
 
 #include "config/ChartsSettings.h"
+#include "core/InternalRam.h"
 #include "core/Logger.h"
 #include "drivers/DfrOptionalGasSensor.h"
 #include "modules/ChartsHistory.h"
+#include "modules/HourlySummary.h"
+#include "modules/LongHistory.h"
 #include "ui/ChartGestures.h"
+#include "ui/ChartHeaderTitle.h"
+#include "ui/ChartHeaderView.h"
 #include "ui/LvglRelease.h"
 #include "ui/UiControllerGraphsShared.h"
 #include "ui/UiLocalization.h"
@@ -92,6 +100,10 @@ const UiController::MultiRange UiController::kMultiRanges[] = {
     {&objects_t::btn_multi_chart_range_1h, TEMP_GRAPH_RANGE_1H},
     {&objects_t::btn_multi_chart_range_3h, TEMP_GRAPH_RANGE_3H},
     {&objects_t::btn_multi_chart_range_24h, TEMP_GRAPH_RANGE_24H},
+    // Shown only with the long-term history on (sync_multi_chart_controls).
+    {&objects_t::btn_multi_chart_range_month, TEMP_GRAPH_RANGE_MONTH},
+    {&objects_t::btn_multi_chart_range_year, TEMP_GRAPH_RANGE_YEAR},
+    {&objects_t::btn_multi_chart_range_all, TEMP_GRAPH_RANGE_LIFETIME},
 };
 const size_t UiController::kMultiRangeCount = sizeof(kMultiRanges) / sizeof(kMultiRanges[0]);
 
@@ -154,6 +166,8 @@ const char *UiController::multi_series_name(int metric) const {
             using OptionalGasType = DfrOptionalGasSensor::OptionalGasType;
             return UiOptionalGasProfile::forType(static_cast<OptionalGasType>(currentData.optional_gas_type)).label;
         }
+        // The temperature chart's legend name for the same line.
+        case ChartsHistory::METRIC_OUTDOOR_TEMP: return UiText::LabelTempOutdoor();
     }
     LOGE(kTag, "no name for chart series %d", metric);
     return "";
@@ -188,12 +202,15 @@ bool UiController::ensure_multi_selection() {
     using OptionalGasType = DfrOptionalGasSensor::OptionalGasType;
     const char *gas_unit =
         DfrOptionalGasSensor::unitForType(static_cast<OptionalGasType>(currentData.optional_gas_type));
-    if (multi_selection_ready_ && gas_unit == multi_gas_unit_) return true;
-    // A different optional gas can change its unit group, so the selection
-    // starts again.
+    // The outdoor temperature is listed while weather is on, as the
+    // temperature chart draws it (docs/WEATHER.md).
+    const bool outdoor = temp_split_on_;
+    if (multi_selection_ready_ && gas_unit == multi_gas_unit_ && outdoor == multi_outdoor_listed_) return true;
+    // A different optional gas can change its unit group, and the list
+    // changes with weather on or off, so the selection starts again.
     MultiChartSelection::Series series[MultiChartSelection::kMaxSeries];
     size_t count = 0;
-    if (!MultiChartSelection::sensorSeries(gas_unit, series, MultiChartSelection::kMaxSeries, count) ||
+    if (!MultiChartSelection::sensorSeries(gas_unit, outdoor, series, MultiChartSelection::kMaxSeries, count) ||
         !multi_selection_.init(series, count)) {
         LOGE(kTag, "cannot build the sensor series list");
         multi_selection_ready_ = false;
@@ -201,6 +218,8 @@ bool UiController::ensure_multi_selection() {
     }
     multi_selection_ready_ = true;
     multi_gas_unit_ = gas_unit;
+    multi_outdoor_listed_ = outdoor;
+    release_multi_long();
     return true;
 }
 
@@ -309,6 +328,14 @@ void UiController::enter_multi_chart() {
     }
     multi_drawn_ = MultiChartDrawn{};
     multi_dirty_ = true;
+    LongRange range = LongRange::Month;
+    if (long_range_of(multi_range_, range)) {
+        if (long_ranges_enabled()) {
+            open_period_navigator(range);
+        } else {
+            multi_range_ = TEMP_GRAPH_RANGE_3H;
+        }
+    }
     update_multi_chart_texts();
     rebuild_multi_chart_lists();
     sync_multi_chart_controls();
@@ -329,6 +356,16 @@ void UiController::release_multi_chart_runtime_objects() {
     multi_samples_.shrink_to_fit();
     multi_values_.clear();
     multi_values_.shrink_to_fit();
+    release_multi_long();
+    // Children of the screen, deleted with it.
+    multi_long_message_ = nullptr;
+    multi_period_title_ = nullptr;
+}
+
+void UiController::release_multi_long() {
+    multi_long_.lines.lines.clear();
+    multi_long_.lines.lines.shrink_to_fit();
+    multi_long_ = MultiLongCache{};
 }
 
 void UiController::on_multi_chart_back(lv_event_t *e) {
@@ -340,6 +377,13 @@ void UiController::on_multi_chart_back(lv_event_t *e) {
 void UiController::on_multi_chart_range(lv_event_t *e) {
     if (lv_event_get_code(e) != LV_EVENT_CLICKED) return;
     multi_range_ = static_cast<TempGraphRange>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(e)));
+    LongRange range = LongRange::Month;
+    if (long_range_of(multi_range_, range)) {
+        // Back to the window holding today, as on the sensor charts.
+        open_period_navigator(range);
+    } else {
+        release_multi_long();
+    }
     multi_dirty_ = true;
     sync_multi_chart_controls();
     update_multi_chart();
@@ -471,9 +515,20 @@ void UiController::rebuild_multi_chart_lists() {
 }
 
 void UiController::sync_multi_chart_controls() {
+    // Month, Year and All follow the long-term history setting, as on the
+    // sensor charts; turned off while on show, the chart goes back to 3h.
+    const bool long_enabled = long_ranges_enabled();
+    LongRange long_range = LongRange::Month;
+    if (!long_enabled && long_range_of(multi_range_, long_range)) {
+        multi_range_ = TEMP_GRAPH_RANGE_3H;
+        release_multi_long();
+        multi_dirty_ = true;
+    }
     for (size_t i = 0; i < kMultiRangeCount; ++i) {
         lv_obj_t *btn = objects.*kMultiRanges[i].button;
-        if (btn) lv_obj_set_state(btn, LV_STATE_CHECKED, kMultiRanges[i].range == multi_range_);
+        if (!btn) continue;
+        lv_obj_set_state(btn, LV_STATE_CHECKED, kMultiRanges[i].range == multi_range_);
+        if (long_range_of(kMultiRanges[i].range, long_range)) setHidden(btn, !long_enabled);
     }
     if (objects.btn_multi_chart_lines) lv_obj_set_state(objects.btn_multi_chart_lines, LV_STATE_CHECKED, multi_lines_open_);
 
@@ -485,11 +540,15 @@ void UiController::sync_multi_chart_controls() {
     setHidden(objects.chart_multi_chart, multi_lines_open_);
     setHidden(objects.label_multi_chart_unit_left, multi_lines_open_);
     setHidden(objects.label_multi_chart_unit_right, multi_lines_open_);
+    sync_multi_period_row();
     if (multi_lines_open_) {
         for (size_t a = 0; a < kMultiAxisCount; ++a) {
             release_lvgl_obj_array(multi_axis_labels_[a], kMultiAxisLabelCount);
         }
         release_lvgl_obj_array(multi_time_labels_, sizeof(multi_time_labels_) / sizeof(multi_time_labels_[0]));
+        if (multi_long_message_ && lv_obj_is_valid(multi_long_message_)) {
+            lv_obj_add_flag(multi_long_message_, LV_OBJ_FLAG_HIDDEN);
+        }
     }
 
     const char *message = nullptr;
@@ -511,6 +570,16 @@ void UiController::update_multi_chart_texts() {
     safe_label_set_text(objects.label_multi_chart_title, UiText::LabelMultiChartTitle());
     safe_label_set_text(objects.label_btn_multi_chart_lines, UiText::LabelMultiChartLines());
     safe_label_set_text(objects.label_btn_multi_chart_back, UiText::LabelDiagBack());
+    const struct {
+        lv_obj_t *label;
+        TempGraphRange range;
+    } long_labels[] = {{objects.label_btn_multi_chart_range_month, TEMP_GRAPH_RANGE_MONTH},
+                       {objects.label_btn_multi_chart_range_year, TEMP_GRAPH_RANGE_YEAR},
+                       {objects.label_btn_multi_chart_range_all, TEMP_GRAPH_RANGE_LIFETIME}};
+    for (const auto &entry : long_labels) {
+        const char *text = graph_range_text(entry.range);
+        if (entry.label && text) safe_label_set_text_static(entry.label, text);
+    }
     if (current_screen_id == SCREEN_ID_PAGE_MULTI_CHART && multi_selection_ready_) {
         // Series names and the messages follow the language too.
         rebuild_multi_chart_lists();
@@ -527,7 +596,17 @@ void UiController::update_multi_chart() {
         pending_screen_id = SCREEN_ID_PAGE_SENSORS_INFO;
         return;
     }
-    if (multi_lines_open_ || !multi_selection_ready_) return;
+    if (!multi_selection_ready_) return;
+    if (multi_outdoor_listed_ != temp_split_on_) {
+        // Weather turned on or off while on show: the list changes.
+        if (!ensure_multi_selection()) return;
+        multi_dirty_ = true;
+        rebuild_multi_chart_lists();
+        sync_multi_chart_controls();
+    }
+    LongRange long_range = LongRange::Month;
+    if (!long_ranges_enabled() && long_range_of(multi_range_, long_range)) sync_multi_chart_controls();
+    if (multi_lines_open_) return;
     MultiChartDrawn now;
     now.valid = true;
     now.count = chartsHistory.count();
@@ -557,10 +636,12 @@ UiController::MultiAxisFit UiController::fit_multi_axis(SelAxis axis, uint16_t p
         if (!multi_selection_.visible(i) || !multi_selection_.axisOf(i, on) || on != axis) continue;
         const int metric = multi_selection_.series(i).id;
         const MultiSeriesStyle &style = kMultiSeriesStyles[metric];
-        read_recent_samples(static_cast<ChartsHistory::Metric>(metric), points, multi_samples_);
+        const ChartPlot::Sample *samples = multi_series_samples(i, points);
+        if (!samples) continue;
         multi_values_.resize(points);
+        // The line alone sets the scale: the multi chart draws no band.
         const ChartPlot::Stats stats = ChartPlot::plotLine(
-            multi_samples_.data(), points, graph_plot_options(1.0f, style.require_non_negative, style.transform),
+            samples, points, graph_plot_options(1.0f, style.require_non_negative, style.transform),
             multi_values_.data());
         if (!stats.has_values) continue;
         low = any ? fminf(low, stats.scale_min) : stats.scale_min;
@@ -591,9 +672,14 @@ void UiController::plot_multi_axis(SelAxis axis, const MultiAxisFit &fit, uint16
             LOGE(kTag, "no memory for chart series %d", metric);
             return;
         }
-        read_recent_samples(static_cast<ChartsHistory::Metric>(metric), points, multi_samples_);
+        const ChartPlot::Sample *samples = multi_series_samples(i, points);
+        if (!samples) {
+            // No data in this window: the line stays empty.
+            for (uint16_t p = 0; p < points; ++p) lv_chart_set_value_by_id(chart, series, p, LV_CHART_POINT_NONE);
+            continue;
+        }
         multi_values_.resize(points);
-        ChartPlot::plotLine(multi_samples_.data(), points,
+        ChartPlot::plotLine(samples, points,
                             graph_plot_options(fit.axis.scale, style.require_non_negative, style.transform),
                             multi_values_.data());
         for (uint16_t p = 0; p < points; ++p) {
@@ -654,12 +740,57 @@ void UiController::place_multi_axis_labels(SelAxis axis, const MultiAxisFit &fit
 void UiController::draw_multi_chart() {
     lv_obj_t *chart = objects.chart_multi_chart;
     if (!chart || !objects.card_multi_chart) return;
-    const uint16_t points = graph_points_for_range(multi_range_);
+    LongRange long_range = LongRange::Month;
+    const bool is_long = long_range_of(multi_range_, long_range);
+    uint16_t points = 0;
+    const char *message = nullptr;
+    chart_axis_ = ChartAxis{};
+    if (!is_long) {
+        points = graph_points_for_range(multi_range_);
+    } else {
+        chart_axis_.kind = long_range_ticks(long_range);
+        const PeriodChartStatus status = load_multi_long(long_range);
+        switch (status) {
+            case PeriodChartStatus::Ready:
+            case PeriodChartStatus::Busy:
+                // Busy: a web operation holds the history for a moment; keep
+                // what was loaded for this window, otherwise try again on the
+                // next refresh.
+                break;
+            case PeriodChartStatus::ClockNotSet: message = UiText::MsgChartClockNotSet(); break;
+            case PeriodChartStatus::HistoryOff: message = UiText::MsgChartHistoryOff(); break;
+            case PeriodChartStatus::NoCard: message = UiText::MsgStorageNoCard(); break;
+            case PeriodChartStatus::Unreadable: message = UiText::MsgChartHistoryUnreadable(); break;
+        }
+        const PeriodNav &nav = period_navs_[static_cast<size_t>(long_range)];
+        const bool usable = message == nullptr && multi_long_.loaded && multi_long_.range == long_range &&
+                            multi_long_.period == nav.nav.current;
+        if (usable && multi_long_.lines.grid.slot_count >= 2U && multi_long_.lines.grid.slot_count <= UINT16_MAX) {
+            points = static_cast<uint16_t>(multi_long_.lines.grid.slot_count);
+            chart_axis_.valid = true;
+            chart_axis_.first = LongChartSeries::slotMiddle(multi_long_.lines.grid, 0);
+            chart_axis_.last = LongChartSeries::slotMiddle(multi_long_.lines.grid, points - 1U);
+        }
+    }
     apply_standard_info_chart_theme(chart, MultiChartAxis::kDivisions + 1,
                                     graph_vertical_divisions_for_range(multi_range_));
     for (lv_chart_series_t *s = lv_chart_get_series_next(chart, nullptr); s;
          s = lv_chart_get_series_next(chart, nullptr)) {
         lv_chart_remove_series(chart, s);
+    }
+    show_multi_long_message(message);
+    if (points < 2U) {
+        // Nothing to draw (a message says why, or the history is busy before
+        // the first read): no axes, no time labels.
+        lv_chart_set_point_count(chart, 2);
+        for (size_t a = 0; a < kMultiAxisCount; ++a) {
+            release_lvgl_obj_array(multi_axis_labels_[a], kMultiAxisLabelCount);
+        }
+        for (lv_obj_t *label : multi_time_labels_) {
+            if (label && lv_obj_is_valid(label)) safe_label_set_text(label, "");
+        }
+        lv_chart_refresh(chart);
+        return;
     }
     lv_chart_set_point_count(chart, points);
     for (const SelAxis axis : {SelAxis::Left, SelAxis::Right}) {
@@ -667,10 +798,179 @@ void UiController::draw_multi_chart() {
         plot_multi_axis(axis, fit, points);
         place_multi_axis_labels(axis, fit);
     }
-    chart_axis_ = ChartAxis{};
     update_graph_time_labels(objects.card_multi_chart, chart, multi_time_labels_,
                              sizeof(multi_time_labels_) / sizeof(multi_time_labels_[0]), points);
     lv_chart_refresh(chart);
+}
+
+const ChartPlot::Sample *UiController::multi_series_samples(size_t index, uint16_t points) {
+    const int metric = multi_selection_.series(index).id;
+    LongRange long_range = LongRange::Month;
+    if (!long_range_of(multi_range_, long_range)) {
+        read_recent_samples(static_cast<ChartsHistory::Metric>(metric), points, multi_samples_);
+        return multi_samples_.data();
+    }
+    for (size_t k = 0; k < multi_long_.count && k < multi_long_.lines.lines.size(); ++k) {
+        if (multi_long_.metrics[k] != metric) continue;
+        const PsramAlloc::Vector<ChartPlot::Sample> &line = multi_long_.lines.lines[k];
+        if (line.size() != points) {
+            LOGE(kTag, "line %d has %u points, the chart %u", metric, static_cast<unsigned>(line.size()),
+                 static_cast<unsigned>(points));
+            return nullptr;
+        }
+        return line.data();
+    }
+    return nullptr;
+}
+
+UiController::PeriodChartStatus UiController::load_multi_long(LongRange range) {
+    const LongChartLoad::Range load = long_range_load(range);
+    const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+    if (!nav.valid) return PeriodChartStatus::ClockNotSet;
+    LongChartSeries::Layout layout;
+    if (!period_layout(range, layout)) {
+        LOGE(kTag, "no time span for %s %ld", LongChartLoad::name(load), static_cast<long>(nav.nav.current));
+        return PeriodChartStatus::Unreadable;
+    }
+    // Every selected line, shown or hidden, so a legend chip never reads
+    // the card again; each with its source as its own chart reads it.
+    LongChartLoad::Metric metrics[MultiChartSelection::kMaxSeries];
+    size_t count = 0;
+    for (size_t i = 0; i < multi_selection_.seriesCount() && count < MultiChartSelection::kMaxSeries; ++i) {
+        if (!multi_selection_.selected(i)) continue;
+        const ChartsHistory::Metric metric = static_cast<ChartsHistory::Metric>(multi_selection_.series(i).id);
+        const bool has_source = ChartsHistory::metricHasSource(metric);
+        metrics[count++] = LongChartLoad::Metric{metric, has_source, has_source ? chartsHistory.chartSource(metric)
+                                                                                : static_cast<uint8_t>(0)};
+    }
+    if (count == 0) {
+        release_multi_long();
+        return PeriodChartStatus::Ready;
+    }
+    const time_t now = time(nullptr);
+    const uint32_t hour = (now >= static_cast<time_t>(layout.start) && now < static_cast<time_t>(layout.end))
+        ? static_cast<uint32_t>(now / HourlySummary::kHourSeconds)
+        : 0U;
+    bool same = multi_long_.loaded && multi_long_.range == range && multi_long_.period == nav.nav.current &&
+                multi_long_.start == layout.start && multi_long_.hour == hour && multi_long_.count == count;
+    for (size_t k = 0; same && k < count; ++k) {
+        same = multi_long_.metrics[k] == metrics[k].id && multi_long_.sources[k] == metrics[k].source;
+    }
+    if (same) return PeriodChartStatus::Ready;
+
+    // The old lines go first, so the read never holds two sets.
+    const bool keep_for_busy = multi_long_.loaded && multi_long_.range == range &&
+                               multi_long_.period == nav.nav.current;
+    LongChartLoad::Lines lines;
+    const InternalRam::Snapshot ram_before = InternalRam::read();
+    const LongChartLoad::Status status = LongChartLoad::loadLines(load, longHistory,
+                                                                  LongHistory::ChartCaller::MainLoop, layout, metrics,
+                                                                  count, lines);
+    InternalRam::logChange("MultiChart", LongChartLoad::name(load), ram_before, InternalRam::read());
+    switch (status) {
+        case LongChartLoad::Status::Ready:
+            break;
+        case LongChartLoad::Status::Busy:
+            if (!keep_for_busy) release_multi_long();
+            return PeriodChartStatus::Busy;
+        case LongChartLoad::Status::HistoryOff:
+            release_multi_long();
+            return PeriodChartStatus::HistoryOff;
+        case LongChartLoad::Status::NoCard:
+            release_multi_long();
+            return PeriodChartStatus::NoCard;
+        case LongChartLoad::Status::Unreadable:
+            release_multi_long();
+            return PeriodChartStatus::Unreadable;
+    }
+    release_multi_long();
+    multi_long_.lines = std::move(lines);
+    multi_long_.loaded = true;
+    multi_long_.range = range;
+    multi_long_.period = nav.nav.current;
+    multi_long_.start = layout.start;
+    multi_long_.hour = hour;
+    multi_long_.count = count;
+    for (size_t k = 0; k < count; ++k) {
+        multi_long_.metrics[k] = metrics[k].id;
+        multi_long_.sources[k] = metrics[k].source;
+    }
+    return PeriodChartStatus::Ready;
+}
+
+void UiController::show_multi_long_message(const char *text) {
+    lv_obj_t *chart = objects.chart_multi_chart;
+    lv_obj_t *card = objects.card_multi_chart;
+    const bool valid = multi_long_message_ && lv_obj_is_valid(multi_long_message_);
+    if (!text) {
+        if (valid) lv_obj_add_flag(multi_long_message_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    if (!chart || !card) return;
+    if (!valid) {
+        multi_long_message_ = lv_label_create(card);
+        lv_obj_clear_flag(multi_long_message_,
+                          static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+        lv_obj_set_style_text_align(multi_long_message_, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN);
+        lv_label_set_long_mode(multi_long_message_, LV_LABEL_LONG_MODE_WRAP);
+    }
+    lv_obj_set_width(multi_long_message_, lv_obj_get_width(chart));
+    lv_obj_set_style_text_font(multi_long_message_, UiLocalization::bodyFont18(ui_language), LV_PART_MAIN);
+    lv_obj_set_style_text_color(multi_long_message_, active_text_color(), LV_PART_MAIN);
+    safe_label_set_text(multi_long_message_, text);
+    lv_obj_align_to(multi_long_message_, chart, LV_ALIGN_CENTER, 0, 0);
+    lv_obj_clear_flag(multi_long_message_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_move_foreground(multi_long_message_);
+}
+
+void UiController::sync_multi_period_row() {
+    lv_obj_t *row = objects.container_multi_chart_period;
+    lv_obj_t *prev = objects.btn_multi_chart_period_prev;
+    lv_obj_t *next = objects.btn_multi_chart_period_next;
+    if (!row || !prev || !next) return;
+    LongRange range = LongRange::Month;
+    // Month and Year name their window between ‹ ›; All has no periods.
+    if (multi_lines_open_ || !long_range_of(multi_range_, range) || !long_range_has_periods(range)) {
+        setHidden(row, true);
+        return;
+    }
+    const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+    ChartHeaderTitle::Text text;
+    const bool has_text = period_title(range, text);
+    setHidden(row, false);
+    lv_obj_update_layout(row);
+    const ChartHeaderView::Span whole{0, lv_obj_get_content_width(row)};
+    const ChartHeaderView::Span span = ChartHeaderView::placeArrows(prev, next, whole);
+    setHidden(prev, !nav.valid || !ChartPeriod::canStep(nav.nav, ChartPeriod::Step::Back));
+    setHidden(next, !nav.valid || !ChartPeriod::canStep(nav.nav, ChartPeriod::Step::Forward));
+    if (!multi_period_title_ || !lv_obj_is_valid(multi_period_title_)) {
+        multi_period_title_ = lv_label_create(row);
+        lv_obj_clear_flag(multi_period_title_,
+                          static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    }
+    lv_obj_set_style_text_color(multi_period_title_, active_text_color(), LV_PART_MAIN);
+    if (!has_text) {
+        lv_obj_add_flag(multi_period_title_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    const ChartHeaderView::Fonts fonts{UiLocalization::bodyFont18(ui_language), UiLocalization::bodyFont14(ui_language)};
+    ChartHeaderTitle::Form form = ChartHeaderTitle::Form::Large;
+    if (!ChartHeaderView::place(multi_period_title_, span, fonts, text, form)) {
+        LOGE(kTag, "period title does not fit in %d px: %s", static_cast<int>(span.width()), text.one_line);
+    }
+    lv_obj_clear_flag(multi_period_title_, LV_OBJ_FLAG_HIDDEN);
+}
+
+void UiController::step_multi_period(ChartPeriod::Step step) {
+    LongRange range = LongRange::Month;
+    if (current_screen_id != SCREEN_ID_PAGE_MULTI_CHART || !long_range_of(multi_range_, range)) return;
+    PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+    if (!nav.valid || !ChartPeriod::step(nav.nav, step)) return;
+    // The sensor charts show the same window when the chart is closed.
+    invalidate_active_graph_refresh_cache();
+    multi_dirty_ = true;
+    sync_multi_period_row();
+    update_multi_chart();
 }
 
 void UiController::on_info_chart_long_press_event_cb(lv_event_t *e) {
@@ -693,4 +993,12 @@ void UiController::on_multi_chart_row_event_cb(lv_event_t *e) {
 }
 void UiController::on_multi_chart_chip_event_cb(lv_event_t *e) {
     if (instance_) instance_->on_multi_chart_chip(e);
+}
+void UiController::on_multi_chart_period_prev_event_cb(lv_event_t *e) {
+    if (instance_ && lv_event_get_code(e) == LV_EVENT_CLICKED) instance_->step_multi_period(ChartPeriod::Step::Back);
+}
+void UiController::on_multi_chart_period_next_event_cb(lv_event_t *e) {
+    if (instance_ && lv_event_get_code(e) == LV_EVENT_CLICKED) {
+        instance_->step_multi_period(ChartPeriod::Step::Forward);
+    }
 }
