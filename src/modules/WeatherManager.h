@@ -45,6 +45,13 @@ public:
     // next check due at once.
     void configure(bool enabled, const String &api_key, bool location_set, double lat, double lon);
 
+    // "Check now" (web page): makes a check due at once instead of at the next
+    // 5-minute mark. A press while a check is running asks for one more right
+    // after it, since the running one may have started before the press.
+    // Presses before that check starts share it. False (and nothing changes)
+    // while weather is off or not set up.
+    bool requestCheckNow();
+
     // True when the worker should run check() now. Never true while one runs.
     bool due(uint32_t now_ms);
     // One check (blocking). Sets the result and schedules the next one:
@@ -75,6 +82,7 @@ private:
     bool in_flight_ = false;
     uint32_t generation_ = 0;  // bumps on configure(); a check for older settings is dropped
     bool due_now_ = true;
+    bool check_again_ = false;  // Check now pressed while a check was running
     uint32_t next_due_ms_ = 0;
     Snapshot snapshot_{};
 };

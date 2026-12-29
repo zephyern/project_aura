@@ -59,6 +59,7 @@ DEFINE_HANDLER(charts_settings_post_handle)
 DEFINE_HANDLER(weather_settings_get_handle)
 DEFINE_HANDLER(weather_settings_post_handle)
 DEFINE_HANDLER(weather_geocode_handle)
+DEFINE_HANDLER(weather_check_now_handle)
 DEFINE_HANDLER(state_handle_data)
 DEFINE_HANDLER(events_handle_data)
 DEFINE_HANDLER(diag_handle_data)
@@ -293,6 +294,9 @@ void test_web_route_registry_registers_weather_endpoints() {
     const CapturedRoute *geocode = backend.find(RouteMethod::Post, "/api/weather/geocode");
     TEST_ASSERT_NOT_NULL(geocode);
     TEST_ASSERT_TRUE(geocode->handler == weather_geocode_handle);
+    const CapturedRoute *check = backend.find(RouteMethod::Post, "/api/weather/check");
+    TEST_ASSERT_NOT_NULL(check);
+    TEST_ASSERT_TRUE(check->handler == weather_check_now_handle);
 }
 
 void test_web_route_registry_has_no_duplicate_uri_method_pairs() {

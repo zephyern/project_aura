@@ -27,6 +27,17 @@ The lookup uses OpenWeatherMap geocoding (`geo/1.0/direct` with `limit=5`, or
 - A check runs right after the settings are saved or the device starts, then on
   every five-minute mark of the clock (`:00`, `:05`, ...). Until the clock is
   set from the network it runs every five minutes from the last check.
+- **Check now** (web page, System → Outdoor Weather, under the status line)
+  runs a check at once instead of waiting for the next five-minute mark, then
+  shows its result under the form: the temperature, or the failure and its
+  reason in words (see "When a check fails"). It works only while the saved
+  settings are on and set up. Presses before the check starts share it; a
+  press while a check is running gets one more check right after it. The
+  regular checks then carry on at the five-minute marks. The page waits up to
+  30 seconds for the result (the device's request timeout is 10 seconds).
+  There is no Check now on the device itself.
+- Settings saved while a check is running get their own check right after it
+  (that check's result is for the old settings and is dropped).
 - Each check is one HTTPS request to `data/2.5/weather` with `units=metric`, on
   its own task so the screen never waits for the network. The certificate is
   checked against the firmware's certificate bundle.
@@ -167,8 +178,9 @@ thermometer added later never mixes silently with weather-service readings.
 
 | Route | Body | Notes |
 |---|---|---|
-| `GET /api/weather/settings` | — | `enabled`, `key_saved`, `location_set`, `place_label`/`lat`/`lon` when set, `status`, `status_text`, `detail` when the last check failed with a reason in words, `temp_c`/`dt` when the last check worked. Never the key. |
+| `GET /api/weather/settings` | — | `enabled`, `key_saved`, `location_set`, `place_label`/`lat`/`lon` when set, `status`, `status_text`, `detail` when the last check failed with a reason in words, `seq` (changes with every new result and every settings save), `temp_c`/`dt` when the last check worked. Never the key. |
 | `POST /api/weather/settings` | `{"enabled": bool, "api_key"?: str, "location"?: {"lat", "lon", "label"}}` | `enabled` is required. Unknown fields are refused by name. One save: if it fails, nothing changes. |
+| `POST /api/weather/check` | `{}` | Check now: makes a check due at once and answers 202 with the same fields as `GET /api/weather/settings`. The result arrives when `seq` changes. 409 while weather is off or not set up; unknown fields are refused by name. |
 | `POST /api/weather/geocode` | `{"kind": "city" \| "zip", "query": str, "country": str}` | All fields required. Needs a saved key (409 otherwise). Returns up to five `matches`. |
 
-Both POST routes answer 503 while a firmware update is running.
+All POST routes answer 503 while a firmware update is running.
