@@ -4917,9 +4917,9 @@ const multiChart = {
 // told apart; the sensor charts keep their own colours. Outdoor keeps the
 // temperature chart's outdoor cyan.
 const MULTI_LINE_COLORS = {
-  co2: '#00aaff', temperature: '#ff8a65', humidity: '#88eecc', pressure: '#cc66dd',
-  co: '#ffbbcc', voc: '#ccff77', nox: '#ffcc44', hcho: '#ff5588', pm05: '#669999',
-  pm1: '#7986cb', pm25: '#aa8833', pm4: '#a1887f', pm10: '#55bb55', optional_gas: '#ddeeff',
+  co2: '#9999ff', temperature: '#ff6644', humidity: '#44aa99', pressure: '#ffaaff',
+  co: '#999944', voc: '#bbffbb', nox: '#ffbb11', hcho: '#f06292', pm05: '#ddeeff',
+  pm1: '#dd44ff', pm25: '#33aaee', pm4: '#a1887f', pm10: '#33bb44', optional_gas: '#ffccbb',
   outdoor_temp: '#00e5ff',
 };
 

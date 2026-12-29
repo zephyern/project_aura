@@ -407,7 +407,7 @@ test('each line has the device multi-chart colour (MultiChartPalette.h), so any 
     if (['dew_point', 'abs_humidity', 'mold_risk', 'aqi'].includes(m[1])) continue; // derived: not on this chart
     assert.ok(colors[m[1]], 'no multi-chart colour for ' + m[1]);
   }
-  // The harness's chart colours are not used: CO2 is drawn in the palette's blue.
+  // The harness's chart colours are not used: CO2 is drawn in the palette's colour.
   const h = harness();
-  assert.equal(h.context.multiSensor('co2').color, '#00aaff');
+  assert.equal(h.context.multiSensor('co2').color, '#9999ff');
 });

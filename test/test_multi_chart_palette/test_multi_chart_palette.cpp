@@ -136,6 +136,33 @@ void test_every_pair_is_clearly_apart() {
     printf("closest pair: %s and %s, %.1f apart\n", kNames[ci], kNames[cj], closest);
 }
 
+// Lines often shown together: one unit (the PM lines; CO2, CO and the optional
+// gas in ppm; VOC and NOx), and temperature, outdoor and CO2 (the chart's
+// usual pick).
+void test_lines_shown_together_are_further_apart() {
+    const ChartsHistory::Metric groups[][4] = {
+        {ChartsHistory::METRIC_TEMPERATURE, ChartsHistory::METRIC_OUTDOOR_TEMP, ChartsHistory::METRIC_CO2, ChartsHistory::METRIC_COUNT},
+        {ChartsHistory::METRIC_PM1, ChartsHistory::METRIC_PM25, ChartsHistory::METRIC_PM4, ChartsHistory::METRIC_PM10},
+        {ChartsHistory::METRIC_CO2, ChartsHistory::METRIC_CO, ChartsHistory::METRIC_OPTIONAL_GAS, ChartsHistory::METRIC_COUNT},
+        {ChartsHistory::METRIC_VOC, ChartsHistory::METRIC_NOX, ChartsHistory::METRIC_COUNT, ChartsHistory::METRIC_COUNT},
+        {ChartsHistory::METRIC_TEMPERATURE, ChartsHistory::METRIC_HUMIDITY, ChartsHistory::METRIC_COUNT, ChartsHistory::METRIC_COUNT},
+    };
+    for (const auto &group : groups) {
+        for (size_t i = 0; i < 4 && group[i] != ChartsHistory::METRIC_COUNT; ++i) {
+            for (size_t j = i + 1; j < 4 && group[j] != ChartsHistory::METRIC_COUNT; ++j) {
+                const uint32_t a = MultiChartPalette::kColours[group[i]], b = MultiChartPalette::kColours[group[j]];
+                const double d = deltaE2000(toLab(a), toLab(b));
+                if (d < MultiChartPalette::kMinDistanceTogether) {
+                    char msg[128];
+                    snprintf(msg, sizeof(msg), "%s and %s are shown together but only %.1f apart", kNames[group[i]],
+                             kNames[group[j]], d);
+                    TEST_FAIL_MESSAGE(msg);
+                }
+            }
+        }
+    }
+}
+
 void test_every_colour_shows_on_the_dark_chart() {
     for (size_t i = 0; i < MultiChartPalette::kCount; ++i) {
         const double l = toLab(MultiChartPalette::kColours[i]).l;
@@ -154,6 +181,7 @@ int main(int, char **) {
     RUN_TEST(test_one_colour_per_metric);
     RUN_TEST(test_the_old_co2_blue_would_fail);
     RUN_TEST(test_every_pair_is_clearly_apart);
+    RUN_TEST(test_lines_shown_together_are_further_apart);
     RUN_TEST(test_every_colour_shows_on_the_dark_chart);
     return UNITY_END();
 }

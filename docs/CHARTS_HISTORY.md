@@ -752,11 +752,14 @@ screen is open returns to the sensor's own chart.
   outdoor line), starts the selection again.
 - Each sensor has a fixed colour (`src/ui/MultiChartPalette.h`), so a line keeps its colour
   whatever else is shown. Any two lines can be on the chart together, so every pair of colours
-  is at least 20 apart in CIEDE2000 and none is darker than L* 55 on the dark chart;
+  is at least 20 apart in CIEDE2000, lines often shown together (one unit: the PM lines; CO2,
+  CO and the optional gas; VOC and NOx; and temperature with outdoor, CO2 and humidity) at
+  least 32, and none is darker than L* 55 on the dark chart;
   `test/test_multi_chart_palette` fails otherwise and names the pair. For scale: the first CO2
   blue (`#4FC3F7`) was 12.8 from the outdoor cyan, and the two 3 px lines looked the same.
   Outdoor keeps the cyan of the temperature chart's outdoor line (`#00E5FF`), so it is the
-  same line on both; the other colours moved as little as the distance allowed. These are
+  same line on both; CO2, the line most often beside it, is no longer blue. The others were
+  picked by a search that kept each as close to its old colour as the distances allowed. These are
   the multi chart's own colours; each sensor's own chart keeps its theme colour.
 
 #### Month, Year and All on the multi-sensor chart
