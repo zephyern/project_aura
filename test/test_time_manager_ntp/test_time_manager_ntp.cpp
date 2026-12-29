@@ -67,6 +67,59 @@ void test_time_manager_set_ntp_server_pref_restarts_sync_with_new_server() {
     TEST_ASSERT_EQUAL_STRING("", SntpMock::lastServer3());
 }
 
+// Dec 28, 2026: a device that had synced once logged "NTP sync timeout" every
+// ~10 s on a dead network, because each timeout was followed by an immediate
+// retry (its last success was always over NTP_SYNC_INTERVAL_MS ago). A timed-out
+// sync now waits NTP_RETRY_MS before the next one, as it already did before
+// the first success.
+void test_time_manager_ntp_waits_retry_interval_after_timeout_once_synced() {
+    StorageManager storage;
+    storage.begin();
+    TimeManager manager;
+    manager.begin(storage);
+    setNowEpoch(Config::TIME_VALID_EPOCH + 100000);
+
+    TEST_ASSERT_TRUE(manager.updateWifiState(true, true));
+    TEST_ASSERT_EQUAL_INT(1, SntpMock::configCallCount());
+    SntpMock::setSyncStatus(SNTP_SYNC_STATUS_COMPLETED);
+    advanceMillis(100);
+    TimeManager::PollResult synced = manager.poll(millis(), false);
+    TEST_ASSERT_TRUE(synced.ntp == TimeManager::NtpOutcome::Synced);
+
+    // The periodic resync starts and gets no answer.
+    advanceMillis(Config::NTP_SYNC_INTERVAL_MS);
+    TEST_ASSERT_TRUE(manager.poll(millis(), false).ntp == TimeManager::NtpOutcome::None);
+    TEST_ASSERT_EQUAL_INT(2, SntpMock::configCallCount());
+    advanceMillis(Config::NTP_SYNC_TIMEOUT_MS + 1);
+    TEST_ASSERT_TRUE(manager.poll(millis(), false).ntp == TimeManager::NtpOutcome::TimedOut);
+
+    // No new try straight away...
+    advanceMillis(1);
+    TEST_ASSERT_TRUE(manager.poll(millis(), false).ntp == TimeManager::NtpOutcome::None);
+    advanceMillis(Config::NTP_RETRY_MS - Config::NTP_SYNC_TIMEOUT_MS - 10);
+    manager.poll(millis(), false);
+    TEST_ASSERT_EQUAL_INT(2, SntpMock::configCallCount());
+    // ...only once NTP_RETRY_MS has passed since the failed one started.
+    advanceMillis(10);
+    manager.poll(millis(), false);
+    TEST_ASSERT_EQUAL_INT(3, SntpMock::configCallCount());
+}
+
+void test_time_manager_ntp_reports_no_outcome_while_waiting() {
+    StorageManager storage;
+    storage.begin();
+    TimeManager manager;
+    manager.begin(storage);
+
+    TEST_ASSERT_TRUE(manager.updateWifiState(true, true));
+    advanceMillis(Config::NTP_SYNC_TIMEOUT_MS / 2);
+    TEST_ASSERT_TRUE(manager.poll(millis(), false).ntp == TimeManager::NtpOutcome::None);
+    advanceMillis(Config::NTP_SYNC_TIMEOUT_MS);
+    TEST_ASSERT_TRUE(manager.poll(millis(), false).ntp == TimeManager::NtpOutcome::TimedOut);
+    advanceMillis(1);
+    TEST_ASSERT_TRUE(manager.poll(millis(), false).ntp == TimeManager::NtpOutcome::None);
+}
+
 void test_time_manager_prefers_timezone_name_over_legacy_index() {
     StorageManager storage;
     storage.begin();
@@ -644,6 +697,8 @@ int main(int, char **) {
     RUN_TEST(test_time_manager_ntp_uses_default_public_servers_when_custom_server_is_empty);
     RUN_TEST(test_time_manager_ntp_uses_custom_server_when_configured);
     RUN_TEST(test_time_manager_set_ntp_server_pref_restarts_sync_with_new_server);
+    RUN_TEST(test_time_manager_ntp_waits_retry_interval_after_timeout_once_synced);
+    RUN_TEST(test_time_manager_ntp_reports_no_outcome_while_waiting);
     RUN_TEST(test_time_manager_prefers_timezone_name_over_legacy_index);
     RUN_TEST(test_time_manager_migrates_legacy_timezone_index_to_name);
     RUN_TEST(test_time_manager_set_timezone_index_persists_name_and_index);

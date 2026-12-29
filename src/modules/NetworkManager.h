@@ -70,6 +70,10 @@ public:
     void noteStaConnectFailure();
     bool isStartupStaRetryQuiet(uint32_t now_ms) const;
     void requestHostnameCheck() { hostname_check_pending_.store(true, std::memory_order_release); }
+    // InternetWatchdog decided the link is up but nothing gets through. Any
+    // task may call this; the next poll() drops the station and reconnects
+    // (skipped while not connected or while an OTA upload runs).
+    void requestInternetRecovery() { internet_recovery_requested_.store(true, std::memory_order_release); }
 
     bool setEnabled(bool enabled);
     bool applyEnabledIfDirty();
@@ -128,6 +132,8 @@ private:
     void stopMdns();
     void setWifiState(WifiState state) { wifi_state_.store(state, std::memory_order_relaxed); }
     void notifyStateChangeIfNeeded();
+    // Forget the current station link and schedule startSta() shortly.
+    void dropStaConnection(uint32_t now_ms);
 
     StorageManager *storage_ = nullptr;
     std::unique_ptr<WebServerBackend> server_backend_;
@@ -152,6 +158,7 @@ private:
     String hostname_;
     NetworkHostname network_hostname_;
     std::atomic<bool> hostname_check_pending_{false};
+    std::atomic<bool> internet_recovery_requested_{false};
     uint32_t hostname_last_poll_ms_ = 0;
     String ap_ssid_;
     String wifi_scan_options_;

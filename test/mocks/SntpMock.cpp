@@ -7,6 +7,7 @@ namespace {
 sntp_sync_status_t g_status = SNTP_SYNC_STATUS_RESET;
 bool g_enabled = false;
 bool g_config_called = false;
+int g_config_calls = 0;
 char g_last_tz[64] = {0};
 char g_last_server1[64] = {0};
 char g_last_server2[64] = {0};
@@ -20,6 +21,7 @@ void reset() {
     g_status = SNTP_SYNC_STATUS_RESET;
     g_enabled = false;
     g_config_called = false;
+    g_config_calls = 0;
     g_last_tz[0] = '\0';
     g_last_server1[0] = '\0';
     g_last_server2[0] = '\0';
@@ -36,6 +38,10 @@ bool isEnabled() {
 
 bool wasConfigCalled() {
     return g_config_called;
+}
+
+int configCallCount() {
+    return g_config_calls;
 }
 
 const char *lastTimezone() {
@@ -77,6 +83,7 @@ void esp_sntp_stop(void) {
 void configTzTime(const char *tz, const char *server1, const char *server2, const char *server3) {
     g_enabled = true;
     g_config_called = true;
+    g_config_calls++;
     if (!tz) {
         g_last_tz[0] = '\0';
     } else {

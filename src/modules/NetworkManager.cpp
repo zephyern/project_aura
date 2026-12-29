@@ -888,6 +888,16 @@ void AuraNetworkManager::poll() {
         startScan();
     }
 
+    if (internet_recovery_requested_.exchange(false, std::memory_order_acq_rel)) {
+        if (state() == WIFI_STATE_STA_CONNECTED && !ota_busy) {
+            // The link looks up but nothing gets through (InternetWatchdog,
+            // docs/NETWORK_RECOVERY.md). Same path as a detected link loss:
+            // startSta() disconnects and associates again from scratch.
+            Logger::log(Logger::Warn, "WiFi", "reconnecting: link is up but the internet is unreachable");
+            dropStaConnection(millis());
+        }
+    }
+
     if (state() == WIFI_STATE_STA_CONNECTED) {
         // Periodic check of actual WiFi link while connected.
         static uint32_t last_check_ms = 0;
@@ -934,15 +944,7 @@ void AuraNetworkManager::poll() {
                                     static_cast<unsigned>(sta_link_fail_streak_),
                                     static_cast<unsigned>(wifi_connected_since_ms_ == 0 ? 0 : (now - wifi_connected_since_ms_) / 1000),
                                     rssi_text);
-                        stopMdns();
-                        setWifiState(WIFI_STATE_OFF);
-                        wifi_connected_since_ms_ = 0;
-                        sta_last_rssi_valid_ = false;
-                        sta_last_rssi_dbm_ = 0;
-                        sta_link_fail_streak_ = 0;
-                        wifi_retry_at_ms_ = now + Config::WIFI_CONNECT_RETRY_DELAY_MS;
-                        wifi_retry_count_ = 0;
-                        wifi_ui_dirty_ = true;
+                        dropStaConnection(now);
                     }
                 }
             }
@@ -950,6 +952,18 @@ void AuraNetworkManager::poll() {
     }
     WebHandlersPollDeferred();
     notifyStateChangeIfNeeded();
+}
+
+void AuraNetworkManager::dropStaConnection(uint32_t now_ms) {
+    stopMdns();
+    setWifiState(WIFI_STATE_OFF);
+    wifi_connected_since_ms_ = 0;
+    sta_last_rssi_valid_ = false;
+    sta_last_rssi_dbm_ = 0;
+    sta_link_fail_streak_ = 0;
+    wifi_retry_at_ms_ = now_ms + Config::WIFI_CONNECT_RETRY_DELAY_MS;
+    wifi_retry_count_ = 0;
+    wifi_ui_dirty_ = true;
 }
 
 void AuraNetworkManager::warmupIfDisabled() {

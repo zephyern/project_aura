@@ -59,6 +59,7 @@
 #include "web/WebUiBridge.h"
 
 #include "core/BootState.h"
+#include "core/InternetHealth.h"
 
 #include "ui/UiController.h"
 #include "ui/ThemeManager.h"
@@ -1091,6 +1092,9 @@ void loop()
         TimeManager::PollResult time_poll = timeManager.poll(now, sensor_i2c_ready);
         mqttManager.setSystemTimeValid(timeManager.isSystemTimeValid());
         uiController.onTimePoll(time_poll);
+        // Wi-Fi "connected" but nothing gets through: reconnect (docs/NETWORK_RECOVERY.md).
+        static InternetHealth internet_health;
+        internet_health.poll(now, networkManager, time_poll.ntp, weatherManager.snapshot());
     }
     // RTC/NTP/manual reconciliation may establish trust during poll(). Daily
     // history only updates on data changes, so do not defer this transition to

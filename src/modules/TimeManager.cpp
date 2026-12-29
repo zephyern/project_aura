@@ -5,6 +5,7 @@
 // Purchase a Commercial License: see COMMERCIAL_LICENSE_SUMMARY.md
 
 #include "modules/TimeManager.h"
+#include "core/NtpSchedule.h"
 #include "core/TimeZonePreview.h"
 
 #include <ctype.h>
@@ -1413,6 +1414,7 @@ TimeManager::PollResult TimeManager::ntpPoll(uint32_t now_ms,
                 }
                 result.state_changed = true;
                 result.time_updated = true;
+                result.ntp = NtpOutcome::Synced;
                 return result;
             }
         }
@@ -1423,17 +1425,13 @@ TimeManager::PollResult TimeManager::ntpPoll(uint32_t now_ms,
             ntp_syncing_ = false;
             ntp_err_ = true;
             result.state_changed = true;
+            result.ntp = NtpOutcome::TimedOut;
         }
         return result;
     }
 
-    if (ntp_last_sync_ms_ == 0) {
-        if (ntp_last_attempt_ms_ == 0 || (now_ms - ntp_last_attempt_ms_) >= Config::NTP_RETRY_MS) {
-            if (requestNtpSync()) {
-                result.state_changed = true;
-            }
-        }
-    } else if ((now_ms - ntp_last_sync_ms_) >= Config::NTP_SYNC_INTERVAL_MS) {
+    if (NtpSchedule::syncDue(now_ms, ntp_last_sync_ms_, ntp_last_attempt_ms_, ntp_err_, Config::NTP_RETRY_MS,
+                             Config::NTP_SYNC_INTERVAL_MS)) {
         if (requestNtpSync()) {
             result.state_changed = true;
         }
