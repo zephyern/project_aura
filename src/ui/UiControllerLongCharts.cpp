@@ -12,6 +12,7 @@
 
 #include <utility>
 
+#include "core/InternalRam.h"
 #include "core/Logger.h"
 #include "modules/ChartsHistory.h"
 #include "modules/HourlySummary.h"
@@ -287,8 +288,12 @@ UiController::PeriodChartStatus UiController::load_period_chart(LongRange range,
 
     // The same read as the web dashboard's long charts (LongChartLoad).
     LongChartLoad::Chart chart;
-    switch (LongChartLoad::load(spec.load, longHistory, LongHistory::ChartCaller::MainLoop, layout,
-                                LongChartLoad::Metric{metric_id, has_source, source}, chart)) {
+    const InternalRam::Snapshot ram_before = InternalRam::read();
+    const LongChartLoad::Status load_status = LongChartLoad::load(
+        spec.load, longHistory, LongHistory::ChartCaller::MainLoop, layout,
+        LongChartLoad::Metric{metric_id, has_source, source}, chart);
+    InternalRam::logChange("Charts", LongChartLoad::name(spec.load), ram_before, InternalRam::read());
+    switch (load_status) {
         case LongChartLoad::Status::Ready:
             break;
         case LongChartLoad::Status::HistoryOff:

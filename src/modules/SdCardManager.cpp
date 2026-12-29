@@ -30,6 +30,8 @@
 #include <esp_err.h>
 #include <esp_log.h>
 #include <esp_vfs_fat.h>
+
+#include "core/InternalRam.h"
 #endif
 
 namespace {
@@ -446,7 +448,9 @@ bool SdCardManager::mountLocked() {
     mount_config.use_one_fat = false;
 
     // Keep the SDK's first mount/FatFs error in the serial log.
+    const InternalRam::Snapshot ram_before_mount = InternalRam::read();
     err = esp_vfs_fat_sdspi_mount(kMountPoint, &host, &slot_config, &mount_config, &card_);
+    InternalRam::logChange("SD", "mount", ram_before_mount, InternalRam::read());
     if (err != ESP_OK) {
         mount_retryable_ = err == ESP_ERR_TIMEOUT || err == ESP_ERR_INVALID_CRC ||
                            err == ESP_ERR_INVALID_RESPONSE;

@@ -103,3 +103,7 @@ CONFIG_LV_ASSERT_HANDLER_INCLUDE=""
 # Match Display Panel's capacities; all consumers use the managed touch ABI.
 CONFIG_ESP_LCD_TOUCH_MAX_POINTS=5
 CONFIG_ESP_LCD_TOUCH_MAX_BUTTONS=5
+# TLS buffers (weather and MQTT) in PSRAM, not internal RAM: each session
+# took one ~17 KB internal piece plus handshake memory, and internal RAM is
+# what Wi-Fi, lwIP and DNS run on (docs/MEMORY.md).
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
