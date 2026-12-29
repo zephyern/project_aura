@@ -20,25 +20,29 @@ constexpr const char *kTag = "ChartAxis";
 } // namespace
 
 bool UiController::chart_frame(lv_obj_t *chart, ChartAxisView::Frame &out) {
-    ChartFrameEntry *free_entry = nullptr;
-    for (ChartFrameEntry &entry : chart_frames_) {
-        if (entry.chart == chart) {
-            out = entry.frame;
-            return true;
-        }
-        if (!entry.chart && !free_entry) free_entry = &entry;
-    }
-    if (!free_entry) {
-        LOGE(kTag, "no room to remember chart %u's edges", static_cast<unsigned>(kChartFrameCount + 1));
-        return false;
+    if (const ChartAxisView::Frame *known = chart_frames_.find(chart)) {
+        out = *known;
+        return true;
     }
     // First sight of this chart: its edges as the layout made them.
     lv_obj_update_layout(chart);
-    free_entry->chart = chart;
-    free_entry->frame.left = lv_obj_get_x(chart);
-    free_entry->frame.right = lv_obj_get_x(chart) + lv_obj_get_width(chart);
-    out = free_entry->frame;
+    ChartAxisView::Frame frame;
+    frame.left = lv_obj_get_x(chart);
+    frame.right = lv_obj_get_x(chart) + lv_obj_get_width(chart);
+    if (!chart_frames_.add(chart, frame)) {
+        LOGE(kTag, "no room to remember chart %u's edges (%u live charts)",
+             static_cast<unsigned>(chart_frames_.size() + 1), static_cast<unsigned>(chart_frames_.size()));
+        return false;
+    }
+    // The sensor screen is deleted when you leave it and built again with new
+    // charts: forget this one's edges when it goes.
+    lv_obj_add_event_cb(chart, on_chart_frame_deleted_cb, LV_EVENT_DELETE, nullptr);
+    out = frame;
     return true;
+}
+
+void UiController::on_chart_frame_deleted_cb(lv_event_t *e) {
+    if (instance_) instance_->chart_frames_.forget(lv_event_get_target(e));
 }
 
 // The chart's day band and message are its siblings, placed on the chart
@@ -64,13 +68,11 @@ bool UiController::chart_axis_enabled() const {
 }
 
 void UiController::restore_chart_frame(lv_obj_t *chart) {
-    for (const ChartFrameEntry &entry : chart_frames_) {
-        if (entry.chart != chart) continue;
-        lv_obj_set_x(chart, entry.frame.left);
-        lv_obj_set_width(chart, entry.frame.right - entry.frame.left);
-        follow_chart_frame(chart);
-        return;
-    }
+    const ChartAxisView::Frame *frame = chart_frames_.find(chart);
+    if (!frame) return;
+    lv_obj_set_x(chart, frame->left);
+    lv_obj_set_width(chart, frame->right - frame->left);
+    follow_chart_frame(chart);
 }
 
 void UiController::apply_stock_axis(lv_obj_t *chart,

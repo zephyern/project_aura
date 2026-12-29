@@ -8,12 +8,14 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
 
 #include <Arduino.h>
 #include "core/NetworkHostname.h"
 #include "core/CaptiveDnsServer.h"
 #include "core/WifiScanSession.h"
 #include "core/WifiScanTransition.h"
+#include "core/WifiJoinLog.h"
 #include "modules/StorageManager.h"
 #include "web/WebContext.h"
 #include "web/WebTransport.h"
@@ -68,6 +70,12 @@ public:
     void serviceWakeQuiescence();
     void noteStaConnectTransientFailure(uint32_t reason);
     void noteStaConnectFailure();
+    // Every disconnect reason the driver reports while a join attempt runs,
+    // so the failure line can name them (core/WifiJoinLog.h).
+    void noteStaConnectReason(uint32_t reason);
+    // The disconnect event is the echo of Aura's own WiFi.disconnect() /
+    // WiFi.mode(WIFI_OFF), not something the router did.
+    bool isOwnDisconnectEvent(uint32_t reason, uint32_t now_ms) const;
     bool isStartupStaRetryQuiet(uint32_t now_ms) const;
     void requestHostnameCheck() { hostname_check_pending_.store(true, std::memory_order_release); }
     // InternetWatchdog decided the link is up but nothing gets through. Any
@@ -117,6 +125,8 @@ private:
     void startServerIfNeeded();
     void resetStaConnectAttemptState();
     void scheduleStaRetry(const char *log_reason, bool warn = true);
+    // Call right before Aura itself disconnects the station.
+    void markOwnDisconnect();
     void resetColdBootStaAssist();
     void shutdownWifi(bool erase_sdk_credentials);
     void applyRuntimeWiFiSettings(const Config::WifiSettings &settings);
@@ -182,6 +192,13 @@ private:
     std::atomic<uint8_t> wifi_connect_transient_failures_{0};
     std::atomic<uint32_t> wifi_connect_last_transient_reason_{0};
     std::atomic<bool> wifi_connect_failed_{false};
+    // Reasons of the current join attempt; written by the Wi-Fi event task.
+    mutable std::mutex wifi_attempt_reasons_mutex_;
+    WifiJoinLog::ReasonTally wifi_attempt_reasons_;
+    std::atomic<bool> own_disconnect_requested_{false};
+    std::atomic<uint32_t> own_disconnect_at_ms_{0};
+    // Failed joins since the last successful one (network task only).
+    WifiJoinLog::JoinStreak join_streak_;
     std::atomic<uint32_t> wifi_startup_retry_quiet_until_ms_{0};
     bool wifi_cold_boot_warmup_pending_ = false;
     bool wifi_cold_boot_warmup_active_ = false;
