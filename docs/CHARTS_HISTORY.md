@@ -257,7 +257,8 @@ the zone colours behind it visible.
 - The band breaks wherever the line breaks: a missing interval, a value that is not finite,
   or (for sensors whose values cannot be negative) a negative value, at either end.
 - With the band on, the Y axis grows to fit the band as well as the line, so the band is
-  never cut off. The MIN/NOW/MAX labels still show the line's values.
+  never cut off. The MIN/NOW/MAX labels still show the line's values. (Month, Year and All
+  do the opposite: their scale fits the line alone; see "Scale of the long charts".)
 - A chart with two lines (the temperature chart with weather on, `docs/WEATHER.md`) draws one
   band per line, each in its own line's colour; the Y axis fits both lines and both bands.
 - Temperature and pressure go through the same unit conversion as the line (°C/°F,
@@ -284,8 +285,8 @@ How it is built:
   fills the rectangles with `lv_draw_fill`.
 
 Host tests: `test/test_chart_band` (LVGL mapping, interpolation, gaps, crowded columns,
-bad input), `test/test_chart_plot` (scaling, conversion, filters, scale widening, entries
-without a range), `test/test_charts_history` (`metricValid`, `metricHasRange`).
+bad input, a band past the scale cut at the edges with its slope kept), `test/test_chart_plot`
+(scaling, conversion, filters, scale widening and the line-only scale, entries without a range), `test/test_charts_history` (`metricValid`, `metricHasRange`).
 
 Not verified on hardware: how readable the band is on the real panels (4.3" and 7"); the
 opacity may need tuning after a look on a device.
@@ -298,7 +299,7 @@ every save there. With the band on it asks `GET /api/charts` with `stats=1`, whi
 returns each interval's `min` and `max` (null for a legacy snapshot or a gap), and every line
 gets a band in its own colour at 40 % opacity under it. The rules are the device's: the band
 breaks wherever the line breaks and at every interval without a range, and the scale grows
-to fit the band; the min/max under each chart still show the line's values. With the band
+to fit the band (`bandScale: 'widens'`; Month, Year and All pass `'line'`, below); the min/max under each chart still show the line's values. With the band
 off the page asks for and draws exactly what it did before. If the settings cannot be read,
 the Charts tab says so in red and draws nothing.
 
@@ -362,6 +363,36 @@ local days ending today (see "Rolling windows" below):
   window ending today) the hour changes, never on the five-second refresh.
   The optional gas chart shows only records of the gas sensor fitted now.
 - Turning the setting off while Month is on screen returns that chart to 3h.
+
+### Scale of the long charts
+
+Month, Year and All fit the Y scale to the **line alone**; the band does not widen it
+(`ChartPlot::BandScale::LineOnly`). Daniel, Dec 29, 2026: "for monthly we should focus on
+the line, not the bars". A long chart's band is each day's (or week's) lowest and highest
+reading, so one short spike (a VOC index jumping to 480 for a few minutes while the 3-hour
+averages stay between 43 and 158) used to stretch the scale to 0–800 and squash the line
+into the bottom fifth of the plot. Now the scale fits 43–158 (0–200 with the value scale on)
+and the band is cut at the plot's top and bottom rows.
+
+- **Cutting:** `ChartBand::forEachRect` interpolates the band's edges towards their real
+  values and cuts each pixel column at the plot, so a band peak past the top keeps its
+  slope instead of bending at the edge; a column wholly beyond an edge draws nothing.
+- **Unchanged:** the 1h/3h/24h charts' band still widens their scale (`BandScale::Widens`),
+  and the MIN/NOW/MAX tags show the line's values as before.
+- **Why the top was 800:** the value scale (`axis_enabled`) always has four divisions on a
+  round step of 1, 2 or 5 times a power of ten, starting at a multiple of the step at or
+  below the lowest value (`MultiChartAxis::fit`). For a band reaching about 480: a step of
+  100 gives at most 0–400, too short, so the step became 200 and the top 4 × 200 = 800. Not
+  a bug in the fit; it was the band, now out of the scale, that asked for it. A line of
+  43–158 gets a step of 50: 0–200.
+- **Web dashboard:** the same rule: `buildChartSvg` takes `bandScale` (`'widens'` for
+  1h/3h/24h, `'line'` for Month, Year and All; a band without one is refused with an error),
+  and the bands are drawn inside a clip of the plot.
+
+Host tests: `test/test_chart_plot` (a line-only band leaves the scale to the line, also with
+no line), `test/test_chart_band` (the cut), `test/test_long_chart_series` (the Month step
+band leaves the scale alone), `scripts/tests/dashboard-chart-band.test.mjs` (the web rule and
+the clip) and `dashboard-chart-month.test.mjs` (Month, Year and All pass `'line'`).
 
 ### Rolling windows
 

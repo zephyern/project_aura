@@ -57,7 +57,7 @@ Stats plotLine(const Sample *samples, size_t count, const Options &options, int3
 }
 
 void plotBand(const Sample *samples, size_t count, int64_t pos_first, int64_t pos_step, const Options &options,
-              ChartBand::Point *band, Stats &stats) {
+              BandScale scale, ChartBand::Point *band, Stats &stats) {
     bool any = false;
     float band_min = 0.0f;
     float band_max = 0.0f;
@@ -81,7 +81,7 @@ void plotBand(const Sample *samples, size_t count, int64_t pos_first, int64_t po
             if (high > band_max) band_max = high;
         }
     }
-    if (any) widen(stats, band_min, band_max);
+    if (any && scale == BandScale::Widens) widen(stats, band_min, band_max);
 }
 
 void widenSpan(Span &span, bool has_values, float scale_min, float scale_max) {

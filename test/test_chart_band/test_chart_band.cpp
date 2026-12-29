@@ -168,6 +168,40 @@ void test_band_entirely_outside_is_empty() {
     TEST_ASSERT_EQUAL(static_cast<int>(Result::Empty), static_cast<int>(run({point(30, 1, 2)}, f)));
 }
 
+// A long chart's scale fits the line alone (ChartPlot::BandScale::LineOnly),
+// so its band can reach past the plot: it is cut at the top and bottom rows.
+void test_band_past_the_scale_is_cut_at_the_edges() {
+    const std::vector<Point> points = {point(0, -40, 300), point(1, -40, 300)};
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Drawn), static_cast<int>(run(points, frame(1))));
+    TEST_ASSERT_EQUAL_UINT32(1, g_rects.size());
+    TEST_ASSERT_EQUAL_INT32(0, g_rects[0].y1);
+    TEST_ASSERT_EQUAL_INT32(100, g_rects[0].y2);
+}
+
+// The envelope runs towards the real value and is cut per column, so a peak
+// past the top keeps its slope instead of bending at the edge: high 0 -> 200
+// over 10 columns climbs 20 rows a column and reaches the top at column 5.
+void test_clipped_peak_keeps_its_slope() {
+    const std::vector<Point> points = {point(0, 0, 0), point(1, 0, 200)};
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Drawn), static_cast<int>(run(points, frame(1))));
+    TEST_ASSERT_EQUAL_UINT32(6, g_rects.size());
+    TEST_ASSERT_EQUAL_INT32(13, g_rects[3].x1);
+    TEST_ASSERT_EQUAL_INT32(40, g_rects[3].y1);
+    TEST_ASSERT_EQUAL_INT32(15, g_rects[5].x1);
+    TEST_ASSERT_EQUAL_INT32(20, g_rects[5].x2);
+    TEST_ASSERT_EQUAL_INT32(0, g_rects[5].y1);
+    TEST_ASSERT_EQUAL_INT32(100, g_rects[5].y2);
+    assertNoOverlap();
+}
+
+void test_band_wholly_beyond_an_edge_draws_nothing() {
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Empty),
+                      static_cast<int>(run({point(0, 150, 200), point(1, 150, 200)}, frame(1))));
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Empty),
+                      static_cast<int>(run({point(0, -50, -10), point(1, -50, -10)}, frame(1))));
+    TEST_ASSERT_EQUAL_UINT32(0, g_rects.size());
+}
+
 void test_no_values_is_empty() {
     const std::vector<Point> points = {gap(0), gap(1)};
     TEST_ASSERT_EQUAL(static_cast<int>(Result::Empty), static_cast<int>(run(points, frame(1))));
@@ -209,6 +243,9 @@ int main(int, char **) {
     RUN_TEST(test_positions_in_seconds_align_with_the_line_axis);
     RUN_TEST(test_band_is_cut_at_the_first_and_last_column);
     RUN_TEST(test_band_entirely_outside_is_empty);
+    RUN_TEST(test_band_past_the_scale_is_cut_at_the_edges);
+    RUN_TEST(test_clipped_peak_keeps_its_slope);
+    RUN_TEST(test_band_wholly_beyond_an_edge_draws_nothing);
     RUN_TEST(test_no_values_is_empty);
     RUN_TEST(test_bad_frames_draw_nothing);
     RUN_TEST(test_bad_points_draw_nothing);

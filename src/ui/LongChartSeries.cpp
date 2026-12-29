@@ -72,7 +72,7 @@ void Builder::spans(std::vector<Span> &out) const {
 void plotStepBand(const ChartPlot::Sample *samples, const Span *spans, size_t count,
                   const ChartPlot::Options &options, std::vector<ChartBand::Point> &out, ChartPlot::Stats &stats) {
     std::vector<ChartBand::Point> values(count);
-    ChartPlot::plotBand(samples, count, 0, 1, options, values.data(), stats);
+    ChartPlot::plotBand(samples, count, 0, 1, options, ChartPlot::BandScale::LineOnly, values.data(), stats);
     out.assign(2 * count, ChartBand::Point{});
     auto drawn = [&](size_t i) { return values[i].low != ChartBand::kNoValue && spans[i].valid; };
     // Gap points sit where the band last ended (before the first step: where

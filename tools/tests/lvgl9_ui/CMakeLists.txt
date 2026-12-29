@@ -17,7 +17,9 @@ add_executable(aura_ui_check ui_check.cpp ${fonts} ${images}
     "${AURA_ROOT}/src/ui/ChartPlot.cpp" "${AURA_ROOT}/src/ui/ChartBand.cpp"
     "${AURA_ROOT}/src/ui/VersionLabelLayout.cpp"
     "${AURA_ROOT}/src/ui/ChartFullScreen.cpp" "${AURA_ROOT}/src/ui/ChartFullScreenView.cpp"
-    "${AURA_ROOT}/src/ui/ChartHeaderTitle.cpp" "${AURA_ROOT}/src/ui/ChartHeaderView.cpp")
+    "${AURA_ROOT}/src/ui/ChartHeaderTitle.cpp" "${AURA_ROOT}/src/ui/ChartHeaderView.cpp"
+    "${AURA_ROOT}/src/ui/ChartValueAxis.cpp" "${AURA_ROOT}/src/ui/MultiChartAxis.cpp"
+    "${AURA_ROOT}/src/ui/LongChartSeries.cpp" "${AURA_ROOT}/src/modules/HistoryAggregate.cpp")
 target_include_directories(aura_ui_check PRIVATE "${AURA_ROOT}/src")
 target_link_libraries(aura_ui_check PRIVATE lvgl::lvgl)
 target_compile_features(aura_ui_check PRIVATE cxx_std_17)

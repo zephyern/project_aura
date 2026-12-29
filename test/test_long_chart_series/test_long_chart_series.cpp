@@ -231,6 +231,10 @@ void test_step_band_is_flat_over_each_day() {
     ChartPlot::Options options;
     options.point_scale = 10.0f;
     ChartPlot::Stats stats;
+    // The line's scale, as plotLine left it.
+    stats.has_values = true;
+    stats.scale_min = 20.0f;
+    stats.scale_max = 20.0f;
     std::vector<ChartBand::Point> band;
     LongChartSeries::plotStepBand(samples.data(), spans.data(), samples.size(), options, band, stats);
     TEST_ASSERT_EQUAL_UINT32(8, band.size());
@@ -251,9 +255,9 @@ void test_step_band_is_flat_over_each_day() {
     TEST_ASSERT_EQUAL_INT64(kStart + 3 * day, band[6].pos);
     TEST_ASSERT_EQUAL_INT64(kStart + 4 * day, band[7].pos);
     TEST_ASSERT_EQUAL_INT32(130, band[7].low);
-    // plotBand's widening: the axis covers both steps.
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 11.0f, stats.scale_min);
-    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 33.0f, stats.scale_max);
+    // A long chart's band leaves the scale to the line (BandScale::LineOnly).
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 20.0f, stats.scale_min);
+    TEST_ASSERT_FLOAT_WITHIN(1e-5f, 20.0f, stats.scale_max);
 }
 
 namespace {

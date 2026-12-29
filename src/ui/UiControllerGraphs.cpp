@@ -415,7 +415,8 @@ UiController::GraphSeriesStats UiController::populate_info_chart_series(lv_obj_t
     if (chart_band_enabled() && points > 1U) {
         std::vector<ChartBand::Point> &band = chart_bands_[static_cast<size_t>(line)].points;
         band.resize(points);
-        ChartPlot::plotBand(chart_samples_.data(), points, 0, 1, options, band.data(), plot);
+        ChartPlot::plotBand(chart_samples_.data(), points, 0, 1, options, ChartPlot::BandScale::Widens, band.data(),
+                            plot);
         show_chart_band(chart, line, series, 0, points - 1);
     } else {
         clear_chart_band(line);

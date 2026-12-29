@@ -29,16 +29,33 @@ bool validPoints(const Point *points, size_t count) {
 // point) are dropped, like LVGL clips the line to the chart.
 class Columns {
 public:
-    Columns(RectSink sink, void *context, int32_t x_min, int32_t x_max)
-        : sink_(sink), context_(context), x_min_(x_min), x_max_(x_max) {}
+    Columns(RectSink sink, void *context, int32_t x_min, int32_t x_max, int32_t y_min, int32_t y_max)
+        : sink_(sink), context_(context), x_min_(x_min), x_max_(x_max), y_min_(y_min), y_max_(y_max) {}
 
-    void add(int32_t x, int32_t top, int32_t bottom) {
+    // `top`/`bottom` are unclamped rows (rawY): a column is cut at the plot's
+    // top and bottom rows, and one lying wholly beyond an edge is dropped.
+    void add(int32_t x, int64_t top, int64_t bottom) {
         if (x < x_min_ || x > x_max_) return;
         if (top > bottom) {
-            const int32_t t = top;
+            const int64_t t = top;
             top = bottom;
             bottom = t;
         }
+        if (bottom < y_min_ || top > y_max_) return;
+        if (top < y_min_) top = y_min_;
+        if (bottom > y_max_) bottom = y_max_;
+        addClipped(x, static_cast<int32_t>(top), static_cast<int32_t>(bottom));
+    }
+
+    // Returns true when anything was drawn.
+    bool finish() {
+        closeColumn();
+        flushRun();
+        return drawn_;
+    }
+
+private:
+    void addClipped(int32_t x, int32_t top, int32_t bottom) {
         if (column_open_ && x == column_x_) {
             if (top < column_top_) column_top_ = top;
             if (bottom > column_bottom_) column_bottom_ = bottom;
@@ -51,14 +68,6 @@ public:
         column_bottom_ = bottom;
     }
 
-    // Returns true when anything was drawn.
-    bool finish() {
-        closeColumn();
-        flushRun();
-        return drawn_;
-    }
-
-private:
     void closeColumn() {
         if (!column_open_) return;
         column_open_ = false;
@@ -85,6 +94,8 @@ private:
     void *context_;
     int32_t x_min_;
     int32_t x_max_;
+    int32_t y_min_;
+    int32_t y_max_;
     bool column_open_ = false;
     int32_t column_x_ = 0;
     int32_t column_top_ = 0;
@@ -94,8 +105,18 @@ private:
     bool drawn_ = false;
 };
 
-int32_t interpolate(int32_t a, int32_t b, int32_t step, int32_t steps) {
-    return a + static_cast<int32_t>((static_cast<int64_t>(b - a) * step) / steps);
+int64_t interpolate(int64_t a, int64_t b, int32_t step, int32_t steps) {
+    return a + ((b - a) * step) / steps;
+}
+
+// yFor without the clamp, so a band reaching past the scale (a long chart's
+// scale fits the line alone, ChartPlot::BandScale::LineOnly) is interpolated
+// towards its real value and cut at the edge per column, not bent at it.
+int64_t rawY(const Frame &frame, int32_t value) {
+    const int64_t bottom = static_cast<int64_t>(frame.y0) + frame.height;
+    return ((static_cast<int64_t>(value) - frame.value_min) * (frame.y0 - bottom)) /
+               (static_cast<int64_t>(frame.value_max) - frame.value_min) +
+           bottom;
 }
 
 } // namespace
@@ -121,13 +142,13 @@ Result forEachRect(const Point *points, size_t count, const Frame &frame, RectSi
     if (!points || !sink) return Result::BadPoint;
     if (!validPoints(points, count)) return Result::BadPoint;
 
-    Columns columns(sink, context, frame.x0, frame.x0 + frame.width);
+    Columns columns(sink, context, frame.x0, frame.x0 + frame.width, frame.y0, frame.y0 + frame.height);
     for (size_t i = 0; i < count; ++i) {
         const Point &a = points[i];
         if (!hasValue(a)) continue;
         const int32_t xa = xFor(frame, a.pos);
-        const int32_t top_a = yFor(frame, a.high);
-        const int32_t bottom_a = yFor(frame, a.low);
+        const int64_t top_a = rawY(frame, a.high);
+        const int64_t bottom_a = rawY(frame, a.low);
         const bool joined = i + 1 < count && hasValue(points[i + 1]);
         if (!joined) {
             // End of a run (or a lone point): its own column.
@@ -141,8 +162,8 @@ Result forEachRect(const Point *points, size_t count, const Frame &frame, RectSi
             columns.add(xa, top_a, bottom_a);
             continue;
         }
-        const int32_t top_b = yFor(frame, b.high);
-        const int32_t bottom_b = yFor(frame, b.low);
+        const int64_t top_b = rawY(frame, b.high);
+        const int64_t bottom_b = rawY(frame, b.low);
         // Columns xa .. xb-1; column xb belongs to the next segment (or run end).
         for (int32_t step = 0; step < steps; ++step) {
             columns.add(xa + step, interpolate(top_a, top_b, step, steps), interpolate(bottom_a, bottom_b, step, steps));

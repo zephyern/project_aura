@@ -95,8 +95,9 @@ private:
 // chart's edges (ChartBand cuts it at the first and last column). Each 3-hour
 // line point of a day lies inside that day's low/high, so it stays inside the
 // band. `out` gets 2 x count points; a slot without a range gives two gap
-// points of no width at the previous step's end. Conversion, filtering and
-// the widening of stats.scale_min/scale_max are ChartPlot::plotBand's.
+// points of no width at the previous step's end. Conversion and filtering
+// are ChartPlot::plotBand's; like every long chart's band it leaves the scale
+// to the line (ChartPlot::BandScale::LineOnly).
 void plotStepBand(const ChartPlot::Sample *samples, const Span *spans, size_t count,
                   const ChartPlot::Options &options, std::vector<ChartBand::Point> &out, ChartPlot::Stats &stats);
 

@@ -7,6 +7,8 @@
 #include "ui/ChartHeaderTitle.h"
 #include "ui/ChartHeaderView.h"
 #include "ui/ChartPlot.h"
+#include "ui/ChartValueAxis.h"
+#include "ui/LongChartSeries.h"
 #include "ui/ThemeColorStorage.h"
 #include "ui/UiCo2CardPresentation.h"
 #include "ui/UiOutdoorTemp.h"
@@ -262,9 +264,15 @@ static lv_obj_t *g_band_chart = nullptr;
 struct BandFill {
     lv_layer_t *layer;
     lv_draw_fill_dsc_t fill;
+    ChartBand::Frame frame;
 };
 static void fill_band(const ChartBand::Rect &rect, void *context) {
     BandFill &draw = *static_cast<BandFill *>(context);
+    // A long chart's band can reach past its scale (ChartPlot::BandScale::LineOnly):
+    // what is drawn must stay inside the plot.
+    if (rect.y1 < draw.frame.y0 || rect.y2 > draw.frame.y0 + draw.frame.height || rect.x1 < draw.frame.x0 ||
+        rect.x2 > draw.frame.x0 + draw.frame.width)
+        fail("band drawn outside the plot", "band");
     const lv_area_t area = {rect.x1, rect.y1, rect.x2, rect.y2};
     lv_draw_fill(draw.layer, &draw.fill, &area);
 }
@@ -285,7 +293,7 @@ static void draw_bands(lv_event_t *e) {
         if (g_bands[i].points.empty()) continue;
         frame.pos_first = g_bands[i].pos_first;
         frame.pos_last = g_bands[i].pos_last;
-        BandFill draw{lv_event_get_layer(e), {}};
+        BandFill draw{lv_event_get_layer(e), {}, frame};
         lv_draw_fill_dsc_init(&draw.fill);
         draw.fill.color = g_bands[i].colour;
         draw.fill.opa = LV_OPA_40;  // kChartBandOpa
@@ -410,8 +418,11 @@ static void draw_temp_chart(size_t line_count, double line_step, size_t band_cou
         const int64_t step_s = static_cast<int64_t>(band_step * 3600.0);
         const int64_t first = static_cast<int64_t>(0.5 * line_step * 3600.0);
         g_bands[l].points.resize(band_count);
+        // 1h/3h/24h widen the scale for the band; Month leaves it to the line.
+        const ChartPlot::BandScale band_scale =
+            band_step <= 1.0 ? ChartPlot::BandScale::Widens : ChartPlot::BandScale::LineOnly;
         ChartPlot::plotBand(band.data(), band_count, static_cast<int64_t>(0.5 * band_step * 3600.0), step_s, options,
-                            g_bands[l].points.data(), stats);
+                            band_scale, g_bands[l].points.data(), stats);
         g_bands[l].colour = lines[l].colour;
         g_bands[l].pos_first = first;
         g_bands[l].pos_last = first + static_cast<int64_t>((line_count - 1) * line_step * 3600.0);
@@ -591,6 +602,87 @@ static void draw_co2_chart() {
     }
     lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, 400, 1200);
     lv_chart_set_div_line_count(chart, 4, 15);
+}
+
+// ---- A long chart whose band dwarfs its line (docs/CHARTS_HISTORY.md,
+// "Scale of the long charts") -------------------------------------------------
+// Daniel's VOC Month chart of Dec 29, 2026: history only since Dec 28, the
+// 3-hour line between 43 and 158, the two days' raw lows and highs reaching
+// 483. The firmware's own ChartPlot, LongChartSeries::plotStepBand,
+// ChartValueAxis and ChartBand; the CO2 page stands in for the VOC page.
+static void draw_spiky_month_chart() {
+    draw_co2_chart();
+    lv_obj_t *chart = objects.chart_co2_info;
+    while (lv_chart_series_t *s = lv_chart_get_series_next(chart, nullptr)) lv_chart_remove_series(chart, s);
+    lv_obj_remove_state(objects.btn_co2_range_24h, LV_STATE_CHECKED);
+    lv_obj_add_state(objects.btn_co2_range_month, LV_STATE_CHECKED);
+
+    constexpr size_t kLinePoints = 240;  // 30 days of 3-hour points
+    constexpr size_t kDays = 30;
+    constexpr int64_t kDay = 24 * 3600;
+    constexpr int64_t kSlot = 3 * 3600;
+    // The last 13 slots (Dec 28 15:00 to Dec 29 ~10:30) have readings.
+    const float values[13] = {61, 88, 158, 121, 96, 70, 52, 43, 49, 77, 112, 101, 94};
+    std::vector<ChartPlot::Sample> line(kLinePoints);
+    for (size_t i = 0; i < 13; ++i) {
+        ChartPlot::Sample &s = line[kLinePoints - 14 + i];
+        s.valid = s.has_range = true;
+        s.mean = values[i];
+        s.low = values[i] - 20;
+        s.high = values[i] + 20;
+    }
+    std::vector<ChartPlot::Sample> band(kDays);
+    std::vector<LongChartSeries::Span> spans(kDays);
+    for (size_t d = 0; d < kDays; ++d) {
+        spans[d].valid = true;
+        spans[d].start = static_cast<int64_t>(d) * kDay;
+        spans[d].end = spans[d].start + kDay;
+    }
+    band[kDays - 2] = {true, true, 90.0f, 1.0f, 483.0f};   // Dec 28: a few minutes at 483
+    band[kDays - 1] = {true, true, 80.0f, 20.0f, 434.0f};  // Dec 29 so far
+
+    ChartPlot::Options options;
+    std::vector<int32_t> line_values(kLinePoints);
+    ChartPlot::Stats stats = ChartPlot::plotLine(line.data(), kLinePoints, options, line_values.data());
+    LongChartSeries::plotStepBand(band.data(), spans.data(), kDays, options, g_bands[0].points, stats);
+    if (stats.scale_min != stats.min_value || stats.scale_max != stats.max_value)
+        fail("the band widened a long chart's scale", "Month");
+    ChartValueAxis::Limits limits;
+    ChartValueAxis::Range range;
+    if (!ChartValueAxis::fit(stats.scale_min, stats.scale_max, limits, range)) fail("no value axis", "Month");
+    // Fitted to the line: 0-200 (step 50), not 0-800 as when the band set it.
+    if (range.coord_min != 0 || range.coord_max != 200) fail("long chart scale is not the line's", "Month");
+
+    const lv_color_t colour = lv_color_hex(0x00c853);
+    lv_chart_set_point_count(chart, kLinePoints);
+    lv_chart_series_t *series = lv_chart_add_series(chart, colour, LV_CHART_AXIS_PRIMARY_Y);
+    for (size_t i = 0; i < kLinePoints; ++i)
+        lv_chart_set_value_by_id(chart, series, static_cast<uint32_t>(i), line_values[i]);
+    lv_chart_set_range(chart, LV_CHART_AXIS_PRIMARY_Y, range.coord_min, range.coord_max);
+    lv_chart_set_div_line_count(chart, ChartValueAxis::kLabels, 7);
+    g_bands[0].colour = colour;
+    g_bands[0].pos_first = kSlot / 2;
+    g_bands[0].pos_last = static_cast<int64_t>(kLinePoints - 1) * kSlot + kSlot / 2;
+    g_bands[1].points.clear();
+
+    lv_obj_t *container = lv_obj_get_parent(chart);
+    lv_obj_t *overlay = lv_obj_create(container);
+    lv_obj_remove_style_all(overlay);
+    lv_obj_update_layout(chart);
+    lv_obj_set_pos(overlay, lv_obj_get_x(chart), lv_obj_get_y(chart));
+    lv_obj_set_size(overlay, lv_obj_get_width(chart), lv_obj_get_height(chart));
+    lv_obj_move_to_index(overlay, lv_obj_get_index(chart));
+    g_band_chart = chart;
+    lv_obj_add_event_cb(overlay, &draw_bands, LV_EVENT_DRAW_MAIN, nullptr);
+
+    const lv_color_t card_bg = lv_obj_get_style_bg_color(objects.card_co2_pro, LV_PART_MAIN);
+    const lv_color_t border = lv_obj_get_style_border_color(objects.card_co2_pro, LV_PART_MAIN);
+    const lv_color_t text = lv_obj_get_style_text_color(objects.label_temp_value_1, LV_PART_MAIN);
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "MAX %.0f idx", static_cast<double>(stats.max_value));
+    add_badge(chart, LV_ALIGN_TOP_RIGHT, -8, 6, buf, card_bg, border, text);
+    std::snprintf(buf, sizeof(buf), "MIN %.0f idx", static_cast<double>(stats.min_value));
+    add_badge(chart, LV_ALIGN_BOTTOM_RIGHT, -8, -6, buf, card_bg, border, text);
 }
 
 // ---- Derived-reading charts (docs/CHARTS_HISTORY.md, "Derived readings") ---
@@ -1301,7 +1393,7 @@ int main(int argc, char **argv) {
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
-        objects.page_sensors_info};
+        objects.page_sensors_info, objects.page_sensors_info};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
         if (index == 15) {
@@ -1428,6 +1520,18 @@ int main(int argc, char **argv) {
                 draw_header_title(HeaderMode::Full, *widest_language, widest.c_str(), two.c_str());
             }
         }
+        if (index == 40) {
+            // A long chart whose band dwarfs its line, full screen.
+            full_screen_off();
+            clear_chart_header();
+            full_screen_on(objects.co2_info_graph, objects.chart_co2_info);
+            draw_spiky_month_chart();
+            ChartFullScreenView::hideButtons(g_full_saved);
+            full_arrow_on(objects.co2_info_graph, objects.chart_co2_info, true);
+            set_chart_header("VOC", "94", "idx", false, true);
+            draw_header_title(HeaderMode::Full, kLanguages[0], "VOC | Month | Nov 30 \u2013 Dec 29",
+                              "VOC | Month\nNov 30 \u2013 Dec 29");
+        }
         lv_screen_load(screens[index]);
         if (index == 31 || index == 33) {
             // Dew point and mold risk charts: the MR/DP buttons clear of the chart.
@@ -1445,7 +1549,7 @@ int main(int argc, char **argv) {
             lv_obj_t *chart = index == 23 ? objects.chart_temp_info : objects.chart_co2_info;
             check_full_layout(panel, chart, index == 23 ? objects.btn_temp_range_all : objects.btn_co2_range_all, false);
         }
-        if ((index >= 24 && index <= 26) || index == 38 || index == 39) {
+        if ((index >= 24 && index <= 26) || (index >= 38 && index <= 40)) {
             const bool co2 = index == 26 || index >= 38;
             check_full_layout(co2 ? objects.co2_info_graph : objects.temperature_info_graph,
                               co2 ? objects.chart_co2_info : objects.chart_temp_info,
@@ -1472,5 +1576,5 @@ int main(int argc, char **argv) {
     // checked after the last screen, and the process ends here.
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
               "two-line temperature chart, Settings with MORE and the MORE page in every language, and the full-screen chart arrow and layout "
-              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, and the derived-reading pages (switch off and charts) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
+              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, and the derived-reading pages (switch off and charts) and a Month chart whose band dwarfs its line (scale fitted to the line, band cut at the plot) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
 }

@@ -54,7 +54,7 @@ void test_band_widens_only_the_scale() {
     Options options;
     options.point_scale = 10.0f;
     Stats stats = ChartPlot::plotLine(samples, 2, options, line);
-    ChartPlot::plotBand(samples, 2, 0, 1, options, band, stats);
+    ChartPlot::plotBand(samples, 2, 0, 1, options, ChartPlot::BandScale::Widens, band, stats);
     TEST_ASSERT_EQUAL_INT64(0, band[0].pos);
     TEST_ASSERT_EQUAL_INT64(1, band[1].pos);
     TEST_ASSERT_EQUAL_INT32(195, band[0].low);
@@ -67,6 +67,36 @@ void test_band_widens_only_the_scale() {
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 24.5f, stats.scale_max);
 }
 
+void test_line_only_band_leaves_the_scale_to_the_line() {
+    // A long chart: a day with a tall spike must not squash the line.
+    const Sample samples[] = {sample(43.0f, 1.0f, 483.0f), sample(158.0f, 20.0f, 434.0f)};
+    int32_t line[2] = {};
+    ChartBand::Point band[2];
+    Options options;
+    Stats stats = ChartPlot::plotLine(samples, 2, options, line);
+    ChartPlot::plotBand(samples, 2, 0, 1, options, ChartPlot::BandScale::LineOnly, band, stats);
+    // The band is still filled in full; the plot clips it (ChartBand::yFor).
+    TEST_ASSERT_EQUAL_INT32(1, band[0].low);
+    TEST_ASSERT_EQUAL_INT32(483, band[0].high);
+    TEST_ASSERT_EQUAL_INT32(434, band[1].high);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 43.0f, stats.scale_min);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 158.0f, stats.scale_max);
+}
+
+void test_line_only_band_without_line_sets_no_scale() {
+    Sample no_line = sample(0.0f, 10.0f, 20.0f);
+    no_line.mean = NAN;
+    const Sample samples[] = {no_line};
+    int32_t line[1] = {};
+    ChartBand::Point band[1];
+    Options options;
+    Stats stats = ChartPlot::plotLine(samples, 1, options, line);
+    ChartPlot::plotBand(samples, 1, 0, 1, options, ChartPlot::BandScale::LineOnly, band, stats);
+    TEST_ASSERT_FALSE(stats.has_values);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, stats.scale_min);
+    TEST_ASSERT_FLOAT_WITHIN(1e-4f, 0.0f, stats.scale_max);
+}
+
 void test_transform_applies_to_line_and_band() {
     const Sample samples[] = {sample(20.0f, 10.0f, 30.0f)};
     int32_t line[1] = {};
@@ -74,7 +104,7 @@ void test_transform_applies_to_line_and_band() {
     Options options;
     options.transform = toFahrenheit;
     Stats stats = ChartPlot::plotLine(samples, 1, options, line);
-    ChartPlot::plotBand(samples, 1, 5, 1, options, band, stats);
+    ChartPlot::plotBand(samples, 1, 5, 1, options, ChartPlot::BandScale::Widens, band, stats);
     TEST_ASSERT_EQUAL_INT32(68, line[0]);
     TEST_ASSERT_EQUAL_INT32(50, band[0].low);
     TEST_ASSERT_EQUAL_INT32(86, band[0].high);
@@ -88,7 +118,7 @@ void test_negative_values_are_filtered_when_required() {
     Options options;
     options.require_non_negative = true;
     Stats stats = ChartPlot::plotLine(samples, 3, options, line);
-    ChartPlot::plotBand(samples, 3, 0, 1, options, band, stats);
+    ChartPlot::plotBand(samples, 3, 0, 1, options, ChartPlot::BandScale::Widens, band, stats);
     TEST_ASSERT_EQUAL_INT32(ChartBand::kNoValue, line[0]);
     TEST_ASSERT_EQUAL_INT32(3, line[1]);
     TEST_ASSERT_EQUAL_INT32(ChartBand::kNoValue, band[0].low);
@@ -102,7 +132,7 @@ void test_non_finite_values_are_gaps() {
     ChartBand::Point band[2];
     Options options;
     Stats stats = ChartPlot::plotLine(samples, 2, options, line);
-    ChartPlot::plotBand(samples, 2, 0, 1, options, band, stats);
+    ChartPlot::plotBand(samples, 2, 0, 1, options, ChartPlot::BandScale::Widens, band, stats);
     TEST_ASSERT_EQUAL_INT32(ChartBand::kNoValue, line[0]);
     TEST_ASSERT_EQUAL_INT32(1, line[1]);
     TEST_ASSERT_EQUAL_INT32(2, band[0].high);
@@ -117,7 +147,7 @@ void test_sample_without_range_has_line_but_no_band() {
     ChartBand::Point band[1];
     Options options;
     Stats stats = ChartPlot::plotLine(samples, 1, options, line);
-    ChartPlot::plotBand(samples, 1, 0, 1, options, band, stats);
+    ChartPlot::plotBand(samples, 1, 0, 1, options, ChartPlot::BandScale::Widens, band, stats);
     TEST_ASSERT_EQUAL_INT32(5, line[0]);
     TEST_ASSERT_EQUAL_INT32(ChartBand::kNoValue, band[0].low);
     TEST_ASSERT_FLOAT_WITHIN(1e-4f, 5.0f, stats.scale_min);
@@ -130,7 +160,7 @@ void test_no_values_reports_none() {
     ChartBand::Point band[2];
     Options options;
     Stats stats = ChartPlot::plotLine(samples, 2, options, line);
-    ChartPlot::plotBand(samples, 2, 0, 1, options, band, stats);
+    ChartPlot::plotBand(samples, 2, 0, 1, options, ChartPlot::BandScale::Widens, band, stats);
     TEST_ASSERT_FALSE(stats.has_values);
     TEST_ASSERT_TRUE(std::isnan(stats.latest_value));
     TEST_ASSERT_EQUAL_INT32(ChartBand::kNoValue, line[0]);
@@ -160,6 +190,8 @@ int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_line_values_are_scaled_and_gaps_marked);
     RUN_TEST(test_band_widens_only_the_scale);
+    RUN_TEST(test_line_only_band_leaves_the_scale_to_the_line);
+    RUN_TEST(test_line_only_band_without_line_sets_no_scale);
     RUN_TEST(test_transform_applies_to_line_and_band);
     RUN_TEST(test_negative_values_are_filtered_when_required);
     RUN_TEST(test_non_finite_values_are_gaps);
