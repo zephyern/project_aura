@@ -1080,6 +1080,11 @@ typedef struct _objects_t {
     lv_obj_t *label_multi_chart_unit_left;
     lv_obj_t *label_multi_chart_unit_right;
     lv_obj_t *container_multi_chart_legend;
+    lv_obj_t *container_multi_chart_period;
+    lv_obj_t *btn_multi_chart_period_prev;
+    lv_obj_t *label_btn_multi_chart_period_prev;
+    lv_obj_t *btn_multi_chart_period_next;
+    lv_obj_t *label_btn_multi_chart_period_next;
     lv_obj_t *container_multi_chart_lines;
     lv_obj_t *label_multi_chart_message;
     lv_obj_t *container_multi_chart_header;
@@ -1090,6 +1095,12 @@ typedef struct _objects_t {
     lv_obj_t *label_btn_multi_chart_range_3h;
     lv_obj_t *btn_multi_chart_range_24h;
     lv_obj_t *label_btn_multi_chart_range_24h;
+    lv_obj_t *btn_multi_chart_range_month;
+    lv_obj_t *label_btn_multi_chart_range_month;
+    lv_obj_t *btn_multi_chart_range_year;
+    lv_obj_t *label_btn_multi_chart_range_year;
+    lv_obj_t *btn_multi_chart_range_all;
+    lv_obj_t *label_btn_multi_chart_range_all;
     lv_obj_t *btn_multi_chart_lines;
     lv_obj_t *label_btn_multi_chart_lines;
     lv_obj_t *btn_multi_chart_back;
