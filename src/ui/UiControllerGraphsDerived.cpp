@@ -111,6 +111,9 @@ void UiController::sync_humidity_chart_host(bool graph_mode) {
 }
 
 void UiController::sync_mr_dp_pair_layout(bool chart_row) {
+    // Not built yet (a main-screen card picked the sensor first): the build
+    // runs restore_sensor_info_selection again, which comes back here.
+    if (!objects.page_sensors_info) return;
     if (chart_row == mr_dp_pair_moved_) {
         return;
     }

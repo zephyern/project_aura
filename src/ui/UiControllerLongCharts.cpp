@@ -453,6 +453,10 @@ void UiController::sync_long_range_buttons() {
 }
 
 void UiController::sync_chart_period_header() {
+    // A main-screen card picks its sensor before the sensor screen is built
+    // (UiControllerEvents on_card_*_event, then pending_screen_id); the screen's
+    // own build runs restore_sensor_info_selection again, so wait for that.
+    if (!objects.page_sensors_info) return;
     const bool pressure_overlay = (info_sensor == INFO_PRESSURE_3H || info_sensor == INFO_PRESSURE_24H) &&
                                   pressure_altitude_overlay_open_;
     LongRange range = LongRange::Month;
