@@ -15,19 +15,17 @@ add_executable(aura_ui_check ui_check.cpp ${fonts} ${images}
     "${AURA_ROOT}/src/ui/screens.c" "${AURA_ROOT}/src/ui/styles.c"
     "${AURA_ROOT}/src/ui/images.c"
     "${AURA_ROOT}/src/ui/ChartPlot.cpp" "${AURA_ROOT}/src/ui/ChartBand.cpp"
-    "${AURA_ROOT}/src/ui/MultiChartAxis.cpp"
     "${AURA_ROOT}/src/ui/VersionLabelLayout.cpp"
     "${AURA_ROOT}/src/ui/ChartFullScreen.cpp" "${AURA_ROOT}/src/ui/ChartFullScreenView.cpp"
     "${AURA_ROOT}/src/ui/ChartHeaderTitle.cpp" "${AURA_ROOT}/src/ui/ChartHeaderView.cpp"
     "${AURA_ROOT}/src/ui/ChartValueAxis.cpp" "${AURA_ROOT}/src/ui/MultiChartAxis.cpp"
     "${AURA_ROOT}/src/ui/LongChartSeries.cpp" "${AURA_ROOT}/src/modules/HistoryAggregate.cpp"
     "${AURA_ROOT}/src/ui/RangeRow.cpp" "${AURA_ROOT}/src/ui/RangeRowView.cpp")
-# shim/: host stand-ins for Arduino.h (LongChartSeries.h names the history
-# row type, whose header includes it) and AuraI2c.h (the value axis reaches
-# config/AppConfig.h, which includes it). C++ only, so LVGL's C sources see
-# nothing of them.
-target_include_directories(aura_ui_check PRIVATE "${AURA_ROOT}/src"
-    "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_LIST_DIR}/shim>")
+# LongChartSeries.h reaches modules/QuarterHourRow.h (<Arduino.h>), the app
+# config (include/) and core/PsramAlloc.h: built as the native tests build
+# them (platformio.ini native_test: UNIT_TEST; host/Arduino.h is test/mocks' Arduino.h).
+target_include_directories(aura_ui_check PRIVATE "${AURA_ROOT}/src" "${AURA_ROOT}/include" "${CMAKE_CURRENT_LIST_DIR}/host")
+target_compile_definitions(aura_ui_check PRIVATE UNIT_TEST)
 target_link_libraries(aura_ui_check PRIVATE lvgl::lvgl)
 target_compile_features(aura_ui_check PRIVATE cxx_std_17)
 # A tap and a hold on a sensor chart reach different handlers (src/ui/ChartGestures.h).

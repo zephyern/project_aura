@@ -1661,7 +1661,10 @@ static void draw_multi_chart_example(int range) {
     for (size_t l = 0; l < 3; ++l) {
         for (size_t i = 0; i < points; ++i) {
             const double hours = (i + 0.5) * step_h;
-            samples[l][i] = day_sample(hours, lines[l].mean, lines[l].swing, lines[l].spread);
+            // Month: the day and week swings; Year and All average those
+            // out, so they get slower made-up swings (weeks, a season).
+            const double shape_h = range == 0 ? hours : hours / (range == 1 ? 9.7 : 61.3);
+            samples[l][i] = day_sample(shape_h, lines[l].mean, lines[l].swing, lines[l].spread);
             // A year's swing for the outdoor line; a few weeks before the
             // card went in are empty on All.
             if (l == 1 && range > 0) samples[l][i].mean += 10.0f * static_cast<float>(std::sin(hours / 8760.0 * 2 * M_PI));
