@@ -750,8 +750,14 @@ screen is open returns to the sensor's own chart.
 - The chosen lines are kept in memory until restart. A different optional gas sensor (which
   can change its unit group), or weather turned on or off (which adds or removes the
   outdoor line), starts the selection again.
-- Each sensor has a fixed colour (`kMultiSeriesStyles`), so a line keeps its colour whatever
-  else is shown.
+- Each sensor has a fixed colour (`src/ui/MultiChartPalette.h`), so a line keeps its colour
+  whatever else is shown. Any two lines can be on the chart together, so every pair of colours
+  is at least 20 apart in CIEDE2000 and none is darker than L* 55 on the dark chart;
+  `test/test_multi_chart_palette` fails otherwise and names the pair. For scale: the first CO2
+  blue (`#4FC3F7`) was 12.8 from the outdoor cyan, and the two 3 px lines looked the same.
+  Outdoor keeps the cyan of the temperature chart's outdoor line (`#00E5FF`), so it is the
+  same line on both; the other colours moved as little as the distance allowed. These are
+  the multi chart's own colours; each sensor's own chart keeps its theme colour.
 
 #### Month, Year and All on the multi-sensor chart
 
@@ -786,8 +792,11 @@ never with the setting off, switching off or holding hides it). The LVGL check
 `tools/tests/lvgl9_ui/chart_gesture_check.cpp` presses a real LVGL chart: a tap reaches only
 the tap handler, a hold only the hold handler. `test/test_long_history` reads Month and Year
 lines for temperature, CO2 and the outdoor temperature in one pass, and the render check
-(`tools/tests/lvgl9_ui`, screens 44 to 46) checks the header in all 11 languages, every
-period title in the row, and draws Month, Year and All with three lines. Its look on the
+(`tools/tests/lvgl9_ui`, screens 44 to 48) checks the header in all 11 languages, every
+period title in the row, and draws Month, Year and All with three lines, Month with the most
+lines two units allow (PM1, PM2.5, PM4, PM10, CO2, CO, optional gas; screen 47), and every
+line colour at once as a colour check (screen 48; the chart itself never shows more than two
+units). Its look on the
 4.3" and 7" panels has not been checked on a device.
 
 ### Multi-sensor chart on the web dashboard
@@ -837,7 +846,10 @@ With it on:
   Month, Year and All. Compare on the temperature card still adds the indoor line only.
   Weather turned off removes it from the chosen lines (freeing its axis if it was the last
   line of its unit).
-- Line colours are the web cards' own colours, so a line looks the same as on its own card.
+- Line colours are the device's multi chart colours (`MULTI_LINE_COLORS`, the same values
+  as `src/ui/MultiChartPalette.h`), not the web cards' own: the cards repeat colours
+  (pressure and PM4 are both `#0ea5e9`), and any two lines here must be told apart.
+  `scripts/tests/dashboard-chart-multi.test.mjs` checks the two lists match.
 - The choice is kept until the page reloads; a different optional gas unit starts it again.
   Back, the page's own range or group buttons, and turning the setting off return to the
   chart cards.

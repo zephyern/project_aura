@@ -12,6 +12,7 @@
 #include "ui/RangeRow.h"
 #include "ui/RangeRowView.h"
 #include "ui/MultiChartAxis.h"
+#include "ui/MultiChartPalette.h"
 #include "ui/ThemeColorStorage.h"
 #include "ui/UiCo2CardPresentation.h"
 #include "ui/UiOutdoorTemp.h"
@@ -306,7 +307,7 @@ static void draw_bands(lv_event_t *e) {
     }
 }
 
-static constexpr uint32_t kOutdoorTempLineColour = 0x00E5FF;  // UiController::kOutdoorTempLineColour
+static constexpr uint32_t kOutdoorTempLineColour = MultiChartPalette::kOutdoorTemperature;  // UiController::kOutdoorTempLineColour
 
 // A day-shaped temperature: `mean` +- `swing`, coldest before dawn, drifting
 // with the weather over the week.
@@ -1614,8 +1615,11 @@ static lv_obj_t *g_multi_time_labels[7] = {};
 static lv_obj_t *g_multi_period_title = nullptr;
 
 // One multi chart drawing. `range`: 0 Month (240 three-hour points), 1 Year
-// (365 days), 2 All (60 weeks).
-static void draw_multi_chart_example(int range) {
+// (365 days), 2 All (60 weeks). `pick`: 0 temperature, outdoor and CO2; 1 the
+// most lines two units allow (PM1, PM2.5, PM4, PM10 and CO2, CO, optional
+// gas); 2 every line at once, a check of the colours only (the chart allows
+// two units, so the device never shows this).
+static void draw_multi_chart_example(int range, int pick = 0) {
     const size_t points = range == 0 ? 240 : range == 1 ? 365 : 60;
     const double step_h = range == 0 ? 3.0 : range == 1 ? 24.0 : 168.0;
     lv_obj_t *buttons[] = {objects.btn_multi_chart_range_month, objects.btn_multi_chart_range_year,
@@ -1647,18 +1651,39 @@ static void draw_multi_chart_example(int range) {
     lv_chart_set_div_line_count(chart, MultiChartAxis::kDivisions + 1, 13);
     lv_chart_set_point_count(chart, static_cast<uint32_t>(points));
 
-    // UiController::kMultiSeriesStyles: temperature, outdoor, CO2.
+    // UiController::kMultiSeriesStyles: the colours of MultiChartPalette.
     struct Line {
         const char *name;
         uint32_t colour;
         int axis; // 0 left, 1 right
         float mean, swing, spread;
     };
-    const Line lines[] = {{kEn[K_SensorInfoTitleTemperature], 0xFF8A65, 0, 21.5f, 0.8f, 0.6f},
-                          {kEn[K_LabelTempOutdoor], kOutdoorTempLineColour, 0, 2.0f, 6.0f, 1.5f},
-                          {"CO2", 0x4FC3F7, 1, 650.0f, 180.0f, 40.0f}};
-    std::vector<std::vector<ChartPlot::Sample>> samples(3, std::vector<ChartPlot::Sample>(points));
-    for (size_t l = 0; l < 3; ++l) {
+    const uint32_t *pal = MultiChartPalette::kColours;
+    std::vector<Line> lines;
+    const char *unit_left = "\xC2\xB0" "C";
+    const char *unit_right = "ppm";
+    if (pick == 0) {
+        lines = {{kEn[K_SensorInfoTitleTemperature], pal[1], 0, 21.5f, 0.8f, 0.6f},
+                 {kEn[K_LabelTempOutdoor], kOutdoorTempLineColour, 0, 2.0f, 6.0f, 1.5f},
+                 {"CO2", pal[0], 1, 650.0f, 180.0f, 40.0f}};
+    } else if (pick == 1) {
+        // The PM lines run close together, as they do on a real device.
+        unit_left = "\xC2\xB5g/m\xC2\xB3";
+        lines = {{"PM1", pal[9], 0, 8.0f, 3.0f, 1.0f},   {"PM2.5", pal[10], 0, 11.0f, 4.0f, 1.2f},
+                 {"PM4", pal[11], 0, 13.0f, 4.5f, 1.4f}, {"PM10", pal[12], 0, 15.0f, 5.0f, 1.6f},
+                 {"CO2", pal[0], 1, 650.0f, 180.0f, 40.0f}, {"CO", pal[4], 1, 120.0f, 60.0f, 20.0f},
+                 {"Gas", pal[13], 1, 300.0f, 90.0f, 30.0f}};
+    } else {
+        unit_left = "";
+        unit_right = "";
+        const char *names[] = {"CO2", "Temp", "RH", "Pres", "CO", "VOC", "NOx", "HCHO",
+                               "PM0.5", "PM1", "PM2.5", "PM4", "PM10", "Gas", "Out"};
+        for (size_t i = 0; i < MultiChartPalette::kCount; ++i)
+            lines.push_back({names[i], pal[i], 0, 10.0f + 6.0f * static_cast<float>(i), 3.0f, 0.8f});
+    }
+    const size_t line_count = lines.size();
+    std::vector<std::vector<ChartPlot::Sample>> samples(line_count, std::vector<ChartPlot::Sample>(points));
+    for (size_t l = 0; l < line_count; ++l) {
         for (size_t i = 0; i < points; ++i) {
             const double hours = (i + 0.5) * step_h;
             // Month: the day and week swings; Year and All average those
@@ -1667,7 +1692,7 @@ static void draw_multi_chart_example(int range) {
             samples[l][i] = day_sample(shape_h, lines[l].mean, lines[l].swing, lines[l].spread);
             // A year's swing for the outdoor line; a few weeks before the
             // card went in are empty on All.
-            if (l == 1 && range > 0) samples[l][i].mean += 10.0f * static_cast<float>(std::sin(hours / 8760.0 * 2 * M_PI));
+            if (pick == 0 && l == 1 && range > 0) samples[l][i].mean += 10.0f * static_cast<float>(std::sin(hours / 8760.0 * 2 * M_PI));
             if (range == 2 && i < 6) samples[l][i].valid = false;
         }
     }
@@ -1676,7 +1701,7 @@ static void draw_multi_chart_example(int range) {
         float low = 0, high = 0;
         bool any = false;
         std::vector<int32_t> values(points);
-        for (size_t l = 0; l < 3; ++l) {
+        for (size_t l = 0; l < line_count; ++l) {
             if (lines[l].axis != axis) continue;
             const ChartPlot::Stats st = ChartPlot::plotLine(samples[l].data(), points, ChartPlot::Options{}, values.data());
             // The line alone sets the scale (no band on this chart).
@@ -1685,13 +1710,17 @@ static void draw_multi_chart_example(int range) {
             any = true;
         }
         MultiChartAxis::Axis fit;
+        if (!any) {
+            for (lv_obj_t *label : g_multi_axis_labels[axis]) if (label) show(label, false);
+            continue;
+        }
         if (!MultiChartAxis::fit(low, high, fit)) fail("multi chart", "no axis");
         const lv_chart_axis_t chart_axis = axis == 0 ? LV_CHART_AXIS_PRIMARY_Y : LV_CHART_AXIS_SECONDARY_Y;
         lv_chart_set_range(chart, chart_axis, static_cast<int32_t>(std::lround(fit.min * fit.scale)),
                                 static_cast<int32_t>(std::lround(fit.max() * fit.scale)));
         ChartPlot::Options options;
         options.point_scale = fit.scale;
-        for (size_t l = 0; l < 3; ++l) {
+        for (size_t l = 0; l < line_count; ++l) {
             if (lines[l].axis != axis) continue;
             ChartPlot::plotLine(samples[l].data(), points, options, values.data());
             lv_chart_series_t *series = lv_chart_add_series(chart, lv_color_hex(lines[l].colour), chart_axis);
@@ -1710,6 +1739,7 @@ static void draw_multi_chart_example(int range) {
                 lv_obj_set_style_text_align(label, axis == 0 ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
                 lv_obj_set_style_text_color(label, text, LV_PART_MAIN);
             }
+            show(label, true);
             std::snprintf(buf, sizeof(buf), "%.*f", static_cast<int>(fit.decimals),
                           static_cast<double>(fit.min + fit.step * static_cast<float>(i)));
             lv_label_set_text(label, buf);
@@ -1719,8 +1749,8 @@ static void draw_multi_chart_example(int range) {
             lv_obj_set_pos(label, axis == 0 ? cx - 4 - 56 : cx + cw + 4, y);
         }
     }
-    lv_label_set_text(objects.label_multi_chart_unit_left, "\xC2\xB0" "C");
-    lv_label_set_text(objects.label_multi_chart_unit_right, "ppm");
+    lv_label_set_text(objects.label_multi_chart_unit_left, unit_left);
+    lv_label_set_text(objects.label_multi_chart_unit_right, unit_right);
 
     // Calendar labels under the chart, as fill_calendar_ticks shows them.
     const char *month_ticks[] = {"1", "6", "11", "16", "21", "26"};
@@ -1876,7 +1906,8 @@ int main(int argc, char **argv) {
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info,
-        objects.page_multi_chart, objects.page_multi_chart, objects.page_multi_chart};
+        objects.page_multi_chart, objects.page_multi_chart, objects.page_multi_chart,
+        objects.page_multi_chart, objects.page_multi_chart};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
         if (index == 15) {
@@ -2028,6 +2059,8 @@ int main(int argc, char **argv) {
             check_multi_period_titles();
         }
         if (index >= 44 && index <= 46) draw_multi_chart_example(static_cast<int>(index) - 44);
+        // Month with the most lines two units allow, then every colour at once.
+        if (index == 47 || index == 48) draw_multi_chart_example(0, index == 47 ? 1 : 2);
         lv_screen_load(screens[index]);
         if (index == 31 || index == 33) {
             // Dew point and mold risk charts: the MR/DP buttons clear of the chart.
@@ -2072,5 +2105,5 @@ int main(int argc, char **argv) {
     // checked after the last screen, and the process ends here.
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
               "two-line temperature chart, Settings with MORE and the MORE page in every language, and the full-screen chart arrow and layout "
-              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, the derived-reading pages (switch off and charts), a Month chart whose band dwarfs its line (scale fitted to the line, band cut at the plot), and the humidity range row on the RH, AH, MR and DP pages (history and arrow off and on, every language), and the multi-sensor chart header in every language and the chart on Month, Year and All rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
+              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, the derived-reading pages (switch off and charts), a Month chart whose band dwarfs its line (scale fitted to the line, band cut at the plot), and the humidity range row on the RH, AH, MR and DP pages (history and arrow off and on, every language), and the multi-sensor chart header in every language and the chart on Month, Year and All, with the most lines two units allow, and with every line colour rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
 }

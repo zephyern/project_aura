@@ -32,6 +32,7 @@
 #include "ui/ChartStockAxis.h"
 #include "ui/ChartValueAxis.h"
 #include "ui/MultiChartAxis.h"
+#include "ui/MultiChartPalette.h"
 #include "ui/MultiChartSelection.h"
 #include <vector>
 #include "web/WebUiBridge.h"
@@ -262,7 +263,7 @@ private:
     void update_temp_chart_legend(bool shown);
     lv_color_t outdoor_dot_color(UiOutdoorTemp::Dot dot);
     // The outdoor temperature line, on the temperature chart and the multi-sensor chart.
-    static constexpr uint32_t kOutdoorTempLineColour = 0x00E5FF;
+    static constexpr uint32_t kOutdoorTempLineColour = MultiChartPalette::kOutdoorTemperature;
     void set_rh_info_mode(bool graph_mode);
     void set_voc_info_mode(bool graph_mode);
     void set_nox_info_mode(bool graph_mode);

@@ -78,23 +78,25 @@ struct UiController::MultiSeriesStyle {
     bool require_non_negative;
 };
 
+// Colours: MultiChartPalette (every pair told apart; test_multi_chart_palette).
 const UiController::MultiSeriesStyle UiController::kMultiSeriesStyles[ChartsHistory::kMetricCount] = {
-    {0x4FC3F7, GraphValueTransform::None, false},        // CO2
-    {0xFF8A65, GraphValueTransform::Temperature, false}, // temperature
-    {0x4DB6AC, GraphValueTransform::None, false},        // humidity
-    {0xBA68C8, GraphValueTransform::Pressure, false},    // pressure
-    {0xE57373, GraphValueTransform::None, true},         // CO
-    {0xAED581, GraphValueTransform::None, false},        // VOC
-    {0xFFD54F, GraphValueTransform::None, false},        // NOx
-    {0xF06292, GraphValueTransform::None, false},        // HCHO
-    {0x90A4AE, GraphValueTransform::None, true},         // PM0.5
-    {0x7986CB, GraphValueTransform::None, true},         // PM1
-    {0xFFB74D, GraphValueTransform::None, true},         // PM2.5
-    {0xA1887F, GraphValueTransform::None, true},         // PM4
-    {0x81C784, GraphValueTransform::None, true},         // PM10
-    {0x64B5F6, GraphValueTransform::None, true},         // optional gas
-    {kOutdoorTempLineColour, GraphValueTransform::Temperature, false}, // outdoor temperature
+    {MultiChartPalette::kColours[0], GraphValueTransform::None, false}, // CO2
+    {MultiChartPalette::kColours[1], GraphValueTransform::Temperature, false}, // temperature
+    {MultiChartPalette::kColours[2], GraphValueTransform::None, false}, // humidity
+    {MultiChartPalette::kColours[3], GraphValueTransform::Pressure, false}, // pressure
+    {MultiChartPalette::kColours[4], GraphValueTransform::None, true}, // CO
+    {MultiChartPalette::kColours[5], GraphValueTransform::None, false}, // VOC
+    {MultiChartPalette::kColours[6], GraphValueTransform::None, false}, // NOx
+    {MultiChartPalette::kColours[7], GraphValueTransform::None, false}, // HCHO
+    {MultiChartPalette::kColours[8], GraphValueTransform::None, true}, // PM0.5
+    {MultiChartPalette::kColours[9], GraphValueTransform::None, true}, // PM1
+    {MultiChartPalette::kColours[10], GraphValueTransform::None, true}, // PM2.5
+    {MultiChartPalette::kColours[11], GraphValueTransform::None, true}, // PM4
+    {MultiChartPalette::kColours[12], GraphValueTransform::None, true}, // PM10
+    {MultiChartPalette::kColours[13], GraphValueTransform::None, true}, // optional gas
+    {MultiChartPalette::kColours[14], GraphValueTransform::Temperature, false}, // outdoor temperature
 };
+static_assert(MultiChartPalette::kCount == ChartsHistory::kMetricCount, "one colour per metric");
 
 const UiController::MultiRange UiController::kMultiRanges[] = {
     {&objects_t::btn_multi_chart_range_1h, TEMP_GRAPH_RANGE_1H},
