@@ -17,6 +17,7 @@
 #endif
 
 #include "core/LocalDate.h"
+#include "core/PsramAlloc.h"
 #include "core/Logger.h"
 
 namespace LongHistoryFiles {
@@ -296,7 +297,7 @@ HeaderCheck checkHeader(const DailyHistoryStorage &storage, const char *path, bo
     size_t size = 0;
     if (!storage.fileInfo(path, exists, size)) return HeaderCheck::Failed;
     if (!exists || size == 0) return HeaderCheck::Current;
-    std::unique_ptr<char[]> line(new (std::nothrow) char[kMaxLineBytes]);
+    PsramAlloc::Array<char> line = PsramAlloc::array<char>(kMaxLineBytes);
     if (!line) {
         LOGE(kTag, "no memory to check %s", path);
         return HeaderCheck::Failed;
@@ -341,8 +342,8 @@ ReadResult readFile(const DailyHistoryStorage &storage, const char *path, ReadSt
     if (!exists) return ReadResult::Absent;
     if (size == 0) return ReadResult::Empty;
 
-    std::unique_ptr<char[]> chunk(new (std::nothrow) char[kReadChunk]);
-    std::unique_ptr<char[]> line(new (std::nothrow) char[kMaxLineBytes]);
+    PsramAlloc::Array<char> chunk = PsramAlloc::array<char>(kReadChunk);
+    PsramAlloc::Array<char> line = PsramAlloc::array<char>(kMaxLineBytes);
     if (!chunk || !line) {
         LOGE(kTag, "no memory to read %s", path);
         return ReadResult::Failed;

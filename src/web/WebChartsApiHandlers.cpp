@@ -19,6 +19,7 @@
 #include "modules/StorageManager.h"
 #include "web/WebChartsApiUtils.h"
 #include "web/WebChartsUtils.h"
+#include "web/WebJsonPsram.h"
 #include "web/WebOutdoorCharts.h"
 #include "web/WebResponseUtils.h"
 
@@ -117,7 +118,7 @@ void handleData(WebHandlerContext &context, bool ota_busy) {
     const DfrOptionalGasSensor::OptionalGasType optional_gas_type =
         static_cast<DfrOptionalGasSensor::OptionalGasType>(
             snapshot->optionalGasType());
-    ArduinoJson::JsonDocument doc;
+    ArduinoJson::JsonDocument doc(&WebJsonPsram::allocator());
     if (server.arg("format") == "history") {
         const String after_arg = server.arg("after");
         uint32_t after = 0;
@@ -162,10 +163,7 @@ void handleData(WebHandlerContext &context, bool ota_busy) {
         server.arg("stats") == "1",
         WebOutdoorCharts::on(*context.weather));
 
-    String json;
-    serializeJson(doc, json);
-    WebResponseUtils::sendNoStoreHeaders(server);
-    server.send(200, "application/json", json);
+    WebJsonPsram::send(server, 200, doc);
 }
 
 }  // namespace WebChartsApiHandlers

@@ -18,6 +18,7 @@
 #include "modules/StorageManager.h"
 #include "ui/LongChartLoad.h"
 #include "web/WebDerivedCharts.h"
+#include "web/WebJsonPsram.h"
 #include "web/WebLongChartsApiUtils.h"
 #include "web/WebOutdoorCharts.h"
 #include "web/WebResponseUtils.h"
@@ -25,14 +26,11 @@
 namespace {
 
 void send_json(WebRequest &server, int status_code, ArduinoJson::JsonDocument &doc) {
-    String json;
-    serializeJson(doc, json);
-    WebResponseUtils::sendNoStoreHeaders(server);
-    server.send(status_code, "application/json", json);
+    WebJsonPsram::send(server, status_code, doc);
 }
 
 void send_error(WebRequest &server, int status_code, const char *message) {
-    ArduinoJson::JsonDocument doc;
+    ArduinoJson::JsonDocument doc(&WebJsonPsram::allocator());
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
     root["success"] = false;
     root["error"] = message;
@@ -41,7 +39,7 @@ void send_error(WebRequest &server, int status_code, const char *message) {
 
 void send_failure(WebRequest &server, const WebLongChartsApiUtils::Failure &failure,
                   const WebLongChartsApiUtils::Periods *periods) {
-    ArduinoJson::JsonDocument doc;
+    ArduinoJson::JsonDocument doc(&WebJsonPsram::allocator());
     WebLongChartsApiUtils::fillFailureJson(doc.to<ArduinoJson::JsonObject>(), failure, periods);
     send_json(server, failure.http_status, doc);
 }
@@ -139,7 +137,7 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         send_failure(*server, WebLongChartsApiUtils::loadFailure(status), &periods);
         return;
     }
-    ArduinoJson::JsonDocument doc;
+    ArduinoJson::JsonDocument doc(&WebJsonPsram::allocator());
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
     WebLongChartsApiUtils::fillChartJson(root, range, key, unit, scale, period, has_window ? &window : nullptr, periods,
                                         chart);

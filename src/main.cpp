@@ -24,6 +24,7 @@
 #include "Gt911Hardware.h"
 #include "Gt911Config.h"
 #include "core/MemoryMonitor.h"
+#include "core/InternalRam.h"
 #include "core/MqttRuntimeState.h"
 #include "core/NetworkCommandQueue.h"
 #include "core/NetworkPlane.h"
@@ -99,6 +100,7 @@ BacklightManager backlightManager;
 NightModeManager nightModeManager;
 FanControl fanControl;
 MemoryMonitor memoryMonitor;
+InternalRam::Watch internalRamWatch;
 uint32_t boot_start_ms = 0;
 bool boot_stable = false;
 constexpr uint32_t TASK_WDT_TIMEOUT_MS = 180000;
@@ -1133,6 +1135,7 @@ void loop()
         storage.poll(now);
     }
     memoryMonitor.poll(now);
+    internalRamWatch.poll(now);
     uiController.poll(now);
     Watchdog::kick();
     delay(10);

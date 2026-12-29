@@ -3,6 +3,7 @@
 
 #include <unity.h>
 
+#include <malloc.h>
 #include <string.h>
 #include <string>
 #include <vector>
@@ -187,6 +188,28 @@ void test_reader_delivers_rows_and_skips_bad_middle_line_with_a_log() {
     TEST_ASSERT_EQUAL(1, warningsContaining("skipped line 3 (malformed)"));
 }
 
+// Reading a file gives back every byte it took: the chunk and line buffers
+// (PSRAM on the device, core/PsramAlloc.h) are freed when the read ends, so
+// opening Month/Year/All again and again does not slowly eat memory.
+void test_repeated_reads_free_everything_they_take() {
+    SdCardManager sd;
+    g_root->mount(sd);
+    std::string body = header();
+    for (int i = 0; i < 200; ++i) body += row(i, 20 + i % 5);
+    g_root->write(kPath, body);
+    const auto read_once = [&] {
+        Collected c;
+        ReadStats stats;
+        TEST_ASSERT_EQUAL(static_cast<int>(ReadResult::Read),
+                          static_cast<int>(readQuarterFile(sd, kPath, &Collected::add, &c, stats)));
+        TEST_ASSERT_EQUAL(200, c.starts.size());
+    };
+    read_once();  // first use may set up lasting state (log buffers, stdio)
+    const size_t before = mallinfo2().uordblks;
+    for (int i = 0; i < 50; ++i) read_once();
+    TEST_ASSERT_EQUAL_UINT64(before, mallinfo2().uordblks);
+}
+
 void test_reader_treats_unterminated_last_line_as_torn_and_can_stop_early() {
     SdCardManager sd;
     g_root->mount(sd);
@@ -300,6 +323,7 @@ int main() {
     RUN_TEST(test_torn_row_is_removed_with_one_log_line);
     RUN_TEST(test_torn_header_is_rewritten);
     RUN_TEST(test_reader_delivers_rows_and_skips_bad_middle_line_with_a_log);
+    RUN_TEST(test_repeated_reads_free_everything_they_take);
     RUN_TEST(test_reader_treats_unterminated_last_line_as_torn_and_can_stop_early);
     RUN_TEST(test_reader_rejects_a_foreign_header_and_reports_absent_and_empty);
     RUN_TEST(test_range_read_and_truncate_atomic_on_the_card);

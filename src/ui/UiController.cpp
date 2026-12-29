@@ -5,6 +5,8 @@
 // Purchase a Commercial License: see COMMERCIAL_LICENSE_SUMMARY.md
 
 #include "ui/UiController.h"
+#include "ui/DiagLogText.h"
+#include "core/PsramAlloc.h"
 #include "ui/BootDiagPolicy.h"
 #include "ui/UiLocalization.h"
 #include "ui/VersionLabelLayout.h"
@@ -86,9 +88,6 @@ constexpr uint32_t UI_HIGH_CO2_BG_HEX = 0xB36B00;
 constexpr float UI_POOR_GAS_BG_HYSTERESIS_RATIO = 0.05f;
 constexpr size_t UI_DIAG_LOG_MAX_LINES = 17;
 constexpr size_t UI_DIAG_LOG_RECENT_MAX = 32;
-constexpr size_t UI_DIAG_LOG_TEXT_CAPACITY = 2048;
-constexpr size_t UI_DIAG_LOG_LINE_CAPACITY = 128;
-constexpr size_t UI_DIAG_LOG_MESSAGE_MAX_CHARS = 54;
 
 String trim_copy(const String &value) {
     const char *begin = value.c_str();
@@ -241,83 +240,6 @@ bool should_show_unacknowledged_diag_log_entry(const Logger::RecentEntry &entry,
     return entry.seq > acknowledged_alert_seq;
 }
 
-void compact_diag_log_message(const char *src, char *dst, size_t dst_size) {
-    if (!dst || dst_size == 0) {
-        return;
-    }
-    dst[0] = '\0';
-    if (!src || src[0] == '\0') {
-        return;
-    }
-
-    size_t out = 0;
-    bool last_space = false;
-    while (*src && out + 1 < dst_size) {
-        char c = *src++;
-        if (c == '\r' || c == '\n' || c == '\t') {
-            c = ' ';
-        }
-        if (c == ' ') {
-            if (out == 0 || last_space) {
-                continue;
-            }
-            last_space = true;
-        } else {
-            last_space = false;
-        }
-        dst[out++] = c;
-    }
-
-    while (out > 0 && dst[out - 1] == ' ') {
-        --out;
-    }
-    dst[out] = '\0';
-
-    if (*src && dst_size > 4) {
-        dst[dst_size - 4] = '.';
-        dst[dst_size - 3] = '.';
-        dst[dst_size - 2] = '.';
-        dst[dst_size - 1] = '\0';
-    }
-}
-
-bool append_diag_log_line(char *text,
-                          size_t text_capacity,
-                          size_t &used,
-                          char level_char,
-                          const char *tag,
-                          const char *message) {
-    if (!text || text_capacity == 0 || used >= text_capacity) {
-        return false;
-    }
-
-    char compact_message[UI_DIAG_LOG_MESSAGE_MAX_CHARS + 1];
-    compact_diag_log_message(message, compact_message, sizeof(compact_message));
-
-    char line[UI_DIAG_LOG_LINE_CAPACITY];
-    const int written = snprintf(line,
-                                 sizeof(line),
-                                 "%c %-8.8s %s",
-                                 level_char,
-                                 (tag && tag[0] != '\0') ? tag : "SYSTEM",
-                                 compact_message[0] ? compact_message : "Event");
-    if (written <= 0) {
-        return false;
-    }
-
-    const size_t line_len = strnlen(line, sizeof(line));
-    const size_t needed = line_len + (used > 0 ? 1 : 0);
-    if (needed >= (text_capacity - used)) {
-        return false;
-    }
-    if (used > 0) {
-        text[used++] = '\n';
-    }
-    memcpy(text + used, line, line_len);
-    used += line_len;
-    text[used] = '\0';
-    return true;
-}
 
 SettingsLogSeverity summarize_settings_log_severity(uint32_t acknowledged_alert_seq) {
     Logger::RecentEntry recent[8];
@@ -1989,11 +1911,27 @@ void UiController::update_diag_log_ui() {
 
     update_diag_texts();
 
-    lv_label_set_long_mode(objects.system_logs, LV_LABEL_LONG_CLIP);
+    // Whole messages, wrapped: a weather failure's reason is ~150 characters
+    // and was cut at "(clock set; connec...". The card scrolls when the
+    // wrapped lines are taller than it (DiagLogText.h).
+    lv_label_set_long_mode(objects.system_logs, LV_LABEL_LONG_WRAP);
+    lv_obj_set_height(objects.system_logs, LV_SIZE_CONTENT);
+    if (objects.card_diag) {
+        lv_obj_add_flag(objects.card_diag, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_scroll_dir(objects.card_diag, LV_DIR_VER);
+        lv_obj_set_style_pad_bottom(objects.card_diag, 10, LV_PART_MAIN | LV_STATE_DEFAULT);
+    }
 
     const size_t count = Logger::copyRecentAlerts(g_diag_log_snapshot, UI_DIAG_LOG_RECENT_MAX);
 
-    char text[UI_DIAG_LOG_TEXT_CAPACITY];
+    // Up to 17 lines of 200+ characters: too much for the UI task's stack and,
+    // as a static array, 3.5 KB of internal RAM. Made once, in PSRAM.
+    static PsramAlloc::Array<char> text_buffer = PsramAlloc::array<char>(DiagLogText::kTextCapacity);
+    if (!text_buffer) {
+        safe_label_set_text_static(objects.system_logs, "No memory for the log");
+        return;
+    }
+    char *text = text_buffer.get();
     text[0] = '\0';
     size_t used = 0;
     size_t emitted = 0;
@@ -2003,8 +1941,8 @@ void UiController::update_diag_log_ui() {
         if (!should_show_unacknowledged_diag_log_entry(entry, diag_ack_alert_seq_)) {
             continue;
         }
-        if (!append_diag_log_line(text,
-                                  sizeof(text),
+        if (!DiagLogText::appendLine(text,
+                                  DiagLogText::kTextCapacity,
                                   used,
                                   diag_log_level_char(entry.level),
                                   entry.tag,

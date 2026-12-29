@@ -7,6 +7,7 @@
 #include <stdlib.h>
 
 #include "core/Logger.h"
+#include "core/PsramAlloc.h"
 
 namespace {
 
@@ -84,7 +85,8 @@ WeatherApi::Status WeatherManager::fetchCurrent(WeatherApi::Reading &reading, bo
         snprintf(detail.text, sizeof(detail.text), "no HTTP client attached");
         return WeatherApi::Status::ServiceError;
     }
-    char *body = static_cast<char *>(malloc(kCurrentBodyCap));
+    // PSRAM: a plain 4 KB malloc lands in internal RAM (core/PsramAlloc.h).
+    char *body = static_cast<char *>(PsramAlloc::alloc(kCurrentBodyCap));
     if (!body) {
         LOGE(kTag, "no memory for the weather response");
         snprintf(detail.text, sizeof(detail.text), "no memory for the %u-byte response buffer",
@@ -108,7 +110,7 @@ WeatherApi::Status WeatherManager::fetchCurrent(WeatherApi::Reading &reading, bo
             LOGW(kTag, "weather check failed: %s (HTTP %d)", WeatherApi::statusName(status), http_status);
         }
     }
-    free(body);
+    PsramAlloc::release(body);
     return status;
 }
 
@@ -179,7 +181,7 @@ WeatherApi::Status WeatherManager::geocode(bool zip, const char *query, const ch
         snprintf(detail.text, sizeof(detail.text), "no HTTP client attached");
         return WeatherApi::Status::ServiceError;
     }
-    char *body = static_cast<char *>(malloc(kGeocodeBodyCap));
+    char *body = static_cast<char *>(PsramAlloc::alloc(kGeocodeBodyCap));
     if (!body) {
         LOGE(kTag, "no memory for the geocoding response");
         snprintf(detail.text, sizeof(detail.text), "no memory for the %u-byte response buffer",
@@ -208,6 +210,6 @@ WeatherApi::Status WeatherManager::geocode(bool zip, const char *query, const ch
             LOGW(kTag, "geocoding failed: %s (HTTP %d)", WeatherApi::statusName(status), http_status);
         }
     }
-    free(body);
+    PsramAlloc::release(body);
     return status;
 }

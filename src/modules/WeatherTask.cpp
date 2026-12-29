@@ -68,8 +68,9 @@ WeatherApi::Status classifyTlsLayer(esp_err_t tls_err, int mbedtls_code) {
 
 // "<step> <esp error>; tls <esp-tls error> <mbedTLS code> flags 0x<cert flags>;
 // errno <n>; int RAM <free>/<largest>; sock <open>/<max>". Kept short so the whole log line fits
-// Logger's 192-character message. Free internal RAM is included because TLS
-// buffers come from it (CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC).
+// Logger's 192-character message. Free internal RAM is included because the
+// sockets, DNS and TLS handshake bookkeeping still use it (TLS buffers are in
+// PSRAM, docs/MEMORY.md).
 void describe(WeatherApi::Detail &detail, const char *step, esp_err_t err, esp_err_t tls_err, int mbedtls_code,
               int cert_flags, int sock_errno) {
     const unsigned free_internal =
