@@ -7,10 +7,9 @@ Settings grid moved.
 
 | Switch | Stored setting | Web page |
 |---|---|---|
-| HISTORY LOG | `history.log_enabled` (starts or stops at once, [LONG_HISTORY.md](LONG_HISTORY.md)) | System tab, SD history |
+| LONG-TERM HISTORY | `history.log_enabled`: the history log on the SD card and the Month, Year and Lifetime buttons on every sensor chart (starts or stops at once, [LONG_HISTORY.md](LONG_HISTORY.md)) | System tab, SD history |
 | CARD FULL: DELETE OLD / STOP LOG | `history.full_action` (`auto_delete` / `stop_recording`; tap to swap, applied at once) | System tab, SD history |
 | MIN/MAX BAND | `charts.band_enabled` | System tab, Device Charts |
-| MONTH VIEW, YEAR VIEW, LIFETIME VIEW | `charts.month_enabled`, `charts.year_enabled`, `charts.lifetime_enabled` | System tab, Device Charts |
 | SCALE + TAGS | `charts.axis_enabled` (value scale and MAX/MIN/NOW tags on their points, [CHARTS_HISTORY.md](CHARTS_HISTORY.md), "Value axis") | System tab, Device Charts |
 | FULL SCREEN | `charts.fullscreen_enabled` (arrow on the sensor charts that grows the chart to the whole screen under the top bar, [CHARTS_HISTORY.md](CHARTS_HISTORY.md), "Full-screen chart") | System tab, Device Charts |
 | DP AH MR AQI CHARTS | `charts.derived_enabled` (charts on the dew point, absolute humidity, mold risk and AQI pages, [CHARTS_HISTORY.md](CHARTS_HISTORY.md), "Derived readings") | System tab, Device Charts |
@@ -25,17 +24,18 @@ Settings grid moved.
   switched ([LONG_HISTORY.md](LONG_HISTORY.md)).
 - A switch saves as soon as it is tapped. If the save fails it is logged
   (`SettingsMore`) and the switch shows the stored value again.
-- The Month, Year and Lifetime views are drawn from the history log, so they
-  change together (`FeatureSettings`, on the page and the web page alike):
-  - turning on a view also turns on HISTORY LOG (one save; the log starts at
-    once);
-  - turning off HISTORY LOG also turns off the three views;
-  - turning on HISTORY LOG or a view needs a ready SD card
-    (`LongHistory::cardReady()`, the SD card manager's `isReady()`). Without
-    one nothing is saved, the switch stays off, and the note beside the history
-    switches says "An SD card is required first. Insert one and try again."
-    (`MsgMoreCardRequired`). The note stays until a switch saves or the page is
-    opened again. Turning things off and the other switches work without a card.
+- LONG-TERM HISTORY is one switch for two things, since the Month, Year and
+  Lifetime charts are drawn from the history log: on, the log writes and the
+  three buttons show on every sensor chart; off, neither, exactly as upstream.
+  There are no separate Month, Year or Lifetime switches.
+- Turning LONG-TERM HISTORY on needs a ready SD card
+  (`LongHistory::cardReady()`, the SD card manager's `isReady()`). Without one
+  nothing is saved, the switch stays off, and the note beside the history
+  switches says "An SD card is required first. Insert one and try again."
+  (`MsgMoreCardRequired`). The note stays until a switch saves or the page is
+  opened again. Turning it off and the other switches work without a card.
+- The chart switches (MIN/MAX BAND, SCALE + TAGS, FULL SCREEN, DP AH MR AQI
+  CHARTS) sit in one row under CHARTS.
 - When the log cannot be switched, nothing is saved, the switch goes back and the
   same note says why: "The history is busy. Try again in a moment."
   (`MsgMoreLogBusy`, a clear is running) or "The history log could not start. See

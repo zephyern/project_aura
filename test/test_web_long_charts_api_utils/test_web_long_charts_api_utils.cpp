@@ -101,12 +101,6 @@ void test_failures_carry_the_device_messages() {
     TEST_ASSERT_EQUAL_STRING("History could not be read", bad.message);
     TEST_ASSERT_EQUAL_STRING("busy", WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::Busy).status);
     TEST_ASSERT_EQUAL_STRING("Clock not set", WebLongChartsApiUtils::clockNotSet().message);
-    TEST_ASSERT_EQUAL_INT(404, WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Month).http_status);
-    TEST_ASSERT_EQUAL_STRING("month_off", WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Month).status);
-    TEST_ASSERT_EQUAL_STRING("year_off", WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Year).status);
-    TEST_ASSERT_EQUAL_STRING("lifetime_off", WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Lifetime).status);
-    TEST_ASSERT_EQUAL_STRING("The Lifetime chart is off (Device Charts settings)",
-                             WebLongChartsApiUtils::rangeOff(LongChartLoad::Range::Lifetime).message);
     TEST_ASSERT_EQUAL_STRING("No such year in the long-term history",
                              WebLongChartsApiUtils::noSuchPeriod(LongChartLoad::Range::Year).message);
     UiStrings::setLanguage(UiStrings::Language::EN);

@@ -158,9 +158,9 @@ private:
         TEMP_GRAPH_RANGE_1H = 0,
         TEMP_GRAPH_RANGE_3H,
         TEMP_GRAPH_RANGE_24H,
-        TEMP_GRAPH_RANGE_MONTH, // charts.month_enabled; docs/CHARTS_HISTORY.md
-        TEMP_GRAPH_RANGE_YEAR,  // charts.year_enabled
-        TEMP_GRAPH_RANGE_LIFETIME, // charts.lifetime_enabled
+        TEMP_GRAPH_RANGE_MONTH, // history.log_enabled (long-term history); docs/CHARTS_HISTORY.md
+        TEMP_GRAPH_RANGE_YEAR,  // history.log_enabled
+        TEMP_GRAPH_RANGE_LIFETIME, // history.log_enabled
     };
     enum GraphZoneTone : uint8_t {
         GRAPH_ZONE_NONE = 0,
@@ -378,7 +378,7 @@ private:
         bool valid = false; // false until the clock gave a local period
         uint32_t first = 0; // Lifetime: UTC start of the oldest record
     };
-    bool long_range_enabled(LongRange range) const;
+    bool long_ranges_enabled() const;
     const RangeGroup *active_range_group() const;
     bool active_long_range(LongRange &range) const;
     void on_long_range_event(lv_event_t *e);

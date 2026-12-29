@@ -1104,12 +1104,6 @@ typedef struct _objects_t {
     lv_obj_t *label_more_charts_caption;
     lv_obj_t *btn_more_chart_band;
     lv_obj_t *label_btn_more_chart_band;
-    lv_obj_t *btn_more_month;
-    lv_obj_t *label_btn_more_month;
-    lv_obj_t *btn_more_year;
-    lv_obj_t *label_btn_more_year;
-    lv_obj_t *btn_more_lifetime;
-    lv_obj_t *label_btn_more_lifetime;
     lv_obj_t *btn_more_chart_axis;
     lv_obj_t *label_btn_more_chart_axis;
     lv_obj_t *btn_more_chart_full;

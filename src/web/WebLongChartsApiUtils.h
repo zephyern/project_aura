@@ -47,16 +47,13 @@ struct Periods {
 // An answer without a chart.
 struct Failure {
     int http_status = 500;
-    // For the page: off, no_card, busy, unreadable, clock_not_set, month_off,
-    // year_off, lifetime_off, no_period.
+    // For the page: off, no_card, busy, unreadable, clock_not_set, no_period.
     const char *status = "";
     const char *message = ""; // shown on the page as it is
 };
 // For a load that was not Ready.
 Failure loadFailure(LongChartLoad::Status status);
 Failure clockNotSet();
-// The range's own Device Charts switch is off.
-Failure rangeOff(LongChartLoad::Range range);
 Failure noSuchPeriod(LongChartLoad::Range range);
 // `periods` is left out when null (the clock is not set).
 void fillFailureJson(ArduinoJson::JsonObject root, const Failure &failure, const Periods *periods);

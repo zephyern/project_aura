@@ -4,11 +4,12 @@
 // The device's MORE page and the web page change the same stored settings:
 // a switch flipped through FeatureSettings::set (what the MORE page calls)
 // shows on the web page's GET, and a web POST shows in FeatureSettings::isOn
-// (what the MORE page draws). The Month, Year and Lifetime ranges and the
-// history log change together, and turning either on needs an SD card, on
-// both paths. The log starts and stops at once (LongHistory::setEnabled);
-// when it cannot, nothing is saved. The upstream daily history always runs
-// beside it and is not switched.
+// (what the MORE page draws). Long-term history is one setting for the
+// history log and the Month, Year and Lifetime buttons, and turning it on
+// needs an SD card, on both paths. The chart switches never touch it. The log
+// starts and stops at once (LongHistory::setEnabled); when it cannot, nothing
+// is saved. The upstream daily history always runs beside it and is not
+// switched.
 
 #include <unity.h>
 #include <ArduinoJson.h>
@@ -34,14 +35,8 @@ namespace {
 using FeatureSettings::Result;
 using FeatureSettings::Switch;
 
-constexpr Switch kAll[] = {Switch::HistoryLog, Switch::CardFullStop,  Switch::ChartBand, Switch::ChartMonth,
-                           Switch::ChartYear,  Switch::ChartLifetime, Switch::ChartAxis, Switch::ChartFullScreen,
-                           Switch::ChartDerived, Switch::Weather};
-constexpr Switch kRanges[] = {Switch::ChartMonth, Switch::ChartYear, Switch::ChartLifetime};
-
-bool isRange(Switch which) {
-    return which == Switch::ChartMonth || which == Switch::ChartYear || which == Switch::ChartLifetime;
-}
+constexpr Switch kAll[] = {Switch::HistoryLog, Switch::CardFullStop,    Switch::ChartBand, Switch::ChartAxis,
+                           Switch::ChartFullScreen, Switch::ChartDerived, Switch::Weather};
 
 bool fakeGet(const char *, int &http_status, char *body, size_t cap, size_t &len, bool &truncated) {
     const char *reply = "{\"main\":{\"temp\":7.5},\"dt\":1794380400}";
@@ -54,14 +49,11 @@ bool fakeGet(const char *, int &http_status, char *body, size_t cap, size_t &len
 }
 
 constexpr const char *kChartsOff =
-    "{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":false,"
-    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}";
-constexpr const char *kChartsMonth =
-    "{\"band_enabled\":false,\"month_enabled\":true,\"year_enabled\":false,\"lifetime_enabled\":false,"
-    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}";
+    "{\"band_enabled\":false,\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,"
+    "\"derived_enabled\":false}";
 constexpr const char *kChartsBand =
-    "{\"band_enabled\":true,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":false,"
-    "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}";
+    "{\"band_enabled\":true,\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,"
+    "\"derived_enabled\":false}";
 constexpr const char *kLogOn = "{\"log_enabled\":true,\"full_action\":\"auto_delete\"}";
 constexpr const char *kLogOff = "{\"log_enabled\":false,\"full_action\":\"auto_delete\"}";
 
@@ -154,10 +146,6 @@ bool webShows(Harness &h, Switch which) {
             return strcmp(h.get(WebDailyHistoryHandlers::handleSettingsGet)["full_action"].as<const char *>(),
                           "stop_recording") == 0;
         case Switch::ChartBand: return h.get(WebChartsSettingsHandlers::handleGet)["band_enabled"].as<bool>();
-        case Switch::ChartMonth: return h.get(WebChartsSettingsHandlers::handleGet)["month_enabled"].as<bool>();
-        case Switch::ChartYear: return h.get(WebChartsSettingsHandlers::handleGet)["year_enabled"].as<bool>();
-        case Switch::ChartLifetime:
-            return h.get(WebChartsSettingsHandlers::handleGet)["lifetime_enabled"].as<bool>();
         case Switch::ChartAxis: return h.get(WebChartsSettingsHandlers::handleGet)["axis_enabled"].as<bool>();
         case Switch::ChartFullScreen:
             return h.get(WebChartsSettingsHandlers::handleGet)["fullscreen_enabled"].as<bool>();
@@ -167,6 +155,12 @@ bool webShows(Harness &h, Switch which) {
     }
     TEST_FAIL_MESSAGE("unknown switch");
     return false;
+}
+
+// Whether the Charts tab shows the Month, Year and All buttons: the
+// "history" part of the chart settings GET, which the page reads.
+bool webShowsLongButtons(Harness &h) {
+    return h.get(WebChartsSettingsHandlers::handleGet)["history"]["log_enabled"].as<bool>();
 }
 
 }  // namespace
@@ -180,6 +174,13 @@ void test_every_switch_starts_off_on_both() {
         TEST_ASSERT_FALSE(FeatureSettings::isOn(h.storage.config(), which));
         TEST_ASSERT_FALSE(webShows(h, which));
     }
+    // Off: no long buttons, and the chart settings carry no range fields.
+    TEST_ASSERT_FALSE(webShowsLongButtons(h));
+    ArduinoJson::JsonDocument charts = h.get(WebChartsSettingsHandlers::handleGet);
+    for (const char *gone : {"month_enabled", "year_enabled", "lifetime_enabled"}) {
+        TEST_ASSERT_FALSE_MESSAGE(charts[gone].is<bool>(), gone);
+    }
+    h.assertLogRuns(false);
 }
 
 void test_long_history_reports_the_card() {
@@ -189,7 +190,7 @@ void test_long_history_reports_the_card() {
     TEST_ASSERT_FALSE(without_card.history.cardReady());
 }
 
-// Each switch turns on itself only, except a range, which also turns on the log.
+// Each switch turns on itself only.
 void test_device_switch_shows_on_the_web_page() {
     for (Switch which : kAll) {
         StorageManager::resetTestPersistence();
@@ -197,7 +198,7 @@ void test_device_switch_shows_on_the_web_page() {
         TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
                           static_cast<int>(FeatureSettings::set(h.targets(), which, true)));
         for (Switch other : kAll) {
-            const bool expected = other == which || (isRange(which) && other == Switch::HistoryLog);
+            const bool expected = other == which;
             TEST_ASSERT_EQUAL(expected, webShows(h, other));
             TEST_ASSERT_EQUAL(expected, FeatureSettings::isOn(h.storage.config(), other));
         }
@@ -210,120 +211,103 @@ void test_device_switch_shows_on_the_web_page() {
 void test_web_changes_show_on_the_device() {
     Harness h;
     h.post("{\"log_enabled\":true,\"full_action\":\"stop_recording\"}", WebDailyHistoryHandlers::handleSettingsPost);
-    h.post("{\"band_enabled\":true,\"month_enabled\":false,\"year_enabled\":true,\"lifetime_enabled\":false,"
-           "\"multi_enabled\":false,\"axis_enabled\":true,\"fullscreen_enabled\":true,\"derived_enabled\":true}",
+    h.post("{\"band_enabled\":true,\"multi_enabled\":false,\"axis_enabled\":true,\"fullscreen_enabled\":true,"
+           "\"derived_enabled\":true}",
            WebChartsSettingsHandlers::handlePost);
     h.post("{\"enabled\":true}", WebWeatherHandlers::handleSettingsPost);
     const Config::StoredConfig &cfg = h.storage.config();
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::HistoryLog));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::CardFullStop));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartBand));
-    TEST_ASSERT_FALSE(FeatureSettings::isOn(cfg, Switch::ChartMonth));
-    TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartYear));
-    TEST_ASSERT_FALSE(FeatureSettings::isOn(cfg, Switch::ChartLifetime));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartAxis));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartFullScreen));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::ChartDerived));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(cfg, Switch::Weather));
 }
 
-void test_device_range_turns_the_log_on_and_keeps_the_card_full_action() {
-    for (Switch range : kRanges) {
-        StorageManager::resetTestPersistence();
-        Harness h;
-        h.post("{\"log_enabled\":false,\"full_action\":\"stop_recording\"}",
-               WebDailyHistoryHandlers::handleSettingsPost);
-        TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
-                          static_cast<int>(FeatureSettings::set(h.targets(), range, true)));
-        ArduinoJson::JsonDocument doc = h.get(WebDailyHistoryHandlers::handleSettingsGet);
-        TEST_ASSERT_TRUE(doc["log_enabled"].as<bool>());
-        TEST_ASSERT_EQUAL_STRING("stop_recording", doc["full_action"].as<const char *>());
-        // The log started at once.
-        TEST_ASSERT_TRUE(doc["log_running"].as<bool>());
-        TEST_ASSERT_FALSE(doc["log_failed"].as<bool>());
-        h.assertLogRuns(true);
-    }
-}
-
-void test_web_range_turns_the_log_on_and_answers_with_it() {
+// One setting drives both: long-term history on from the device starts the
+// log and shows the Month, Year and All buttons on the web page; off, neither.
+// The card-full action is kept.
+void test_one_setting_drives_the_log_and_the_long_buttons() {
     Harness h;
-    ArduinoJson::JsonDocument doc = h.post(kChartsMonth, WebChartsSettingsHandlers::handlePost);
-    TEST_ASSERT_TRUE(doc["success"].as<bool>());
-    TEST_ASSERT_TRUE(doc["month_enabled"].as<bool>());
-    TEST_ASSERT_TRUE(doc["history"]["log_enabled"].as<bool>());
-    TEST_ASSERT_TRUE(doc["history"]["log_running"].as<bool>());
-    TEST_ASSERT_FALSE(doc["history"]["log_failed"].as<bool>());
-    TEST_ASSERT_EQUAL_STRING("auto_delete", doc["history"]["full_action"].as<const char *>());
-    TEST_ASSERT_TRUE(h.storage.config().history_log_enabled);
+    h.post("{\"log_enabled\":false,\"full_action\":\"stop_recording\"}", WebDailyHistoryHandlers::handleSettingsPost);
+    TEST_ASSERT_FALSE(webShowsLongButtons(h));
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, true)));
+    h.assertLogRuns(true);
+    TEST_ASSERT_TRUE(webShowsLongButtons(h));
+    ArduinoJson::JsonDocument doc = h.get(WebDailyHistoryHandlers::handleSettingsGet);
+    TEST_ASSERT_TRUE(doc["log_enabled"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("stop_recording", doc["full_action"].as<const char *>());
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, false)));
+    h.assertLogRuns(false);
+    TEST_ASSERT_FALSE(webShowsLongButtons(h));
+    // The same from the web page.
+    h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    h.assertLogRuns(true);
+    TEST_ASSERT_TRUE(FeatureSettings::isOn(h.storage.config(), Switch::HistoryLog));
+    TEST_ASSERT_TRUE(webShowsLongButtons(h));
+    h.post(kLogOff, WebDailyHistoryHandlers::handleSettingsPost);
+    h.assertLogRuns(false);
+    TEST_ASSERT_FALSE(webShowsLongButtons(h));
 }
 
-void test_web_band_alone_leaves_the_log_off() {
+// The history POST answers with the history fields only: no chart switch
+// changes with it any more.
+void test_history_post_answers_without_charts() {
+    Harness h;
+    ArduinoJson::JsonDocument doc = h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    TEST_ASSERT_TRUE(doc["log_enabled"].as<bool>());
+    TEST_ASSERT_TRUE(doc["charts"].isNull());
+}
+
+// Chart switches never touch long-term history: on or off, it stays as it was.
+void test_chart_switches_leave_long_history_alone() {
     Harness h;
     ArduinoJson::JsonDocument doc = h.post(kChartsBand, WebChartsSettingsHandlers::handlePost);
     TEST_ASSERT_TRUE(doc["band_enabled"].as<bool>());
     TEST_ASSERT_FALSE(doc["history"]["log_enabled"].as<bool>());
     TEST_ASSERT_FALSE(h.storage.config().history_log_enabled);
+    h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    doc = h.post(kChartsOff, WebChartsSettingsHandlers::handlePost);
+    TEST_ASSERT_TRUE(doc["history"]["log_enabled"].as<bool>());
+    TEST_ASSERT_TRUE(doc["history"]["log_running"].as<bool>());
+    h.assertLogRuns(true);
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartBand, false)));
+    h.assertLogRuns(true);
 }
 
-// Our pick (not Daniel's yet): the log off turns the ranges off, so a range is
-// never on with nothing to draw from.
-void test_log_off_turns_the_ranges_off_on_both() {
-    {
-        Harness h;
-        h.post("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true,\"lifetime_enabled\":true,"
-               "\"multi_enabled\":true,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
-               WebChartsSettingsHandlers::handlePost);
-        TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
-                          static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, false)));
-        const ChartsSettings::Values &charts = h.storage.config().charts;
-        TEST_ASSERT_FALSE(charts.month_enabled);
-        TEST_ASSERT_FALSE(charts.year_enabled);
-        TEST_ASSERT_FALSE(charts.lifetime_enabled);
-        TEST_ASSERT_TRUE(charts.band_enabled);
-        TEST_ASSERT_TRUE(charts.multi_enabled);
-        TEST_ASSERT_FALSE(h.storage.config().history_log_enabled);
-    }
-    StorageManager::resetTestPersistence();
-    {
-        Harness h;
-        h.post(kChartsMonth, WebChartsSettingsHandlers::handlePost);
-        ArduinoJson::JsonDocument doc = h.post(kLogOff, WebDailyHistoryHandlers::handleSettingsPost);
-        TEST_ASSERT_FALSE(doc["log_enabled"].as<bool>());
-        TEST_ASSERT_FALSE(doc["charts"]["month_enabled"].as<bool>());
-        TEST_ASSERT_FALSE(h.storage.config().charts.month_enabled);
-    }
+// The old separate Month, Year and Lifetime switches are gone from the API.
+void test_old_range_fields_are_refused() {
+    Harness h;
+    const Config::StoredConfig before = h.storage.config();
+    h.send("{\"band_enabled\":false,\"month_enabled\":true,\"multi_enabled\":false,\"axis_enabled\":false,"
+           "\"fullscreen_enabled\":false,\"derived_enabled\":false}",
+           WebChartsSettingsHandlers::handlePost);
+    TEST_ASSERT_EQUAL(400, h.request.response_status);
+    TEST_ASSERT_NOT_NULL(strstr(h.request.json()["error"].as<const char *>(), "Unknown field: month_enabled"));
+    h.assertUnchanged(before);
 }
 
-void test_no_card_device_refuses_the_log_and_each_range() {
-    for (Switch which : {Switch::HistoryLog, Switch::ChartMonth, Switch::ChartYear, Switch::ChartLifetime}) {
-        StorageManager::resetTestPersistence();
-        Harness h(false);
-        TEST_ASSERT_FALSE(h.targets().card_ready);
-        const Config::StoredConfig before = h.storage.config();
-        TEST_ASSERT_EQUAL(static_cast<int>(Result::CardRequired),
-                          static_cast<int>(FeatureSettings::set(h.targets(), which, true)));
-        h.assertUnchanged(before);
-        TEST_ASSERT_FALSE(webShows(h, which));
-    }
+void test_no_card_device_refuses_long_history() {
+    Harness h(false);
+    TEST_ASSERT_FALSE(h.targets().card_ready);
+    const Config::StoredConfig before = h.storage.config();
+    TEST_ASSERT_EQUAL(static_cast<int>(Result::CardRequired),
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, true)));
+    h.assertUnchanged(before);
+    TEST_ASSERT_FALSE(webShows(h, Switch::HistoryLog));
+    TEST_ASSERT_FALSE(webShowsLongButtons(h));
+    h.assertLogRuns(false);
 }
 
-void test_no_card_web_refuses_the_log_and_each_range() {
-    {
-        Harness h(false);
-        h.postRefused(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
-    }
-    const char *ranges[] = {
-        kChartsMonth,
-        "{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":true,\"lifetime_enabled\":false,"
-        "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
-        "{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":true,"
-        "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
-    };
-    for (const char *body : ranges) {
-        StorageManager::resetTestPersistence();
-        Harness h(false);
-        h.postRefused(body, WebChartsSettingsHandlers::handlePost);
-    }
+void test_no_card_web_refuses_long_history() {
+    Harness h(false);
+    h.postRefused(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
+    TEST_ASSERT_FALSE(webShowsLongButtons(h));
+    h.assertLogRuns(false);
 }
 
 // Switches that don't need the card still work without one, and so does
@@ -342,22 +326,19 @@ void test_no_card_leaves_other_switches_and_turning_off_alone() {
     TEST_ASSERT_TRUE(FeatureSettings::isOn(h.storage.config(), Switch::Weather));
 }
 
-// A range already on stays saveable without a card: only turning one on
-// needs the card.
-void test_no_card_keeps_an_existing_range_saveable() {
+// Long-term history already on stays saveable without a card (here: the
+// card-full action changes): only turning it on needs the card.
+void test_no_card_keeps_long_history_already_on_saveable() {
     {
         Harness h(true);
-        h.post(kChartsMonth, WebChartsSettingsHandlers::handlePost);
+        h.post(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
     }
     StorageManager::preserveTestPersistenceForNextBegin();
     Harness h(false);
-    TEST_ASSERT_TRUE(h.storage.config().charts.month_enabled);
-    h.post("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":false,\"lifetime_enabled\":false,"
-           "\"multi_enabled\":false,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
-           WebChartsSettingsHandlers::handlePost);
-    TEST_ASSERT_TRUE(h.storage.config().charts.band_enabled);
-    TEST_ASSERT_EQUAL(static_cast<int>(Result::CardRequired),
-                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartYear, true)));
+    TEST_ASSERT_TRUE(h.storage.config().history_log_enabled);
+    h.post("{\"log_enabled\":true,\"full_action\":\"stop_recording\"}", WebDailyHistoryHandlers::handleSettingsPost);
+    TEST_ASSERT_TRUE(h.storage.config().history_log_enabled);
+    TEST_ASSERT_TRUE(FeatureSettings::isOn(h.storage.config(), Switch::CardFullStop));
 }
 
 void test_failed_save_changes_nothing_on_both() {
@@ -365,8 +346,8 @@ void test_failed_save_changes_nothing_on_both() {
     const Config::StoredConfig before = h.storage.config();
     StorageManager::setTestForceSaveFailure(true);
     TEST_ASSERT_EQUAL(static_cast<int>(Result::SaveFailed),
-                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartMonth, true)));
-    h.send(kChartsMonth, WebChartsSettingsHandlers::handlePost);
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartBand, true)));
+    h.send(kChartsBand, WebChartsSettingsHandlers::handlePost);
     TEST_ASSERT_EQUAL(500, h.request.response_status);
     TEST_ASSERT_EQUAL_STRING("Failed to save chart settings", h.request.json()["error"].as<const char *>());
     StorageManager::setTestForceSaveFailure(false);
@@ -392,14 +373,14 @@ void test_device_weather_switch_keeps_the_key_and_place_and_reconfigures() {
 
 void test_device_chart_switch_keeps_the_multi_chart_setting() {
     Harness h;
-    h.post("{\"band_enabled\":false,\"month_enabled\":false,\"year_enabled\":false,\"lifetime_enabled\":false,"
-           "\"multi_enabled\":true,\"axis_enabled\":false,\"fullscreen_enabled\":false,\"derived_enabled\":false}",
+    h.post("{\"band_enabled\":false,\"multi_enabled\":true,\"axis_enabled\":false,\"fullscreen_enabled\":false,"
+           "\"derived_enabled\":false}",
            WebChartsSettingsHandlers::handlePost);
     TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
-                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartMonth, true)));
+                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartBand, true)));
     ArduinoJson::JsonDocument doc = h.get(WebChartsSettingsHandlers::handleGet);
     TEST_ASSERT_TRUE(doc["multi_enabled"].as<bool>());
-    TEST_ASSERT_TRUE(doc["month_enabled"].as<bool>());
+    TEST_ASSERT_TRUE(doc["band_enabled"].as<bool>());
 }
 
 void test_card_full_switch_keeps_the_log_switch_and_back() {
@@ -431,9 +412,6 @@ void test_history_log_switches_live_on_both() {
     h.assertLogRuns(true);
     h.post(kLogOff, WebDailyHistoryHandlers::handleSettingsPost);
     h.assertLogRuns(false);
-    // A range from the web page starts it too, and the log off stops it.
-    h.post(kChartsMonth, WebChartsSettingsHandlers::handlePost);
-    h.assertLogRuns(true);
     TEST_ASSERT_FALSE(h.get(WebDailyHistoryHandlers::handleSettingsGet)["log_failed"].as<bool>());
 }
 
@@ -457,15 +435,14 @@ void test_busy_history_changes_nothing_on_both() {
     TEST_ASSERT_EQUAL(static_cast<int>(Result::LogBusy),
                       static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, true)));
     h.assertUnchanged(before);
-    TEST_ASSERT_EQUAL(static_cast<int>(Result::LogBusy),
-                      static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartYear, true)));
-    h.assertUnchanged(before);
     ArduinoJson::JsonDocument doc = h.send(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
     TEST_ASSERT_EQUAL(503, h.request.response_status);
     TEST_ASSERT_EQUAL_STRING(FeatureSettings::kLogBusyMessage, doc["error"].as<const char *>());
-    h.send(kChartsMonth, WebChartsSettingsHandlers::handlePost);
-    TEST_ASSERT_EQUAL(503, h.request.response_status);
     h.assertUnchanged(before);
+    // Chart switches don't wait for the history.
+    h.post(kChartsBand, WebChartsSettingsHandlers::handlePost);
+    TEST_ASSERT_TRUE(h.storage.config().charts.band_enabled);
+    TEST_ASSERT_FALSE(h.storage.config().history_log_enabled);
     h.history.setOperationRunningForTest(false);
     h.assertLogRuns(false);
     // And the other way: running, then busy, then off refused.
@@ -485,7 +462,7 @@ void test_log_that_cannot_start_is_refused_and_shown() {
         Harness h(true, true);
         const Config::StoredConfig before = h.storage.config();
         TEST_ASSERT_EQUAL(static_cast<int>(Result::LogUnavailable),
-                          static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartMonth, true)));
+                          static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, true)));
         h.assertUnchanged(before);
         ArduinoJson::JsonDocument doc = h.send(kLogOn, WebDailyHistoryHandlers::handleSettingsPost);
         TEST_ASSERT_EQUAL(500, h.request.response_status);
@@ -568,12 +545,13 @@ void test_saved_switches_survive_a_restart() {
     {
         Harness h;
         TEST_ASSERT_EQUAL(static_cast<int>(Result::Saved),
-                          static_cast<int>(FeatureSettings::set(h.targets(), Switch::ChartLifetime, true)));
+                          static_cast<int>(FeatureSettings::set(h.targets(), Switch::HistoryLog, true)));
     }
     StorageManager::preserveTestPersistenceForNextBegin();
     Harness h;
-    TEST_ASSERT_TRUE(FeatureSettings::isOn(h.storage.config(), Switch::ChartLifetime));
     TEST_ASSERT_TRUE(FeatureSettings::isOn(h.storage.config(), Switch::HistoryLog));
+    TEST_ASSERT_TRUE(webShowsLongButtons(h));
+    h.assertLogRuns(true);
     TEST_ASSERT_FALSE(FeatureSettings::isOn(h.storage.config(), Switch::Weather));
 }
 
@@ -583,14 +561,14 @@ int main(int, char **) {
     RUN_TEST(test_long_history_reports_the_card);
     RUN_TEST(test_device_switch_shows_on_the_web_page);
     RUN_TEST(test_web_changes_show_on_the_device);
-    RUN_TEST(test_device_range_turns_the_log_on_and_keeps_the_card_full_action);
-    RUN_TEST(test_web_range_turns_the_log_on_and_answers_with_it);
-    RUN_TEST(test_web_band_alone_leaves_the_log_off);
-    RUN_TEST(test_log_off_turns_the_ranges_off_on_both);
-    RUN_TEST(test_no_card_device_refuses_the_log_and_each_range);
-    RUN_TEST(test_no_card_web_refuses_the_log_and_each_range);
+    RUN_TEST(test_one_setting_drives_the_log_and_the_long_buttons);
+    RUN_TEST(test_history_post_answers_without_charts);
+    RUN_TEST(test_chart_switches_leave_long_history_alone);
+    RUN_TEST(test_old_range_fields_are_refused);
+    RUN_TEST(test_no_card_device_refuses_long_history);
+    RUN_TEST(test_no_card_web_refuses_long_history);
     RUN_TEST(test_no_card_leaves_other_switches_and_turning_off_alone);
-    RUN_TEST(test_no_card_keeps_an_existing_range_saveable);
+    RUN_TEST(test_no_card_keeps_long_history_already_on_saveable);
     RUN_TEST(test_failed_save_changes_nothing_on_both);
     RUN_TEST(test_device_weather_switch_keeps_the_key_and_place_and_reconfigures);
     RUN_TEST(test_device_chart_switch_keeps_the_multi_chart_setting);

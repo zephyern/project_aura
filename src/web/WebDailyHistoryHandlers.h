@@ -21,9 +21,9 @@ void handleClearHistory(WebHandlerContext &context, bool ota_busy, const char *o
 void handleClearCurrentDay(WebHandlerContext &context, bool ota_busy, const char *ota_busy_json);
 // Long-term history only (409 when the log is off).
 void handleClearFuture(WebHandlerContext &context, bool ota_busy, const char *ota_busy_json);
-// history.log_enabled (applied at the next boot) and history.full_action (applied at once).
-// The POST answers with these fields plus "charts" (the chart switches), since
-// turning the log off also turns off the Month, Year and Lifetime ranges.
+// history.log_enabled (long-term history: the log and the Month, Year and
+// Lifetime buttons; started or stopped at once) and history.full_action
+// (applied at once).
 void handleSettingsGet(WebHandlerContext &context);
 void handleSettingsPost(WebHandlerContext &context, bool ota_busy, const char *ota_busy_json);
 

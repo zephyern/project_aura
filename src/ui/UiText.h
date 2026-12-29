@@ -366,9 +366,6 @@ inline const char *LabelMoreCardFullDelete() { return UiStrings::text(UiStrings:
 inline const char *LabelMoreCardFullStop() { return UiStrings::text(UiStrings::TextId::LabelMoreCardFullStop); }
 inline const char *LabelMoreChartsCaption() { return UiStrings::text(UiStrings::TextId::LabelMoreChartsCaption); }
 inline const char *LabelMoreChartBand() { return UiStrings::text(UiStrings::TextId::LabelMoreChartBand); }
-inline const char *LabelMoreMonth() { return UiStrings::text(UiStrings::TextId::LabelMoreMonth); }
-inline const char *LabelMoreYear() { return UiStrings::text(UiStrings::TextId::LabelMoreYear); }
-inline const char *LabelMoreLifetime() { return UiStrings::text(UiStrings::TextId::LabelMoreLifetime); }
 inline const char *LabelMoreChartAxis() { return UiStrings::text(UiStrings::TextId::LabelMoreChartAxis); }
 inline const char *LabelMoreChartFull() { return UiStrings::text(UiStrings::TextId::LabelMoreChartFull); }
 inline const char *LabelMoreChartDerived() { return UiStrings::text(UiStrings::TextId::LabelMoreChartDerived); }

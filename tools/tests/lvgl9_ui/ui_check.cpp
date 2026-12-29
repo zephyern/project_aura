@@ -891,9 +891,6 @@ static void set_more_texts(const Language &language) {
         {objects.label_more_restart, K_MsgMoreLogFailed, f14},
         {objects.label_more_charts_caption, K_LabelMoreChartsCaption, f18},
         {objects.label_btn_more_chart_band, K_LabelMoreChartBand, f18},
-        {objects.label_btn_more_month, K_LabelMoreMonth, f18},
-        {objects.label_btn_more_year, K_LabelMoreYear, f18},
-        {objects.label_btn_more_lifetime, K_LabelMoreLifetime, f18},
         {objects.label_btn_more_chart_axis, K_LabelMoreChartAxis, f18},
         {objects.label_btn_more_chart_full, K_LabelMoreChartFull, f18},
         {objects.label_btn_more_chart_derived, K_LabelMoreChartDerived, f18},
@@ -911,7 +908,7 @@ static void set_more_texts(const Language &language) {
 // lines inside its button; the notes fit beside the buttons on two lines.
 static void check_more_page_texts() {
     lv_obj_t *switches[] = {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
-                            objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime, objects.btn_more_chart_axis,
+                            objects.btn_more_chart_axis,
                             objects.btn_more_chart_full, objects.btn_more_chart_derived, objects.btn_more_weather};
     for (const Language &language : kLanguages) {
         assert(language.count == K_COUNT);
@@ -949,7 +946,7 @@ static void check_more_page_texts() {
 static void set_more_example() {
     set_more_texts(kLanguages[0]);
     for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
-                             objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime, objects.btn_more_chart_axis,
+                             objects.btn_more_chart_axis,
                              objects.btn_more_chart_full, objects.btn_more_chart_derived, objects.btn_more_weather}) {
         // UiController::apply_toggle_style.
         lv_obj_set_style_border_color(button, lv_color_hex(0x00c853), LV_PART_MAIN | LV_STATE_CHECKED);
@@ -1033,7 +1030,6 @@ static void check_version_labels(lv_display_t *display, size_t pixels, const cha
 // every switch off and the note says a card is required.
 static void set_more_card_required_example() {
     for (lv_obj_t *button : {objects.btn_more_history_log, objects.btn_more_card_full, objects.btn_more_chart_band,
-                             objects.btn_more_month, objects.btn_more_year, objects.btn_more_lifetime,
                              objects.btn_more_chart_axis, objects.btn_more_chart_full, objects.btn_more_chart_derived,
                              objects.btn_more_weather})
         lv_obj_remove_state(button, LV_STATE_CHECKED);

@@ -795,7 +795,7 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
           <div class="sd-note" id="sd-note" role="status" aria-live="polite">Open System to load SD history status.</div>
           <div class="sg-rows sg-sub" id="historySettings">
             <div class="toggle-row" id="historyLogToggle">
-              <span class="toggle-label">Long-term history log</span>
+              <span class="toggle-label">Long-term history: Month, Year and Lifetime charts (needs an SD card)</span>
               <div class="toggle-sw" id="historyLogSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="text-field-row">
@@ -815,18 +815,6 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
             <div class="toggle-row" id="chartsBandToggle">
               <span class="toggle-label">Faded min/max band on the 1h/3h/24h charts</span>
               <div class="toggle-sw" id="chartsBandSw"><div class="toggle-knob"></div></div>
-            </div>
-            <div class="toggle-row" id="chartsMonthToggle">
-              <span class="toggle-label">Month range (turns on the history log; needs an SD card)</span>
-              <div class="toggle-sw" id="chartsMonthSw"><div class="toggle-knob"></div></div>
-            </div>
-            <div class="toggle-row" id="chartsYearToggle">
-              <span class="toggle-label">Year range (turns on the history log; needs an SD card)</span>
-              <div class="toggle-sw" id="chartsYearSw"><div class="toggle-knob"></div></div>
-            </div>
-            <div class="toggle-row" id="chartsLifetimeToggle">
-              <span class="toggle-label">Lifetime range (turns on the history log; needs an SD card)</span>
-              <div class="toggle-sw" id="chartsLifetimeSw"><div class="toggle-knob"></div></div>
             </div>
             <div class="toggle-row" id="chartsMultiToggle">
               <span class="toggle-label">Multi-sensor chart (hold a sensor chart to open it)</span>
@@ -2788,8 +2776,10 @@ function settingsFormSaved(form) {
   setTimeout(() => { if (form.status === 'saved') setSettingsFormStatus(form, 'idle'); }, 2500);
 }
 
-// history.log_enabled starts or stops the log at once; log_failed means it
-// is saved on but could not start (the device log says why).
+// history.log_enabled is long-term history: the log on the SD card and the
+// Month, Year and Lifetime buttons on the Charts tab, started or stopped at
+// once; log_failed means it is saved on but could not start (the device log
+// says why).
 const historyForm = makeSettingsForm('historySettingsSaveBtn', 'Save History');
 historyForm.logEnabled = false;
 function historySettingsNote(settings) {
@@ -2810,6 +2800,7 @@ function renderHistorySettings(settings) {
   setHistoryLogSwitch(settings.log_enabled === true);
   document.getElementById('historyFullAction').value = settings.full_action;
   setSettingsNote('historySettingsNote', historySettingsNote(settings), 'warn');
+  setDeviceLongHistory(settings);
 }
 async function loadHistorySettings() {
   const read = await readSettingsJson('/api/history/settings');
@@ -2834,8 +2825,6 @@ async function saveHistorySettings() {
     return;
   }
   renderHistorySettings(saved.value);
-  // Turning the log off also turns off the Month, Year and Lifetime ranges.
-  renderChartSettings(saved.value.charts);
   settingsFormSaved(historyForm);
   // The log switched at once, so the SD history panel shows the other history now.
   refreshSdHistory({ silent: true }).catch(() => {});
@@ -2859,9 +2848,6 @@ function initHistorySettingsUI() {
 // requires every field, so the save always sends the whole table.
 const CHART_SETTINGS = [
   { key: 'band_enabled', row: 'chartsBandToggle', sw: 'chartsBandSw' },
-  { key: 'month_enabled', row: 'chartsMonthToggle', sw: 'chartsMonthSw' },
-  { key: 'year_enabled', row: 'chartsYearToggle', sw: 'chartsYearSw' },
-  { key: 'lifetime_enabled', row: 'chartsLifetimeToggle', sw: 'chartsLifetimeSw' },
   { key: 'multi_enabled', row: 'chartsMultiToggle', sw: 'chartsMultiSw' },
   { key: 'axis_enabled', row: 'chartsAxisToggle', sw: 'chartsAxisSw' },
   { key: 'fullscreen_enabled', row: 'chartsFullscreenToggle', sw: 'chartsFullscreenSw' },
@@ -2873,6 +2859,14 @@ chartsForm.values = {};
 // only the features these turn on. Null until a load succeeds.
 let deviceChartValues = null;
 let deviceChartError = '';
+// Long-term history on or off as the device last said (history.log_enabled,
+// from /api/history/settings or the "history" part of /api/charts/settings):
+// the Month, Year and All buttons follow it. Null until either loads.
+let deviceLongHistoryOn = null;
+function setDeviceLongHistory(history) {
+  deviceLongHistoryOn = !!(history && history.log_enabled === true);
+  syncLongRangeButtons();
+}
 // Weather on or off as the device last said (/api/weather/settings): the
 // outdoor line follows the device's rule, on while its status is not off.
 let deviceWeatherOn = null;
@@ -2893,7 +2887,8 @@ function renderChartSettings(settings) {
   deviceChartValues = settings;
   deviceChartError = '';
   for (const setting of CHART_SETTINGS) setChartSwitch(setting, settings[setting.key] === true);
-  syncLongRangeButtons();
+  // Only the buttons: the history form keeps any edit not saved yet.
+  setDeviceLongHistory(settings.history);
   syncDerivedGroupButton();
   syncMultiChart();
   syncChartFull();
@@ -2922,16 +2917,8 @@ async function saveChartSettings() {
     setSettingsFormStatus(chartsForm, 'dirty');
     return;
   }
-  const logWasOn = historyForm.logEnabled;
   renderChartSettings(saved.value);
-  // A Month, Year or Lifetime range turns the history log on too.
-  renderHistorySettings(saved.value.history);
   settingsFormSaved(chartsForm);
-  if (saved.value.history.log_enabled && !logWasOn) {
-    setSettingsNote('chartsSettingsNote',
-      'Chart settings saved. The history log is now on too, because Month, Year and Lifetime are drawn from it.', 'warn');
-    refreshSdHistory({ silent: true }).catch(() => {});
-  }
 }
 function initChartSettingsUI() {
   setSettingsFormStatus(chartsForm, 'idle');
@@ -4504,9 +4491,9 @@ async function refreshSensorHistory() {
   if (stateCache) renderHeroMetric(stateCache.sensors, historyCache);
 }
 
-// ── Month, Year and All (charts.month_enabled, year_enabled, lifetime_enabled; docs/CHARTS_HISTORY.md) ──
-// As on the device: Month, Year and All buttons after 24h, each only while
-// its setting is on, one local calendar month or year, or everything
+// ── Month, Year and All (history.log_enabled, long-term history; docs/CHARTS_HISTORY.md) ──
+// As on the device: Month, Year and All buttons after 24h while long-term
+// history is on, one local calendar month or year, or everything
 // recorded, read from the long-term history on the SD card
 // (/api/charts/long, the device's own reader), a header with the month or
 // year between ‹ and › (none for All), and the device's messages when it
@@ -4516,10 +4503,10 @@ const MONTH_NAMES = ['January','February','March','April','May','June','July','A
 const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 // In button order.
 const LONG_RANGES = [
-  { range: 'month', setting: 'month_enabled', label: 'Month', periods: true },
-  { range: 'year', setting: 'year_enabled', label: 'Year', periods: true },
+  { range: 'month', label: 'Month', periods: true },
+  { range: 'year', label: 'Year', periods: true },
   // The device's button text for its Lifetime range.
-  { range: 'lifetime', setting: 'lifetime_enabled', label: 'All', periods: false },
+  { range: 'lifetime', label: 'All', periods: false },
 ];
 let chartPeriod = null;   // month index or year on show; null: the device's current one
 let chartPeriods = null;  // { oldest, latest } from the device's last answer
@@ -4546,8 +4533,8 @@ function periodTitle(range, period) {
 function syncLongRangeButtons() {
   const seg = document.getElementById('crangeSeg');
   if (!seg) return;
+  const on = deviceLongHistoryOn === true;
   LONG_RANGES.forEach((spec, index) => {
-    const on = !!(deviceChartValues && deviceChartValues[spec.setting] === true);
     let btn = seg.querySelector('[data-range="' + spec.range + '"]');
     if (on && !btn) {
       btn = document.createElement('button');

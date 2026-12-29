@@ -18,7 +18,6 @@
 #include "modules/StorageHealth.h"
 #include "modules/StorageManager.h"
 #include "ui/StorageStatusMessage.h"
-#include "web/WebChartsSettingsApiUtils.h"
 #include "web/WebResponseUtils.h"
 
 namespace {
@@ -642,8 +641,6 @@ void handleSettingsPost(WebHandlerContext &context, bool ota_busy, const char *o
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
     root["success"] = true;
     fillHistorySettings(root, context);
-    WebChartsSettingsApiUtils::fillSettingsJson(root["charts"].to<ArduinoJson::JsonObject>(),
-                                                context.storage->config().charts);
     send_json(*server, 200, doc);
 }
 

@@ -76,18 +76,10 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         send_error(*server, 503, "Display thresholds unavailable for the derived charts");
         return;
     }
-    // Each web chart follows its device switch.
+    // Month, Year and Lifetime follow the one long-term history setting, as
+    // on the device (FeatureSettings.h).
     const LongChartLoad::Range range = parsed.request.range;
-    const ChartsSettings::Values &charts = context.storage->config().charts;
-    const bool enabled = range == LongChartLoad::Range::Month  ? charts.month_enabled
-                         : range == LongChartLoad::Range::Year ? charts.year_enabled
-                                                               : charts.lifetime_enabled;
-    if (!enabled) {
-        send_failure(*server, WebLongChartsApiUtils::rangeOff(range), nullptr);
-        return;
-    }
-    // Set only when the history log is on (WebContext.h).
-    if (!context.long_history) {
+    if (!context.storage->config().history_log_enabled || !context.long_history) {
         send_failure(*server, WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::HistoryOff), nullptr);
         return;
     }

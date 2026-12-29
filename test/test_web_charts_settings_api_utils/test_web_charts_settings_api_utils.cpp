@@ -12,8 +12,8 @@ using WebChartsSettingsApiUtils::parseRequestBody;
 
 namespace {
 
-constexpr const char *kFieldList = "(fields: band_enabled, month_enabled, year_enabled, lifetime_enabled, multi_enabled, "
-                                    "axis_enabled, fullscreen_enabled, derived_enabled)";
+constexpr const char *kFieldList = "(fields: band_enabled, multi_enabled, axis_enabled, fullscreen_enabled, "
+                                    "derived_enabled)";
 
 // Every field, all set to `value`, plus `extra` (a JSON member or "").
 String body(bool value, const char *extra = "") {
@@ -60,21 +60,20 @@ void test_unknown_field_is_named() {
 
 void test_missing_field_is_named() {
     assertError("{}", "Missing field: band_enabled");
-    assertError("{\"band_enabled\":true}", "Missing field: month_enabled");
-    assertError("{\"band_enabled\":true,\"month_enabled\":true}", "Missing field: year_enabled");
-    assertError("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true}",
-                "Missing field: lifetime_enabled");
-    assertError("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true,\"lifetime_enabled\":true}",
-                "Missing field: multi_enabled");
-    assertError("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true,\"lifetime_enabled\":true,"
-                "\"multi_enabled\":true}",
-                "Missing field: axis_enabled");
-    assertError("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true,\"lifetime_enabled\":true,"
-                "\"multi_enabled\":true,\"axis_enabled\":true}",
+    assertError("{\"band_enabled\":true}", "Missing field: multi_enabled");
+    assertError("{\"band_enabled\":true,\"multi_enabled\":true}", "Missing field: axis_enabled");
+    assertError("{\"band_enabled\":true,\"multi_enabled\":true,\"axis_enabled\":true}",
                 "Missing field: fullscreen_enabled");
-    assertError("{\"band_enabled\":true,\"month_enabled\":true,\"year_enabled\":true,\"lifetime_enabled\":true,"
-                "\"multi_enabled\":true,\"axis_enabled\":true,\"fullscreen_enabled\":true}",
+    assertError("{\"band_enabled\":true,\"multi_enabled\":true,\"axis_enabled\":true,\"fullscreen_enabled\":true}",
                 "Missing field: derived_enabled");
+}
+
+// The Month, Year and Lifetime switches were removed (they follow long-term
+// history, history.log_enabled): their old keys are unknown fields now.
+void test_old_range_keys_are_unknown() {
+    assertError(body(true, "\"month_enabled\":true"), "Unknown field: month_enabled");
+    assertError(body(true, "\"year_enabled\":true"), "Unknown field: year_enabled");
+    assertError(body(true, "\"lifetime_enabled\":true"), "Unknown field: lifetime_enabled");
 }
 
 void test_non_boolean_is_rejected() {
@@ -101,6 +100,7 @@ int main(int, char **) {
     RUN_TEST(test_all_fields_true_and_false_parse);
     RUN_TEST(test_unknown_field_is_named);
     RUN_TEST(test_missing_field_is_named);
+    RUN_TEST(test_old_range_keys_are_unknown);
     RUN_TEST(test_non_boolean_is_rejected);
     RUN_TEST(test_non_object_body_is_rejected);
     RUN_TEST(test_fill_writes_every_field);

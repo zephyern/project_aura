@@ -425,13 +425,13 @@ Two settings, both under `history` in the config and on the web page (System tab
 history, `GET`/`POST /api/history/settings`; the POST needs both fields and refuses any
 other field):
 
-- `log_enabled` (default off): the long-term history log, started or stopped at once
-  (above). The GET also says `log_running` and `log_failed` (saved on but not running,
-  because it could not start; the page then says so). Turning it on needs a ready SD card: without one the POST answers 409 with
-  `"error_code":"card_required"` and saves nothing. Turning it off also turns off the
-  Month, Year and Lifetime chart ranges, which are drawn from it, and turning one of those
-  on turns the log on ([CHARTS_HISTORY.md](CHARTS_HISTORY.md)); the POST answers with the
-  chart settings too, as `charts`.
+- `log_enabled` (default off): long-term history, one setting for two things: the
+  history log, started or stopped at once (above), and the Month, Year and Lifetime
+  buttons on every sensor chart, device and web, which are drawn from it
+  ([CHARTS_HISTORY.md](CHARTS_HISTORY.md)). Off, neither, exactly as upstream. The GET
+  also says `log_running` and `log_failed` (saved on but not running, because it could
+  not start; the page then says so). Turning it on needs a ready SD card: without one the
+  POST answers 409 with `"error_code":"card_required"` and saves nothing.
 - `full_action` (default `auto_delete`): what happens when the card is full (less than
   one day's data fits, or a write failed for lack of space). Applied at once.
 - Both also have switches on the device (Settings › MORE ›,

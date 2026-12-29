@@ -41,7 +41,7 @@ function harness(payload=healthy()) {
     postJson:async url=>{calls.push(['POST',url]); return {success:true,queued:true};},
     setTimeout:fn=>{timers.push(fn); return timers.length;},
     // The Charts tab's Month button (dashboard-chart-month.test.mjs).
-    syncLongRangeButtons:()=>{},
+    syncLongRangeButtons:()=>{ context.longSyncs++; }, longSyncs:0,
     syncDerivedGroupButton:()=>{},
     syncMultiChart:()=>{}, syncChartFull:()=>{},
     // fetch answers from `replies`: a value is the JSON body (HTTP 200), an Error is a network failure.
@@ -56,6 +56,7 @@ function harness(payload=healthy()) {
   vm.runInContext(toggleDomCode + '\n' + sdCode, context);
   return {context,get,calls,payload,timers,replies};
 }
+const longHistoryOn = h => vm.runInContext('deviceLongHistoryOn', h.context);
 const settle = async () => { for (let i=0; i<5; ++i) await new Promise(resolve=>setImmediate(resolve)); };
 const plain = value => JSON.parse(JSON.stringify(value));
 
@@ -187,9 +188,6 @@ test('history settings say only when the log could not start (it switches at onc
 // Every chart switch on the page: [field, element id prefix].
 const CHART_KEYS = [
   ['band_enabled', 'chartsBand'],
-  ['month_enabled', 'chartsMonth'],
-  ['year_enabled', 'chartsYear'],
-  ['lifetime_enabled', 'chartsLifetime'],
   ['multi_enabled', 'chartsMulti'],
   ['axis_enabled', 'chartsAxis'],
   ['fullscreen_enabled', 'chartsFullscreen'],
@@ -287,7 +285,7 @@ test('history log switch: a click flips it, the save sends it and the button wal
   btn.fire('click');
   assert.deepEqual([btn.className, btn.textContent, btn.disabled], ['save-btn saving','Saving...',true]);
   assert.deepEqual(h.calls.at(-1), ['POST','/api/history/settings',{log_enabled:true, full_action:'stop_recording'}]);
-  finish({success:true, log_enabled:true, full_action:'stop_recording', log_failed:true, charts:chartReply(() => false)});
+  finish({success:true, log_enabled:true, full_action:'stop_recording', log_failed:true});
   await settle();
   assert.deepEqual([btn.className, btn.textContent], ['save-btn saved','Saved']);
   // The log switched at once: the SD history panel is read again.
@@ -314,40 +312,41 @@ test('history settings: a refused or failed save shows the reason in red and kee
   }
 });
 
-test('a Month, Year or Lifetime range turns the history log on too, and says so', async () => {
-  for (const key of ['month_enabled', 'year_enabled', 'lifetime_enabled']) {
-    const h=harness();
-    h.context.postJson=async (url, body) => ({success:true, ...plain(body),
-      history:{log_enabled:true, full_action:'auto_delete', log_failed:false}});
-    h.context.renderHistorySettings(HISTORY_OFF);
-    h.context.renderChartSettings(chartReply(() => false));
-    h.context.initChartSettingsUI();
-    await settle();
-    const prefix = CHART_KEYS.find(([k]) => k === key)[1];
-    h.get(prefix + 'Toggle').fire('click');
-    await h.context.saveChartSettings();
-    assert.equal(h.get(prefix + 'Sw').classes.has('on'),true);
-    assert.equal(h.get('historyLogSw').classes.has('on'),true);
-    assert.equal(h.get('chartsSettingsNote').textContent,
-      'Chart settings saved. The history log is now on too, because Month, Year and Lifetime are drawn from it.');
-    assert.equal(h.get('chartsSettingsSaveBtn').className,'save-btn saved');
+// One setting (Daniel, Dec 27): long-term history is the only switch for the
+// log and the Month, Year and All buttons. The page has no range switches.
+test('settings show one long-term history switch and no Month, Year or Lifetime switches', () => {
+  const html = source.slice(0, source.indexOf('<script>'));
+  assert.equal((html.match(/id="historyLogToggle"/g) || []).length, 1);
+  assert.match(html, /Long-term history: Month, Year and Lifetime charts \(needs an SD card\)/);
+  for (const gone of ['chartsMonth', 'chartsYear', 'chartsLifetime', 'month_enabled', 'year_enabled', 'lifetime_enabled']) {
+    assert.equal(source.includes(gone), false, gone);
   }
+  assert.equal(source.includes('now on too'), false);
 });
 
-test('turning the history log off turns the Month, Year and Lifetime ranges off on the page', async () => {
+test('the Charts buttons follow long-term history from either settings reply', async () => {
   const h=harness();
-  h.context.renderChartSettings(chartReply(k => k !== 'band_enabled'));
   h.context.renderHistorySettings({log_enabled:true, full_action:'auto_delete', log_failed:false});
-  h.context.postJson=async (url, body) => ({success:true, ...plain(body), log_failed:false,
-    charts:chartReply(k => !['band_enabled', 'month_enabled', 'year_enabled', 'lifetime_enabled'].includes(k))});
+  assert.equal(longHistoryOn(h), true);
+  h.context.renderChartSettings({...chartReply(() => false), history:HISTORY_OFF});
+  assert.equal(longHistoryOn(h), false);
+  h.context.renderChartSettings({...chartReply(() => false), history:{log_enabled:true, full_action:'auto_delete'}});
+  assert.equal(longHistoryOn(h), true);
+  assert.ok(h.context.longSyncs >= 3);
+});
+
+test('turning long-term history off leaves every chart switch as it was', async () => {
+  const h=harness();
+  h.context.renderChartSettings(chartReply(() => true));
+  h.context.renderHistorySettings({log_enabled:true, full_action:'auto_delete', log_failed:false});
+  h.context.postJson=async (url, body) => ({success:true, ...plain(body), log_failed:false});
   h.context.initHistorySettingsUI();
   await settle();
   h.get('historyLogToggle').fire('click');
   await h.context.saveHistorySettings();
   assert.equal(h.get('historyLogSw').classes.has('on'),false);
-  for (const [key, prefix] of CHART_KEYS) {
-    assert.equal(h.get(prefix + 'Sw').classes.has('on'), !['band_enabled', 'month_enabled', 'year_enabled', 'lifetime_enabled'].includes(key), key);
-  }
+  assert.equal(longHistoryOn(h), false);
+  for (const [key, prefix] of CHART_KEYS) assert.equal(h.get(prefix + 'Sw').classes.has('on'), true, key);
 });
 
 test('without an SD card the switch the user turned on stays on and the reason shows in red', async () => {
@@ -355,20 +354,14 @@ test('without an SD card the switch the user turned on stays on and the reason s
   const h=harness();
   h.context.postJson=async () => { throw new Error(message); };
   h.context.renderHistorySettings(HISTORY_OFF);
-  h.context.renderChartSettings(chartReply(() => false));
-  h.context.initChartSettingsUI();
   h.context.initHistorySettingsUI();
   await settle();
-  h.get('chartsMonthToggle').fire('click');
-  await h.context.saveChartSettings();
-  assert.equal(h.get('chartsMonthSw').classes.has('on'),true);
-  assert.equal(h.get('historyLogSw').classes.has('on'),false);
-  assert.deepEqual([h.get('chartsSettingsNote').textContent, h.get('chartsSettingsNote').className], [message,'sd-note err']);
-  assert.equal(h.get('chartsSettingsSaveBtn').className,'save-btn error');
   h.get('historyLogToggle').fire('click');
   await h.context.saveHistorySettings();
   assert.equal(h.get('historyLogSw').classes.has('on'),true);
   assert.deepEqual([h.get('historySettingsNote').textContent, h.get('historySettingsNote').className], [message,'sd-note err']);
+  // Nothing was saved, so the Month, Year and All buttons stay away.
+  assert.equal(longHistoryOn(h), false);
 });
 
 test('history settings: a load failure is shown on the page, never thrown', async () => {
