@@ -86,6 +86,15 @@ void test_tally_format_truncates_safely() {
     TEST_ASSERT_EQUAL_STRING_LEN("40x NO_AP_FOUND", text, 15);
 }
 
+void test_tally_without_hints_is_just_names() {
+    ReasonTally tally;
+    tally.add(kReasonAuthExpire, 2);
+    tally.add(kReasonNoApFound, 1);
+    char text[112];
+    tally.format(text, sizeof(text), false);
+    TEST_ASSERT_EQUAL_STRING("2x AUTH_EXPIRE, 1x NO_AP_FOUND", text);
+}
+
 void test_tally_add_all_merges_counts() {
     ReasonTally a;
     ReasonTally b;
@@ -185,19 +194,175 @@ void test_duration_words() {
     TEST_ASSERT_EQUAL_STRING("2 h", text);
 }
 
-// The longest summary line must fit the System Log entry (192 bytes, see
-// Logger::RecentEntry) so the reasons are not cut off.
-void test_summary_line_fits_system_log_entry() {
+namespace {
+RamNow sampleRam() {
+    RamNow ram;
+    ram.internal_free = 41U * 1024U + 300U;
+    ram.internal_largest = 18U * 1024U;
+    ram.psram_free = 6U * 1024U * 1024U + 120U * 1024U;
+    return ram;
+}
+
+// The worst case: every reason slot used with five-digit counts.
+ReasonTally worstTally() {
     ReasonTally tally;
     tally.add(kReasonNoApFound, 9999);
-    tally.add(kReasonAuthExpire, 999);
-    char streak_text[112];
-    tally.format(streak_text, sizeof(streak_text));
+    tally.add(kReasonAuthExpire, 9998);
+    tally.add(kReasonAuthLeave, 9997);
+    tally.add(kReasonInactivity, 9996);
+    tally.add(kReasonHandshakeTimeout4Way, 9995);
+    tally.add(kReasonBeaconTimeout, 9994);
+    tally.add(99, 9993);
+    return tally;
+}
+
+RamNow worstRam() {
+    RamNow ram;
+    ram.internal_free = 4000000000U;
+    ram.internal_largest = 4000000000U;
+    ram.psram_free = 4000000000U;
+    ram.first_internal_free = 4000000000U;
+    return ram;
+}
+}  // namespace
+
+void test_ram_text_is_short_and_plain() {
+    char text[80];
+    formatRam(sampleRam(), text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("RAM int 41k free/18k largest, psram 6.1M", text);
+    RamNow ram = sampleRam();
+    ram.first_internal_free = 45U * 1024U;
+    formatRam(ram, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("RAM int 41k free/18k largest (45k at 1st fail), psram 6.1M", text);
+    ram.internal_free = 900;
+    ram.internal_largest = 512;
+    ram.psram_free = 300U * 1024U;
+    ram.first_internal_free = 0;
+    formatRam(ram, text, sizeof(text));
+    TEST_ASSERT_EQUAL_STRING("RAM int 900 free/512 largest, psram 300k", text);
+}
+
+void test_background_failure_names_reasons_and_memory() {
+    ReasonTally tally;
+    tally.add(kReasonNoApFound, 2);
+    char line[kLineMax + 1];
+    composeBackgroundFailure(line, sizeof(line), "connect transient failed early", tally, 4, 65000, 30, sampleRam());
+    TEST_ASSERT_EQUAL_STRING("connect transient failed early: 2x NO_AP_FOUND (network not seen); 4 failed tries "
+                             "over 1 min, retry in 30 s; RAM int 41k free/18k largest, psram 6.1M",
+                             line);
+}
+
+void test_failure_without_reasons_has_no_empty_colon() {
+    ReasonTally none;
+    char line[kLineMax + 1];
+    composeQuickFailure(line, sizeof(line), "connect failed", none, 2, 5, sampleRam());
+    TEST_ASSERT_EQUAL_STRING("connect failed; retry 2/5; RAM int 41k free/18k largest, psram 6.1M", line);
+}
+
+void test_summary_names_reasons_and_memory_drift() {
+    ReasonTally tally;
+    tally.add(kReasonNoApFound, 24);
+    tally.add(kReasonAuthExpire, 2);
+    RamNow ram = sampleRam();
+    ram.first_internal_free = 45U * 1024U;
+    char line[kLineMax + 1];
+    composeSummary(line, sizeof(line), 26, 12 * kMin, tally, 30, ram);
+    // The plain-word hints do not fit beside the memory, so the line keeps
+    // the reason names and drops the words in brackets rather than cutting
+    // one in half.
+    TEST_ASSERT_EQUAL_STRING("still can't join Wi-Fi: 26 failed tries over 12 min (24x NO_AP_FOUND, 2x "
+                             "AUTH_EXPIRE); retrying every 30 s; RAM int 41k free/18k largest (45k at 1st fail), "
+                             "psram 6.1M",
+                             line);
+}
+
+void test_joined_line_has_memory() {
+    RamNow ram = sampleRam();
+    ram.first_internal_free = 45U * 1024U;
+    char line[kLineMax + 1];
+    composeJoined(line, sizeof(line), 31, 15 * kMin, "192.168.100.200", ram);
+    TEST_ASSERT_EQUAL_STRING("connected after 31 failed tries over 15 min, IP: 192.168.100.200; RAM int 41k "
+                             "free/18k largest (45k at 1st fail), psram 6.1M",
+                             line);
+}
+
+// Every line must fit one System Log entry (192 bytes, Logger::RecentEntry)
+// and, when something has to give, it is the reasons list, never the memory.
+void test_worst_case_lines_fit_and_keep_memory() {
+    const ReasonTally tally = worstTally();
+    const RamNow ram = worstRam();
+    char ram_text[96];
+    formatRam(ram, ram_text, sizeof(ram_text));
     char line[400];
-    snprintf(line, sizeof(line),
-             "still can't join Wi-Fi: %u failed tries over %s (%s); retrying every %u s",
-             9999u, "23 h 59 min", streak_text, 30u);
-    TEST_ASSERT_TRUE_MESSAGE(strlen(line) < 192, line);
+    size_t n = composeQuickFailure(line, sizeof(line), "hostname apply/verification failed", tally, 5, 5, ram);
+    TEST_ASSERT_TRUE_MESSAGE(n <= kLineMax && strlen(line) == n, line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, ram_text), line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "x NO_AP_FOUND"), line);
+
+    n = composeBackgroundFailure(line, sizeof(line), "connect transient failed early", tally, 65535,
+                                 0xFFFFFFFFUL, 30, ram);
+    TEST_ASSERT_TRUE_MESSAGE(n <= kLineMax && strlen(line) == n, line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, ram_text), line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "65535 failed tries"), line);
+
+    n = composeSummary(line, sizeof(line), 65535, 0xFFFFFFFFUL, tally, 30, ram);
+    TEST_ASSERT_TRUE_MESSAGE(n <= kLineMax && strlen(line) == n, line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, ram_text), line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, "retrying every 30 s"), line);
+
+    n = composeJoined(line, sizeof(line), 65535, 0xFFFFFFFFUL, "255.255.255.255", ram);
+    TEST_ASSERT_TRUE_MESSAGE(n <= kLineMax && strlen(line) == n, line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, ram_text), line);
+
+    n = composeDriverError(line, sizeof(line), DriverCall::ScanStart, "ESP_ERR_WIFI_NOT_STARTED", ram);
+    TEST_ASSERT_TRUE_MESSAGE(n <= kLineMax && strlen(line) == n, line);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(line, ram_text), line);
+}
+
+void test_small_buffer_is_still_terminated() {
+    char line[16];
+    const size_t n = composeSummary(line, sizeof(line), 3, 1000, worstTally(), 30, sampleRam());
+    TEST_ASSERT_EQUAL_size_t(strlen(line), n);
+    TEST_ASSERT_TRUE(n < sizeof(line));
+}
+
+void test_driver_error_line_names_call_and_error() {
+    char line[kLineMax + 1];
+    composeDriverError(line, sizeof(line), DriverCall::Connect, "ESP_ERR_NO_MEM", sampleRam());
+    TEST_ASSERT_EQUAL_STRING("esp_wifi_connect failed: ESP_ERR_NO_MEM; RAM int 41k free/18k largest, psram 6.1M",
+                             line);
+    composeDriverError(line, sizeof(line), DriverCall::Init, nullptr, sampleRam());
+    TEST_ASSERT_EQUAL_STRING("esp_wifi_init failed: unknown error; RAM int 41k free/18k largest, psram 6.1M", line);
+}
+
+void test_driver_error_gate_warns_first_then_every_ten_minutes() {
+    DriverErrorGate gate;
+    const int32_t kNoMem = 0x101;
+    const int32_t kState = 0x3007;
+    TEST_ASSERT_TRUE(gate.shouldWarn(DriverCall::ScanStart, kNoMem, 1000));
+    TEST_ASSERT_FALSE(gate.shouldWarn(DriverCall::ScanStart, kNoMem, 5000));
+    TEST_ASSERT_FALSE(gate.shouldWarn(DriverCall::ScanStart, kNoMem, 1000 + 10 * kMin - 1));
+    TEST_ASSERT_TRUE(gate.shouldWarn(DriverCall::ScanStart, kNoMem, 1000 + 10 * kMin));
+    // A different error, or a different call, is news straight away.
+    TEST_ASSERT_TRUE(gate.shouldWarn(DriverCall::ScanStart, kState, 1000 + 10 * kMin + 1));
+    TEST_ASSERT_TRUE(gate.shouldWarn(DriverCall::Connect, kNoMem, 1000 + 10 * kMin + 2));
+    // Survives millis() wrapping.
+    DriverErrorGate wrap;
+    TEST_ASSERT_TRUE(wrap.shouldWarn(DriverCall::Connect, kNoMem, 0xFFFFFF00UL));
+    TEST_ASSERT_FALSE(wrap.shouldWarn(DriverCall::Connect, kNoMem, 0x00000100UL));
+}
+
+void test_streak_remembers_memory_at_first_failure() {
+    JoinStreak streak;
+    ReasonTally attempt;
+    streak.noteAttemptFailed(0, attempt, 45000);
+    streak.noteAttemptFailed(kRetryMs, attempt, 41000);
+    TEST_ASSERT_EQUAL_UINT32(45000, streak.firstInternalFree());
+    uint32_t ignored = 0;
+    streak.noteJoined(2 * kRetryMs, ignored);
+    TEST_ASSERT_EQUAL_UINT32(0, streak.firstInternalFree());
+    streak.noteAttemptFailed(3 * kRetryMs, attempt, 39000);
+    TEST_ASSERT_EQUAL_UINT32(39000, streak.firstInternalFree());
 }
 
 int main(int, char **) {
@@ -211,12 +376,22 @@ int main(int, char **) {
     RUN_TEST(test_tally_empty_says_so);
     RUN_TEST(test_tally_overflow_counts_as_other);
     RUN_TEST(test_tally_format_truncates_safely);
+    RUN_TEST(test_tally_without_hints_is_just_names);
     RUN_TEST(test_tally_add_all_merges_counts);
     RUN_TEST(test_streak_shows_first_failures_then_summaries);
     RUN_TEST(test_first_summary_comes_ten_minutes_after_last_warning);
     RUN_TEST(test_join_reports_streak_and_clears_it);
     RUN_TEST(test_new_streak_starts_with_warnings_again);
     RUN_TEST(test_duration_words);
-    RUN_TEST(test_summary_line_fits_system_log_entry);
+    RUN_TEST(test_ram_text_is_short_and_plain);
+    RUN_TEST(test_background_failure_names_reasons_and_memory);
+    RUN_TEST(test_failure_without_reasons_has_no_empty_colon);
+    RUN_TEST(test_summary_names_reasons_and_memory_drift);
+    RUN_TEST(test_joined_line_has_memory);
+    RUN_TEST(test_worst_case_lines_fit_and_keep_memory);
+    RUN_TEST(test_small_buffer_is_still_terminated);
+    RUN_TEST(test_driver_error_line_names_call_and_error);
+    RUN_TEST(test_driver_error_gate_warns_first_then_every_ten_minutes);
+    RUN_TEST(test_streak_remembers_memory_at_first_failure);
     return UNITY_END();
 }

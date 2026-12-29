@@ -20,6 +20,14 @@ idf_component_register(WHOLE_ARCHIVE SRCS ${aura_sources}
         esp_wifi esp_event lwip app_update nvs_flash mqtt sdmmc fatfs network_provisioning ulp
         esp_http_client mbedtls)
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-u aura_ota_image_identity")
+# Name a failed Wi-Fi driver call in the System Log: these four go through
+# src/modules/WifiDriverCalls.cpp, which returns the real result unchanged.
+target_compile_definitions(${COMPONENT_LIB} PRIVATE AURA_WRAP_WIFI_DRIVER_CALLS=1)
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+    "-Wl,--wrap=esp_wifi_init"
+    "-Wl,--wrap=esp_wifi_start"
+    "-Wl,--wrap=esp_wifi_connect"
+    "-Wl,--wrap=esp_wifi_scan_start")
 # Keep the application on its established C++17 language contract while IDF
 # builds its own components with the SDK's newer default.
 target_compile_options(${COMPONENT_LIB} PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17>)

@@ -27,6 +27,7 @@
 #include "core/NetworkCommandQueue.h"
 #include "core/Logger.h"
 #include "core/NetworkIdentity.h"
+#include "core/InternalRam.h"
 #include "core/WifiJoinLog.h"
 #include "config/AppConfig.h"
 #include "ui/ThemeManager.h"
@@ -560,14 +561,17 @@ void AuraNetworkManager::scheduleStaRetry(const char *log_reason, bool warn) {
         attempt_reasons = wifi_attempt_reasons_;
     }
     const char *what = (log_reason && log_reason[0] != '\0') ? log_reason : "connect failed";
-    char reasons_text[112];
-    reasons_text[0] = '\0';
-    if (!attempt_reasons.empty()) {
-        attempt_reasons.format(reasons_text, sizeof(reasons_text));
-    }
-    const char *sep = reasons_text[0] != '\0' ? ": " : "";
     const uint32_t now_ms = millis();
-    join_streak_.noteAttemptFailed(now_ms, attempt_reasons);
+    // Memory now, before the disconnect below frees anything, so the line
+    // shows what this attempt had to work with (core/WifiJoinLog.h, RamNow).
+    const InternalRam::Snapshot ram_snapshot = InternalRam::read();
+    join_streak_.noteAttemptFailed(now_ms, attempt_reasons, ram_snapshot.free);
+    WifiJoinLog::RamNow ram;
+    ram.internal_free = ram_snapshot.free;
+    ram.internal_largest = ram_snapshot.largest;
+    ram.psram_free = ram_snapshot.psram_free;
+    ram.first_internal_free = join_streak_.failedAttempts() > 1 ? join_streak_.firstInternalFree() : 0;
+    char line[WifiJoinLog::kLineMax + 1];
 
     resetStaConnectAttemptState();
     markOwnDisconnect();
@@ -578,32 +582,25 @@ void AuraNetworkManager::scheduleStaRetry(const char *log_reason, bool warn) {
         setWifiState(WIFI_STATE_OFF);
         wifi_ui_dirty_ = true;
         if (warn) join_streak_.markShown();
-        Logger::log(warn ? Logger::Warn : Logger::Info, "WiFi",
-                    "%s%s%s; retry %u/%u",
-                    what, sep, reasons_text,
-                    static_cast<unsigned>(wifi_retry_count_),
-                    static_cast<unsigned>(Config::WIFI_CONNECT_MAX_RETRIES));
+        WifiJoinLog::composeQuickFailure(line, sizeof(line), what, attempt_reasons,
+                                         static_cast<unsigned>(wifi_retry_count_),
+                                         static_cast<unsigned>(Config::WIFI_CONNECT_MAX_RETRIES), ram);
+        Logger::log(warn ? Logger::Warn : Logger::Info, "WiFi", "%s", line);
     } else {
         // Background retry every kWifiRecoveryRetryDelayMs, unchanged; only how
         // loud each failure is depends on the streak (core/WifiJoinLog.h).
         const unsigned retry_s = static_cast<unsigned>(kWifiRecoveryRetryDelayMs / 1000UL);
-        char failing_for[24];
-        WifiJoinLog::formatDuration(join_streak_.failingForMs(now_ms), failing_for, sizeof(failing_for));
+        const uint32_t failing_for_ms = join_streak_.failingForMs(now_ms);
         const WifiJoinLog::JoinStreak::Show show = join_streak_.showBackgroundFailure(now_ms);
         if (show == WifiJoinLog::JoinStreak::Show::Summary) {
-            char streak_text[112];
-            join_streak_.reasons().format(streak_text, sizeof(streak_text));
-            Logger::log(Logger::Warn, "WiFi",
-                        "still can't join Wi-Fi: %u failed tries over %s (%s); retrying every %u s",
-                        static_cast<unsigned>(join_streak_.failedAttempts()),
-                        failing_for, streak_text, retry_s);
+            WifiJoinLog::composeSummary(line, sizeof(line), join_streak_.failedAttempts(), failing_for_ms,
+                                        join_streak_.reasons(), retry_s, ram);
+            Logger::log(Logger::Warn, "WiFi", "%s", line);
         } else {
+            WifiJoinLog::composeBackgroundFailure(line, sizeof(line), what, attempt_reasons,
+                                                  join_streak_.failedAttempts(), failing_for_ms, retry_s, ram);
             Logger::log(show == WifiJoinLog::JoinStreak::Show::Warn ? Logger::Warn : Logger::Info,
-                        "WiFi",
-                        "%s%s%s; %u failed tries over %s, retry in %u s",
-                        what, sep, reasons_text,
-                        static_cast<unsigned>(join_streak_.failedAttempts()),
-                        failing_for, retry_s);
+                        "WiFi", "%s", line);
         }
         setWifiState(WIFI_STATE_OFF);
         wifi_retry_count_ = Config::WIFI_CONNECT_MAX_RETRIES;
@@ -922,6 +919,7 @@ void AuraNetworkManager::poll() {
             wifi_ui_dirty_ = true;
             startMdns();
             const bool failures_shown = join_streak_.shown();
+            const uint32_t first_internal_free = join_streak_.firstInternalFree();
             uint32_t failing_for_ms = 0;
             const uint16_t failed_tries = join_streak_.noteJoined(millis(), failing_for_ms);
             if (failed_tries == 0) {
@@ -931,13 +929,16 @@ void AuraNetworkManager::poll() {
             } else {
                 // Closes the warnings the System Log screen showed, so it does
                 // not look still broken.
-                char failing_for[24];
-                WifiJoinLog::formatDuration(failing_for_ms, failing_for, sizeof(failing_for));
-                Logger::log(failures_shown ? Logger::Warn : Logger::Info, "WiFi",
-                            "connected after %u failed tries over %s, IP: %s",
-                            static_cast<unsigned>(failed_tries),
-                            failing_for,
-                            WiFi.localIP().toString().c_str());
+                const InternalRam::Snapshot ram_snapshot = InternalRam::read();
+                WifiJoinLog::RamNow ram;
+                ram.internal_free = ram_snapshot.free;
+                ram.internal_largest = ram_snapshot.largest;
+                ram.psram_free = ram_snapshot.psram_free;
+                ram.first_internal_free = first_internal_free;
+                char line[WifiJoinLog::kLineMax + 1];
+                WifiJoinLog::composeJoined(line, sizeof(line), failed_tries, failing_for_ms,
+                                           WiFi.localIP().toString().c_str(), ram);
+                Logger::log(failures_shown ? Logger::Warn : Logger::Info, "WiFi", "%s", line);
             }
         } else if (early_retry_reason) {
             scheduleStaRetry("connect transient failed early", false);

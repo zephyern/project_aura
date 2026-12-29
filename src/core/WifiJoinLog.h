@@ -72,8 +72,9 @@ public:
 
     // "2x AUTH_EXPIRE (no answer to login), 1x NO_AP_FOUND (network not
     // seen)", most frequent first; "no reason reported" when empty. Always
-    // NUL-terminated; truncates to fit.
-    size_t format(char *out, size_t out_size) const;
+    // NUL-terminated; truncates to fit. hints=false leaves out the plain
+    // words in brackets ("2x AUTH_EXPIRE, 1x NO_AP_FOUND").
+    size_t format(char *out, size_t out_size, bool hints = true) const;
 
 private:
     uint32_t reasons_[kSlots] = {};
@@ -103,8 +104,10 @@ public:
     explicit JoinStreak(Limits limits = kDefaultLimits) : limits_(limits) {}
 
     // Any failed join attempt (quick or background) with its reasons; the
-    // streak starts at the first one.
-    void noteAttemptFailed(uint32_t now_ms, const ReasonTally &reasons);
+    // streak starts at the first one. internal_free (bytes) is remembered for
+    // the first failure, so later lines can show whether internal RAM keeps
+    // falling while the retries go on (a leak only a restart would free).
+    void noteAttemptFailed(uint32_t now_ms, const ReasonTally &reasons, uint32_t internal_free = 0);
     // How loud to log a failed background attempt (call after
     // noteAttemptFailed for it).
     Show showBackgroundFailure(uint32_t now_ms);
@@ -122,12 +125,15 @@ public:
     uint16_t failedAttempts() const { return attempts_; }
     uint32_t failingForMs(uint32_t now_ms) const { return attempts_ == 0 ? 0 : now_ms - first_failure_ms_; }
     const ReasonTally &reasons() const { return reasons_; }
+    // Internal RAM free at the streak's first failure (0 = not known).
+    uint32_t firstInternalFree() const { return first_internal_free_; }
 
 private:
     Limits limits_;
     uint16_t attempts_ = 0;
     uint16_t background_failures_ = 0;
     uint32_t first_failure_ms_ = 0;
+    uint32_t first_internal_free_ = 0;
     uint32_t last_summary_ms_ = 0;
     bool shown_ = false;
     ReasonTally reasons_;
@@ -135,5 +141,72 @@ private:
 
 // "4 min", "1 h 5 min", "35 s".
 size_t formatDuration(uint32_t ms, char *out, size_t out_size);
+
+// Memory at the moment a join line is written, so a photo of the System Log
+// answers "was it out of memory?" (Dec 29, 2026: the Dec 28 jams were blamed
+// on internal RAM). The Wi-Fi driver takes some of its per-frame buffers from
+// internal RAM, so internal free and the largest single piece both matter.
+struct RamNow {
+    uint32_t internal_free = 0;
+    uint32_t internal_largest = 0;
+    uint32_t psram_free = 0;
+    // Internal free at the streak's first failure; 0 leaves it out.
+    uint32_t first_internal_free = 0;
+};
+
+// "RAM int 41k free/18k largest, psram 6.1M", or with a first-failure value
+// "RAM int 41k free/18k largest (45k at 1st fail), psram 6.1M".
+size_t formatRam(const RamNow &ram, char *out, size_t out_size);
+
+// One System Log entry holds 191 characters (Logger::RecentEntry is 192
+// bytes). The compose* helpers below write a whole line no longer than that:
+// the counts and the memory always fit, and the reasons list is shortened to
+// what is left, never the other way round.
+constexpr size_t kLineMax = 191;
+
+// A quick retry: "<what>: <reasons>; retry 2/5; RAM ...".
+size_t composeQuickFailure(char *out, size_t out_size, const char *what, const ReasonTally &reasons,
+                           unsigned retry, unsigned max_retries, const RamNow &ram);
+// A background retry: "<what>: <reasons>; 4 failed tries over 1 min, retry in 30 s; RAM ...".
+size_t composeBackgroundFailure(char *out, size_t out_size, const char *what, const ReasonTally &reasons,
+                                unsigned attempts, uint32_t failing_for_ms, unsigned retry_s,
+                                const RamNow &ram);
+// "still can't join Wi-Fi: 26 failed tries over 12 min (<reasons>); retrying every 30 s; RAM ...".
+size_t composeSummary(char *out, size_t out_size, unsigned attempts, uint32_t failing_for_ms,
+                      const ReasonTally &reasons, unsigned retry_s, const RamNow &ram);
+// "connected after 31 failed tries over 15 min, IP: 192.168.1.20; RAM ...".
+size_t composeJoined(char *out, size_t out_size, unsigned failed_tries, uint32_t failing_for_ms,
+                     const char *ip, const RamNow &ram);
+
+// A Wi-Fi driver call that returned an error (esp_wifi_init, esp_wifi_start,
+// esp_wifi_connect, esp_wifi_scan_start). Arduino's WiFi library only prints
+// these to the serial port, so the System Log never named them.
+enum class DriverCall : uint8_t { Init = 0, Start, Connect, ScanStart, Count };
+const char *driverCallName(DriverCall call);
+
+// "esp_wifi_connect failed: ESP_ERR_NO_MEM; RAM ...".
+size_t composeDriverError(char *out, size_t out_size, DriverCall call, const char *error_name,
+                          const RamNow &ram);
+
+// Decides whether a failed driver call is a warning (on the System Log
+// screen) or Info: the first time a call fails with a given error, and again
+// at most every repeat_ms while it keeps failing the same way, so a scan
+// failing every few seconds cannot flood the screen.
+class DriverErrorGate {
+public:
+    static constexpr uint32_t kDefaultRepeatMs = 10UL * 60UL * 1000UL;
+    explicit DriverErrorGate(uint32_t repeat_ms = kDefaultRepeatMs) : repeat_ms_(repeat_ms) {}
+
+    bool shouldWarn(DriverCall call, int32_t error, uint32_t now_ms);
+
+private:
+    struct Last {
+        int32_t error = 0;
+        uint32_t warned_at_ms = 0;
+        bool warned = false;
+    };
+    uint32_t repeat_ms_;
+    Last last_[static_cast<size_t>(DriverCall::Count)];
+};
 
 } // namespace WifiJoinLog
