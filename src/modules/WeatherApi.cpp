@@ -86,6 +86,27 @@ bool isTransportFailure(Status status) {
     return false;
 }
 
+PathEvidence pathEvidence(Status status) {
+    switch (status) {
+        case Status::Ok:
+        case Status::KeyRejected:
+        case Status::ServiceError:
+        case Status::BadJson:
+        case Status::MissingField: return PathEvidence::Reached;
+        case Status::DnsFailed:
+        case Status::ConnectFailed:
+        case Status::Timeout:
+        case Status::ConnectionLost: return PathEvidence::Unreachable;
+        case Status::Off:
+        case Status::NotSetUp:
+        case Status::Waiting:
+        case Status::NoWifi:
+        case Status::TlsFailed:
+        case Status::NoMemory: return PathEvidence::None;
+    }
+    return PathEvidence::None;
+}
+
 Status classifyHttp(Status transport, int http_status) {
     if (transport != Status::Ok) return transport;
     if (http_status == 200) return Status::Ok;

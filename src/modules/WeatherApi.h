@@ -52,6 +52,17 @@ const char *statusName(Status status);
 // ConnectionLost).
 bool isTransportFailure(Status status);
 
+// What a check's result says about the device's internet path, for the
+// internet watchdog (docs/NETWORK_RECOVERY.md):
+// - Reached: an HTTP answer arrived, so the path works (whatever the answer).
+// - Unreachable: the server's name, a connection to it or an answer never
+//   came (DnsFailed, ConnectFailed, Timeout, ConnectionLost).
+// - None: no request was made (Off, NotSetUp, Waiting, NoWifi), or it failed
+//   for a reason a Wi-Fi reconnect cannot fix (TlsFailed: the server answered
+//   but the handshake or certificate failed; NoMemory: the device's own RAM).
+enum class PathEvidence : uint8_t { None, Reached, Unreachable };
+PathEvidence pathEvidence(Status status);
+
 // Request outcome → Status. `transport` is Ok when an HTTP status arrived,
 // otherwise the transport failure the request reported (returned unchanged).
 Status classifyHttp(Status transport, int http_status);

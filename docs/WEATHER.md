@@ -72,10 +72,11 @@ step that failed (`connect`, `headers` or `body`), the ESP-IDF error name,
 esp-tls's last error with the mbedTLS code and certificate-verify flags, the
 socket errno, and the free and largest-free-block internal RAM at that moment
 (`int RAM <free>/<largest>`; TLS buffers come from internal RAM,
-`CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC`). For example:
+`CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC`), and how many of lwIP's sockets were open
+(`sock <open>/<max>`; with all taken, no new connection can open). For example:
 
 ```
-weather check failed: no_memory (clock set; connect ESP_ERR_HTTP_CONNECT; tls ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED -0x008D flags 0x0; errno 0; int RAM 38120/22528)
+weather check failed: no_memory (clock set; connect ESP_ERR_HTTP_CONNECT; tls ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED -0x008D flags 0x0; errno 0; int RAM 38120/22528; sock 5/16)
 ```
 
 `-0x008D` is mbedTLS 4's out-of-memory code (`PSA_ERROR_INSUFFICIENT_MEMORY`),

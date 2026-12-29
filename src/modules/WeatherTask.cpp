@@ -19,6 +19,7 @@
 #include <time.h>
 
 #include "core/Logger.h"
+#include "core/SocketCensus.h"
 
 namespace WeatherTask {
 
@@ -66,7 +67,7 @@ WeatherApi::Status classifyTlsLayer(esp_err_t tls_err, int mbedtls_code) {
 }
 
 // "<step> <esp error>; tls <esp-tls error> <mbedTLS code> flags 0x<cert flags>;
-// errno <n>; int RAM <free>/<largest>". Kept short so the whole log line fits
+// errno <n>; int RAM <free>/<largest>; sock <open>/<max>". Kept short so the whole log line fits
 // Logger's 192-character message. Free internal RAM is included because TLS
 // buffers come from it (CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC).
 void describe(WeatherApi::Detail &detail, const char *step, esp_err_t err, esp_err_t tls_err, int mbedtls_code,
@@ -76,10 +77,12 @@ void describe(WeatherApi::Detail &detail, const char *step, esp_err_t err, esp_e
     const unsigned largest_internal =
         static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
     const unsigned mbedtls_abs = static_cast<unsigned>(mbedtls_code < 0 ? -mbedtls_code : mbedtls_code);
-    snprintf(detail.text, sizeof(detail.text), "%s %s; tls %s %s0x%04X flags 0x%X; errno %d; int RAM %u/%u", step,
-             esp_err_to_name(err), tls_err == ESP_OK ? "none" : esp_err_to_name(tls_err),
+    // Open sockets: with every lwIP slot taken no new connection can open.
+    const SocketCensus::Count sockets = SocketCensus::take();
+    snprintf(detail.text, sizeof(detail.text), "%s %s; tls %s %s0x%04X flags 0x%X; errno %d; int RAM %u/%u; sock %d/%d",
+             step, esp_err_to_name(err), tls_err == ESP_OK ? "none" : esp_err_to_name(tls_err),
              mbedtls_code < 0 ? "-" : "", mbedtls_abs, static_cast<unsigned>(cert_flags), sock_errno, free_internal,
-             largest_internal);
+             largest_internal, sockets.open, sockets.total);
 }
 
 // Status + words for a request that failed at `step` without an HTTP status.

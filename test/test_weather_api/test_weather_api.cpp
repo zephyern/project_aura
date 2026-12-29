@@ -74,6 +74,21 @@ void test_transport_failures_pass_through_unchanged() {
     }
 }
 
+void test_path_evidence_counts_only_unanswered_requests_against_the_network() {
+    using WeatherApi::PathEvidence;
+    for (Status s : {Status::Ok, Status::KeyRejected, Status::ServiceError, Status::BadJson, Status::MissingField}) {
+        TEST_ASSERT_TRUE(WeatherApi::pathEvidence(s) == PathEvidence::Reached);
+    }
+    for (Status s : {Status::DnsFailed, Status::ConnectFailed, Status::Timeout, Status::ConnectionLost}) {
+        TEST_ASSERT_TRUE(WeatherApi::pathEvidence(s) == PathEvidence::Unreachable);
+    }
+    // No request made, or a failure a Wi-Fi reconnect cannot fix.
+    for (Status s : {Status::Off, Status::NotSetUp, Status::Waiting, Status::NoWifi, Status::TlsFailed,
+                     Status::NoMemory}) {
+        TEST_ASSERT_TRUE(WeatherApi::pathEvidence(s) == PathEvidence::None);
+    }
+}
+
 void test_direct_geocode_lists_up_to_five_matches_with_labels() {
     const char *body =
         "[{\"name\":\"Denver\",\"lat\":39.7392,\"lon\":-104.9903,\"country\":\"US\",\"state\":\"Colorado\"},"
@@ -202,6 +217,7 @@ int main(int, char **) {
     RUN_TEST(test_current_weather_errors_are_typed);
     RUN_TEST(test_http_classification);
     RUN_TEST(test_transport_failures_pass_through_unchanged);
+    RUN_TEST(test_path_evidence_counts_only_unanswered_requests_against_the_network);
     RUN_TEST(test_direct_geocode_lists_up_to_five_matches_with_labels);
     RUN_TEST(test_direct_geocode_empty_array_is_ok_with_no_matches);
     RUN_TEST(test_direct_geocode_caps_at_five);

@@ -20,9 +20,13 @@ class TimeManager {
 public:
     enum NtpUiState { NTP_UI_OFF, NTP_UI_SYNCING, NTP_UI_OK, NTP_UI_ERR };
 
+    // What the NTP sync in flight did during this poll, if it finished.
+    enum class NtpOutcome : uint8_t { None, Synced, TimedOut };
+
     struct PollResult {
         bool state_changed = false;
         bool time_updated = false;
+        NtpOutcome ntp = NtpOutcome::None;
     };
 
     void begin(StorageManager &storage);

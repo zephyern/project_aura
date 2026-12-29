@@ -112,6 +112,7 @@ testing, and the 180-degree screen rotation setting for the 7" build.
 - Smooth LVGL UI with night mode, custom themes, and status indicators
 - Optional chart extras, all off by default: a faded min/max band on the device and web dashboard charts, Month, Year and Lifetime ranges read from the long-term history, on the device and the web dashboard, a multi-sensor chart with two Y axes, a value scale with MAX/MIN/NOW tags on their points, and a full-screen chart, each on the device and the web dashboard ([docs/CHARTS_HISTORY.md](docs/CHARTS_HISTORY.md))
 - Optional outdoor temperature from OpenWeatherMap, off by default, set up on the web page with your own free API key; when on, the temperature charts on the device and the web page add an outdoor line ([docs/WEATHER.md](docs/WEATHER.md))
+- Reconnects Wi-Fi by itself when it stays "connected" but NTP and weather requests get no answer for 15 minutes, and logs why ([docs/NETWORK_RECOVERY.md](docs/NETWORK_RECOVERY.md))
 - A second settings page on the device (Settings › MORE ›) with switches for the history log, the card-full action, the chart band, the long chart ranges and the weather service; they change the same settings as the web page ([docs/SETTINGS_MORE.md](docs/SETTINGS_MORE.md))
 - Integrated web dashboard at `/dashboard`: live state, charts, events, settings sync, DAC page, OTA firmware update
 - Easy setup: Wi-Fi AP onboarding + mDNS access (`http://<hostname>.local`)
