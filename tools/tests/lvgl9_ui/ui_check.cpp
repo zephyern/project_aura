@@ -9,6 +9,8 @@
 #include "ui/ChartPlot.h"
 #include "ui/ChartValueAxis.h"
 #include "ui/LongChartSeries.h"
+#include "ui/RangeRow.h"
+#include "ui/RangeRowView.h"
 #include "ui/ThemeColorStorage.h"
 #include "ui/UiCo2CardPresentation.h"
 #include "ui/UiOutdoorTemp.h"
@@ -729,38 +731,68 @@ static void set_info_header(const DerivedLook &look, bool has_chart, bool chart_
     else lv_obj_remove_state(objects.btn_info_graph, LV_STATE_CHECKED);
 }
 
-// The humidity group page for AH, MR or DP: its pair buttons, its own text,
-// and with the chart the RH chart panel moved in (sync_humidity_chart_host)
-// and the page's four band lines hidden.
-static void show_humidity_page(lv_obj_t *page, bool chart, std::initializer_list<lv_obj_t *> band_labels) {
-    const bool rh_ah = page == objects.ah_info;
-    show(rh_ah ? objects.humidity_info_rh_ah : objects.humidity_info_mr_dp, true);
-    show(objects.rh_info, false);
-    for (lv_obj_t *other : {objects.ah_info, objects.mr_info, objects.dp_info}) show(other, other == page);
-    lv_obj_set_state(objects.btn_rh_info, LV_STATE_CHECKED, false);
+static const lv_font_t *font18_for(const Language &language);
+
+// The humidity chart's range row, laid out by the firmware's own code
+// (UiController::sync_humidity_range_row, ui/RangeRowView.h).
+static RangeRowView::Saved g_row_saved;
+static RangeRowView::Row humidity_row() {
+    RangeRowView::Row row;
+    row.chart = objects.chart_rh_info;
+    lv_obj_t *const ranges[] = {objects.btn_rh_range_1h, objects.btn_rh_range_3h, objects.btn_rh_range_24h,
+                                objects.btn_rh_range_month, objects.btn_rh_range_year, objects.btn_rh_range_all};
+    for (size_t i = 0; i < RangeRow::kMaxRangeButtons; ++i) {
+        row.ranges[i] = ranges[i];
+        row.labels[i] = RangeRowView::labelOf(ranges[i]);
+    }
+    row.pairs[0][0] = objects.btn_ah_info;
+    row.pairs[0][1] = objects.btn_rh_info;
+    row.pairs[1][0] = objects.btn_mr_info;
+    row.pairs[1][1] = objects.btn_dp_info;
+    return row;
+}
+
+static void lay_humidity_row(lv_obj_t *page, bool chart, size_t ranges, bool arrow, const Language &language) {
+    const RangeRowView::Row row = humidity_row();
+    if (!RangeRowView::capture(row, g_row_saved)) fail("humidity row", "buttons missing");
+    const RangeRowView::Fonts fonts{font18_for(language), language.font14};
+    if (!chart) {
+        RangeRowView::restore(row, g_row_saved, fonts);
+        return;
+    }
+    const bool mr_dp = page == objects.mr_info || page == objects.dp_info;
+    if (!RangeRowView::apply(row, g_row_saved, ranges, mr_dp ? RangeRowView::Pair::MrDp : RangeRowView::Pair::RhAh,
+                             arrow, fonts))
+        fail("humidity row", "does not fit");
+}
+
+// The humidity group page for RH, AH, MR or DP: its pair buttons, its own
+// text, and with the chart the RH chart panel moved in
+// (sync_humidity_chart_host), the page's four band lines hidden and the range
+// row laid out with `ranges` range buttons (3, or 6 with long-term history)
+// and the full-screen arrow's room when `arrow`.
+static void show_humidity_page(lv_obj_t *page, bool chart, std::initializer_list<lv_obj_t *> band_labels,
+                               size_t ranges = 3, bool arrow = false) {
+    const bool rh_ah = page == objects.ah_info || page == objects.rh_info;
+    show(objects.humidity_info_rh_ah, rh_ah);
+    show(objects.humidity_info_mr_dp, !rh_ah);
+    for (lv_obj_t *other : {objects.rh_info, objects.ah_info, objects.mr_info, objects.dp_info})
+        show(other, other == page);
+    lv_obj_set_state(objects.btn_rh_info, LV_STATE_CHECKED, page == objects.rh_info);
     lv_obj_set_state(objects.btn_ah_info, LV_STATE_CHECKED, page == objects.ah_info);
     lv_obj_set_state(objects.btn_mr_info, LV_STATE_CHECKED, page == objects.mr_info);
     lv_obj_set_state(objects.btn_dp_info, LV_STATE_CHECKED, page == objects.dp_info);
     for (lv_obj_t *label : band_labels) show(label, !chart);
+    if (page == objects.rh_info) show(objects.rh_info_thresholds, !chart);
     if (chart) {
         lv_obj_set_parent(objects.rh_info_graph, page);
         show(objects.rh_info_graph, true);
-        if (!rh_ah) {
-            // UiController::sync_mr_dp_pair_layout: MR and DP in the AH and
-            // RH buttons' places, clear of the chart.
-            lv_obj_t *const pair[2] = {objects.btn_mr_info, objects.btn_dp_info};
-            lv_obj_t *const places[2] = {objects.btn_ah_info, objects.btn_rh_info};
-            for (int i = 0; i < 2; ++i) {
-                lv_obj_set_pos(pair[i], lv_obj_get_style_x(places[i], LV_PART_MAIN),
-                               lv_obj_get_style_y(places[i], LV_PART_MAIN));
-                lv_obj_set_size(pair[i], lv_obj_get_style_width(places[i], LV_PART_MAIN),
-                                lv_obj_get_style_height(places[i], LV_PART_MAIN));
-            }
-        }
     } else {
         // Switch off: the panel stays on the RH page, as before.
+        show(objects.rh_info_graph, false);
         lv_obj_set_parent(objects.rh_info_graph, objects.rh_info);
     }
+    lay_humidity_row(page, chart, ranges, arrow, kLanguages[0]);
 }
 
 // The AQI page: the HCHO page's container with the AQI text; with the chart
@@ -933,7 +965,7 @@ static void set_derived_example(int which) {
             const DerivedLook look = mold_risk_look();
             set_info_header(look, true, true);
             show_humidity_page(objects.mr_info, true, {objects.label_rh_excellent_1, objects.label_rh_acceptable_1,
-                                                       objects.label_rh_uncomfortable_1, objects.label_rh_poor_1});
+                                                       objects.label_rh_uncomfortable_1, objects.label_rh_poor_1}, 6);
             draw_derived_chart(objects.chart_rh_info, rh_ranges_long, objects.btn_rh_range_month,
                                derived_values(240, 3.0, 3.0f, 1.2f, 0.6f), look);
             break;
@@ -954,6 +986,141 @@ static void set_derived_example(int which) {
         default:
             assert(false);
     }
+}
+
+// ---- The humidity range row (docs/CHARTS_HISTORY.md, "The humidity row") ---
+// On the RH, AH, MR and DP pages with the chart on, in every language, with
+// long-term history off and on (3 or 6 range buttons) and the full-screen
+// arrow off and on: no two of the range buttons, the page's pair and the
+// arrow overlap, every one lies on the row inside the chart's width and
+// above the chart, and every range label fits inside its button.
+
+static void set_range_texts(const Language &language) {
+    const RangeRowView::Row row = humidity_row();
+    lv_label_set_text_static(objects.label_btn_rh_range_month, language.texts[K_LabelChartRangeMonth]);
+    lv_label_set_text_static(objects.label_btn_rh_range_year, language.texts[K_LabelChartRangeYear]);
+    lv_label_set_text_static(objects.label_btn_rh_range_all, language.texts[K_LabelChartRangeLifetime]);
+    // As UiLocalization::updateLanguageFonts: the 18 px body font.
+    for (lv_obj_t *label : row.labels) lv_obj_set_style_text_font(label, font18_for(language), LV_PART_MAIN);
+}
+
+static bool inside(const lv_area_t &inner, const lv_area_t &outer) {
+    return inner.x1 >= outer.x1 && inner.x2 <= outer.x2 && inner.y1 >= outer.y1 && inner.y2 <= outer.y2;
+}
+
+static void check_humidity_rows() {
+    lv_obj_t *const pages[] = {objects.rh_info, objects.ah_info, objects.mr_info, objects.dp_info};
+    const char *const page_names[] = {"RH", "AH", "MR", "DP"};
+    const RangeRowView::Row row = humidity_row();
+    // The generated places themselves collide (the bug this row fixes), so
+    // the overlap test below can see it.
+    show_humidity_page(objects.rh_info, true, {}, 6, false);
+    for (lv_obj_t *button : row.ranges) show(button, true);
+    RangeRowView::restore(row, g_row_saved, {font18_for(kLanguages[0]), kLanguages[0].font14});
+    lv_obj_update_layout(objects.page_sensors_info);
+    if (!overlaps(objects.btn_rh_range_all, objects.btn_ah_info)) fail("humidity row", "generated places no longer collide");
+    size_t small_labels = 0;
+    std::string small_where;
+    for (const Language &language : kLanguages) {
+        set_range_texts(language);
+        for (size_t p = 0; p < 4; ++p) {
+            for (const bool history : {false, true}) {
+                for (const bool arrow : {false, true}) {
+                    const size_t ranges = history ? 6 : 3;
+                    for (size_t i = 0; i < RangeRow::kMaxRangeButtons; ++i) show(row.ranges[i], i < ranges);
+                    show_humidity_page(pages[p], true, {}, ranges, false);
+                    // The language's fonts, as the device lays out after a
+                    // language change.
+                    if (!RangeRowView::apply(row, g_row_saved, ranges,
+                                             p >= 2 ? RangeRowView::Pair::MrDp : RangeRowView::Pair::RhAh, arrow,
+                                             {font18_for(language), language.font14}))
+                        fail("humidity row", "does not fit");
+                    if (arrow) full_arrow_on(objects.rh_info_graph, objects.chart_rh_info, false);
+                    else if (g_full_arrow) show(g_full_arrow, false);
+                    lv_obj_update_layout(objects.page_sensors_info);
+
+                    std::vector<lv_obj_t *> items;
+                    for (size_t i = 0; i < ranges; ++i) items.push_back(row.ranges[i]);
+                    lv_obj_t *const *pair = row.pairs[p >= 2 ? 1 : 0];
+                    items.push_back(pair[0]);
+                    items.push_back(pair[1]);
+                    if (arrow) items.push_back(g_full_arrow);
+                    lv_area_t chart;
+                    lv_obj_get_coords(objects.chart_rh_info, &chart);
+                    char what[96];
+                    std::snprintf(what, sizeof(what), "%s page, history %s, arrow %s (%s)", page_names[p],
+                                  history ? "on" : "off", arrow ? "on" : "off", language.name);
+                    for (size_t a = 0; a < items.size(); ++a) {
+                        if (lv_obj_has_flag(items[a], LV_OBJ_FLAG_HIDDEN)) fail("humidity row: hidden button", what);
+                        lv_area_t area;
+                        lv_obj_get_coords(items[a], &area);
+                        if (area.x1 < chart.x1 || area.x2 > chart.x2) fail("humidity row: outside the chart's width", what);
+                        if (area.y2 >= chart.y1) fail("humidity row: a button over the chart", what);
+                        for (size_t b = a + 1; b < items.size(); ++b)
+                            if (overlaps(items[a], items[b])) fail("humidity row: buttons overlap", what);
+                    }
+                    for (size_t i = 0; i < ranges; ++i) {
+                        lv_area_t label, button;
+                        lv_obj_get_coords(row.labels[i], &label);
+                        lv_obj_get_coords(row.ranges[i], &button);
+                        if (!inside(label, button)) fail("humidity row: range label outside its button", what);
+                        if (lv_obj_get_style_text_font(row.labels[i], LV_PART_MAIN) == language.font14) {
+                            ++small_labels;
+                            if (small_where.find(language.name) == std::string::npos) {
+                                small_where += std::string(small_where.empty() ? "" : ", ") + language.name + " \"" +
+                                               lv_label_get_text(row.labels[i]) + "\"";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    std::printf("humidity row: 4 pages x history off/on x arrow off/on x %u languages fit; %u label(s) in 14 px (%s)\n",
+                static_cast<unsigned>(sizeof(kLanguages) / sizeof(*kLanguages)), static_cast<unsigned>(small_labels),
+                small_where.empty() ? "none" : small_where.c_str());
+    set_range_texts(kLanguages[0]);
+    if (g_full_arrow) show(g_full_arrow, false);
+}
+
+static DerivedLook rh_look() {
+    return {kEn[K_SensorInfoTitleRh], "46", "%", "%.0f%%", 1.0f, 30.0f, 60.0f, 3,
+            {-1000, 30, 40, 60, 70, 1000},
+            {ZoneTone::Red, ZoneTone::Yellow, ZoneTone::Green, ZoneTone::Yellow, ZoneTone::Red}};
+}
+
+// The humidity row pictures: 41 dew point 3h with history on (the photo's
+// case), 42 RH Month with history and the full-screen arrow on, 43 mold risk
+// Year in Finnish with both on (the narrowest range buttons and the longest
+// label, "Kuukausi").
+static void set_humidity_row_example(int which) {
+    const RangeRowView::Row row = humidity_row();
+    const auto all = {objects.btn_rh_range_1h, objects.btn_rh_range_3h, objects.btn_rh_range_24h,
+                      objects.btn_rh_range_month, objects.btn_rh_range_year, objects.btn_rh_range_all};
+    const Language &language = which == 2 ? kLanguages[10] : kLanguages[0];
+    set_range_texts(language);
+    lv_obj_t *const page = which == 0 ? objects.dp_info : which == 1 ? objects.rh_info : objects.mr_info;
+    const DerivedLook look = which == 0 ? dew_point_look() : which == 1 ? rh_look() : mold_risk_look();
+    lv_obj_t *const checked = which == 0 ? objects.btn_rh_range_3h
+                            : which == 1 ? objects.btn_rh_range_month
+                                         : objects.btn_rh_range_year;
+    set_info_header(look, true, true);
+    const bool arrow = which != 0;
+    show_humidity_page(page, true, {}, 6, false);
+    if (!RangeRowView::apply(row, g_row_saved, 6,
+                             page == objects.rh_info ? RangeRowView::Pair::RhAh : RangeRowView::Pair::MrDp, arrow,
+                             {font18_for(language), language.font14}))
+        fail("humidity row", "does not fit");
+    for (lv_obj_t *label : {objects.label_rh_excellent_1, objects.label_rh_acceptable_1, objects.label_rh_uncomfortable_1,
+                            objects.label_rh_poor_1, objects.label_dp_excellent_1, objects.label_dp_acceptable_1,
+                            objects.label_dp_uncomfortable_1, objects.label_dp_poor_1})
+        show(label, false);
+    draw_derived_chart(objects.chart_rh_info, all, checked,
+                       which == 0 ? derived_values(36, 5.0 / 60.0, 10.0f, 0.6f, 0.3f)
+                                  : derived_values(240, 3.0, which == 1 ? 46.0f : 3.0f, which == 1 ? 6.0f : 1.2f, 0.6f),
+                       look);
+    if (arrow) full_arrow_on(objects.rh_info_graph, objects.chart_rh_info, false);
+    else if (g_full_arrow) show(g_full_arrow, false);
 }
 
 // ---- The MORE settings page (docs/SETTINGS_MORE.md) --------------------------
@@ -1393,6 +1560,7 @@ int main(int argc, char **argv) {
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
+        objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
@@ -1532,6 +1700,12 @@ int main(int argc, char **argv) {
             draw_header_title(HeaderMode::Full, kLanguages[0], "VOC | Month | Nov 30 \u2013 Dec 29",
                               "VOC | Month\nNov 30 \u2013 Dec 29");
         }
+        if (index >= 41 && index <= 43) {
+            full_screen_off();
+            clear_chart_header();
+            if (index == 41) check_humidity_rows();
+            set_humidity_row_example(static_cast<int>(index) - 41);
+        }
         lv_screen_load(screens[index]);
         if (index == 31 || index == 33) {
             // Dew point and mold risk charts: the MR/DP buttons clear of the chart.
@@ -1576,5 +1750,5 @@ int main(int argc, char **argv) {
     // checked after the last screen, and the process ends here.
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
               "two-line temperature chart, Settings with MORE and the MORE page in every language, and the full-screen chart arrow and layout "
-              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, and the derived-reading pages (switch off and charts) and a Month chart whose band dwarfs its line (scale fitted to the line, band cut at the plot) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
+              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, the derived-reading pages (switch off and charts), a Month chart whose band dwarfs its line (scale fitted to the line, band cut at the plot), and the humidity range row on the RH, AH, MR and DP pages (history and arrow off and on, every language) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
 }

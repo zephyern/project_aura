@@ -19,7 +19,8 @@ add_executable(aura_ui_check ui_check.cpp ${fonts} ${images}
     "${AURA_ROOT}/src/ui/ChartFullScreen.cpp" "${AURA_ROOT}/src/ui/ChartFullScreenView.cpp"
     "${AURA_ROOT}/src/ui/ChartHeaderTitle.cpp" "${AURA_ROOT}/src/ui/ChartHeaderView.cpp"
     "${AURA_ROOT}/src/ui/ChartValueAxis.cpp" "${AURA_ROOT}/src/ui/MultiChartAxis.cpp"
-    "${AURA_ROOT}/src/ui/LongChartSeries.cpp" "${AURA_ROOT}/src/modules/HistoryAggregate.cpp")
+    "${AURA_ROOT}/src/ui/LongChartSeries.cpp" "${AURA_ROOT}/src/modules/HistoryAggregate.cpp"
+    "${AURA_ROOT}/src/ui/RangeRow.cpp" "${AURA_ROOT}/src/ui/RangeRowView.cpp")
 # shim/: host stand-ins for Arduino.h (LongChartSeries.h names the history
 # row type, whose header includes it) and AuraI2c.h (the value axis reaches
 # config/AppConfig.h, which includes it). C++ only, so LVGL's C sources see

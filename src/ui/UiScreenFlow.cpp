@@ -130,9 +130,9 @@ void UiScreenFlow::processDeferredUnloads(UiController &owner, uint32_t now_ms) 
                 owner.theme_events_bound_ = false;
             }
             if (unload_screen_id == SCREEN_ID_PAGE_SENSORS_INFO) {
-                // The rebuilt screen puts the MR/DP pair back in its own place,
-                // so the next derived chart must move it again.
-                owner.mr_dp_pair_moved_ = false;
+                // The rebuilt screen has new range and pair buttons at their
+                // generated places: read those again before moving any.
+                owner.humidity_row_saved_ = RangeRowView::Saved{};
             }
             owner.deferred_unload_.clear(i);
         } else {
