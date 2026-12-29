@@ -4912,11 +4912,23 @@ const multiChart = {
   message: '',          // the device's message when the window cannot be read
 };
 
+// Each line's colour on the multi-sensor chart: the device's
+// (src/ui/MultiChartPalette.h, same order), chosen so any two lines can be
+// told apart; the sensor charts keep their own colours. Outdoor keeps the
+// temperature chart's outdoor cyan.
+const MULTI_LINE_COLORS = {
+  co2: '#9999ff', temperature: '#ff6644', humidity: '#44aa99', pressure: '#ffaaff',
+  co: '#999944', voc: '#bbffbb', nox: '#ffbb11', hcho: '#f06292', pm05: '#ddeeff',
+  pm1: '#dd44ff', pm25: '#33aaee', pm4: '#a1887f', pm10: '#33bb44', optional_gas: '#ffccbb',
+  outdoor_temp: '#00e5ff',
+};
+
 function multiChartEnabled() {
   return !!(deviceChartValues && deviceChartValues.multi_enabled === true);
 }
 
-// Every sensor the page charts, with the name, unit and colour of its chart.
+// Every sensor the page charts, with the name and unit of its chart and its
+// multi-sensor chart colour (MULTI_LINE_COLORS).
 // Weather on: the outdoor temperature too, after the indoor one, with the
 // temperature chart's outdoor colour and name and the same unit, so it shares
 // that axis.
@@ -4936,7 +4948,7 @@ function multiChartSensors() {
         name = pressureLabelText();
         digits = pressureDigits(settings.tempUnit);
       }
-      out.push({ key: line.key, group, name, unit, digits, color: line.color || '#3dd6c6' });
+      out.push({ key: line.key, group, name, unit, digits, color: MULTI_LINE_COLORS[line.key] || line.color || '#3dd6c6' });
     })));
   return out;
 }

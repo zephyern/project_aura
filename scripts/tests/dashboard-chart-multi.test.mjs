@@ -31,7 +31,7 @@ function constant(name) {
 
 const code = [
   ...['MULTI_RANGES', 'MULTI_DIVISIONS', 'MULTI_THIRD_UNIT', 'multiChart', 'MONTH_SHORT', 'LONG_RANGES',
-    'OUTDOOR_TEMP_LINE'].map(constant),
+    'OUTDOOR_TEMP_LINE', 'MULTI_LINE_COLORS'].map(constant),
   'var chartPeriods = null; var chartWindow = null;',
   ...['multiChartEnabled', 'multiChartSensors', 'multiSensor', 'toggleMultiLine', 'multiGasUnit',
     'openMultiChart', 'multiChartOpen', 'leaveMultiChart', 'closeMultiChart', 'syncMultiChart',
@@ -388,4 +388,26 @@ test('weather on: the outdoor temperature is a line on the temperature axis, for
   h.context.deviceWeatherOn = false;
   h.context.syncMultiChart();
   assert.deepEqual([...h.context.multiChart.lines], ['temperature']);
+});
+
+test('each line has the device multi-chart colour (MultiChartPalette.h), so any two lines are told apart', () => {
+  const header = readFileSync(new URL('src/ui/MultiChartPalette.h', root), 'utf8');
+  const outdoor = header.match(/kOutdoorTemperature = 0x([0-9A-Fa-f]{6});/)[1];
+  const block = header.match(/kColours\[\] = \{([\s\S]*?)\};/)[1];
+  const device = [...block.matchAll(/(?:0x([0-9A-Fa-f]{6})|kOutdoorTemperature),/g)]
+    .map(m => '#' + (m[1] || outdoor).toLowerCase());
+  // ChartsHistory::Metric order.
+  const keys = ['co2', 'temperature', 'humidity', 'pressure', 'co', 'voc', 'nox', 'hcho', 'pm05',
+    'pm1', 'pm25', 'pm4', 'pm10', 'optional_gas', 'outdoor_temp'];
+  const colors = vm.runInNewContext(constant('MULTI_LINE_COLORS') + '; MULTI_LINE_COLORS');
+  assert.deepEqual(Object.keys(colors), keys);
+  assert.deepEqual(keys.map(k => colors[k]), device);
+  // Every key the page charts has one (the real layouts, not the harness's).
+  for (const m of source.matchAll(/\{ key:'([a-z0-9_]+)', name:/g)) {
+    if (['dew_point', 'abs_humidity', 'mold_risk', 'aqi'].includes(m[1])) continue; // derived: not on this chart
+    assert.ok(colors[m[1]], 'no multi-chart colour for ' + m[1]);
+  }
+  // The harness's chart colours are not used: CO2 is drawn in the palette's colour.
+  const h = harness();
+  assert.equal(h.context.multiSensor('co2').color, '#9999ff');
 });
