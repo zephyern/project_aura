@@ -60,7 +60,9 @@ enum class Result : uint8_t { Drawn, Empty, BadFrame, BadPoint };
 // neighbouring points that both have values (the line's segments), joined
 // into one rectangle where neighbouring columns cover the same rows. Several
 // points on one column (more points than pixels) give the union of their
-// spans, so no pixel is drawn twice.
+// spans, so no pixel is drawn twice. A band reaching past value_min or
+// value_max is interpolated towards its real values and cut at the plot's
+// bottom or top row; a column wholly beyond an edge draws nothing.
 Result forEachRect(const Point *points, size_t count, const Frame &frame, RectSink sink, void *context);
 
 // The LVGL mappings, exposed for tests and for the glue.

@@ -394,7 +394,7 @@ UiController::GraphSeriesStats UiController::populate_period_chart_series(lv_obj
     } else {
         band.resize(band_count);
         ChartPlot::plotBand(cache.band.data(), band_count, LongChartSeries::slotMiddle(cache.band_grid, 0),
-                            cache.band_grid.slot_seconds, options, band.data(), plot);
+                            cache.band_grid.slot_seconds, options, ChartPlot::BandScale::LineOnly, band.data(), plot);
     }
     show_chart_band(chart, line, series, first, last);
 

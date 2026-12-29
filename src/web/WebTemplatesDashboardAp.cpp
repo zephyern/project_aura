@@ -1209,8 +1209,7 @@ function buildChartSvg(data, keys, colors, height, options) {
       : null;
 
   // opts.band: each line also gets a faded band from row[key + '__min'] to
-  // row[key + '__max'] (the low and high of each five-minute interval), and the
-  // scale grows to fit it, as on the device (docs/CHARTS_HISTORY.md).
+  // row[key + '__max'] (the low and high of each interval).
   const band = opts.band === true;
   // opts.zones (the derived readings' charts): coloured zones behind the
   // lines, [{ low, high, color }] in display units (null: open end), drawn
@@ -1218,17 +1217,25 @@ function buildChartSvg(data, keys, colors, height, options) {
   const zones = Array.isArray(opts.zones) ? opts.zones : null;
   // opts.stepBands (Month): per line key, one flat step per local day
   // ({ x0, x1, low, high } in percent of the width, null for a day without a
-  // record), in place of the per-row band; the scale grows to fit it too.
+  // record), in place of the per-row band.
   const stepBands = opts.stepBands && typeof opts.stepBands === 'object' ? opts.stepBands : null;
+  // opts.bandScale, required with a band, as on the device
+  // (ChartPlot::BandScale, docs/CHARTS_HISTORY.md): 'widens' (1h/3h/24h) grows
+  // the scale to fit the band, so it is never cut off; 'line' (Month, Year,
+  // All) fits the scale to the lines alone and cuts the band at the plot.
+  if ((band || stepBands) && opts.bandScale !== 'widens' && opts.bandScale !== 'line') {
+    return '<div class="no-data chart-error">Chart band without a scale rule</div>';
+  }
+  const bandWidens = opts.bandScale === 'widens';
 
   const allVals = [];
   keys.forEach(k => data.forEach(row => {
     if (isNum(row[k])) allVals.push(row[k]);
-    if (band && isNum(row[k + '__min']) && isNum(row[k + '__max'])) {
+    if (band && bandWidens && isNum(row[k + '__min']) && isNum(row[k + '__max'])) {
       allVals.push(row[k + '__min'], row[k + '__max']);
     }
   }));
-  if (stepBands) keys.forEach(k => (stepBands[k] || []).forEach(step => {
+  if (stepBands && bandWidens) keys.forEach(k => (stepBands[k] || []).forEach(step => {
     if (step) allVals.push(step.low, step.high);
   }));
   if (!allVals.length) return '<div class="no-data">No data</div>';
@@ -1328,7 +1335,12 @@ function buildChartSvg(data, keys, colors, height, options) {
     }
   });
 
-  return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width:100%;height:${h}px;display:block;overflow:visible;">${defs}${referenceBands}${grid}${bands}${areas}${lines2}${pointsHtml}</svg>`;
+  // The bands stay inside the plot (the svg lets the points overflow): with
+  // bandScale 'line' a band can reach past the scale.
+  const clippedBands = bands
+    ? `<clipPath id="c${uid}"><rect x="0" y="0" width="100" height="100"/></clipPath><g clip-path="url(#c${uid})">${bands}</g>`
+    : '';
+  return `<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="width:100%;height:${h}px;display:block;overflow:visible;">${defs}${referenceBands}${grid}${clippedBands}${areas}${lines2}${pointsHtml}</svg>`;
 }
 
 // The derived readings' zones as the device draws them (DerivedChart::zones):
@@ -2211,11 +2223,11 @@ function renderCharts(payload, options) {
     return row;
   });
 
-  renderChartCards(el, rows, seriesByKey, { band });
+  renderChartCards(el, rows, seriesByKey, { band, bandScale: 'widens' });
 }
 
 // The chart cards of the current group from rows of converted values.
-// svgOptions go to buildChartSvg (band, stepBands).
+// svgOptions go to buildChartSvg (band, stepBands, bandScale).
 function renderChartCards(el, rows, seriesByKey, svgOptions) {
   const layout = chartLayout()
     .filter(shouldShowChartCard)
@@ -4790,7 +4802,7 @@ function renderLifetimeCharts(answers) {
   }
   const seriesByKey = {};
   keys.forEach(key => { seriesByKey[key] = { key, latest: null, zones: answers[key].zones }; });
-  renderChartCards(el, rows, seriesByKey, { band: true });
+  renderChartCards(el, rows, seriesByKey, { band: true, bandScale: 'line' });
 }
 
 // Year: one point per local day for the line, and the band from each day's
@@ -4816,7 +4828,7 @@ function renderYearCharts(answers) {
   }
   const seriesByKey = {};
   keys.forEach(key => { seriesByKey[key] = { key, latest: null, zones: answers[key].zones }; });
-  renderChartCards(el, rows, seriesByKey, { band: true });
+  renderChartCards(el, rows, seriesByKey, { band: true, bandScale: 'line' });
 }
 
 // The line at the middle of each three-hour slot; each day's band step from
@@ -4863,7 +4875,7 @@ function renderMonthCharts(answers) {
     });
     seriesByKey[key] = { key, latest: null, zones: answers[key].zones };
   });
-  renderChartCards(el, rows, seriesByKey, { stepBands });
+  renderChartCards(el, rows, seriesByKey, { stepBands, bandScale: 'line' });
 }
 
 function renderChartsError(message) {

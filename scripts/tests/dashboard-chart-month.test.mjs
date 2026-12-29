@@ -185,6 +185,7 @@ test('a 30-day window is read once per metric and drawn with a step band per day
   assert.equal(rows.length, 3);
   assert.equal(rows[0].co2, 400);
   assert.equal(rows[1].co2, null);
+  assert.equal(cards[2].bandScale, 'line');
   const steps = JSON.parse(JSON.stringify(cards[2].stepBands.co2));
   // The first day runs from before the first point (cut at 0) to 25 hours on.
   assert.deepEqual(steps[0], { x0: 0, x1: 100, low: 380, high: 440 });
@@ -278,7 +279,7 @@ test('a year is drawn one point per day with the band joined like the line', asy
   assert.equal(rows.length, 3);
   assert.deepEqual([rows[0].co2, rows[0].co2__min, rows[0].co2__max], [20, 18, 23]);
   assert.equal(rows[1].co2, null);
-  assert.deepEqual(JSON.parse(JSON.stringify(cards[2])), { band: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(cards[2])), { band: true, bandScale: 'line' });
   assert.equal(byId.get('chartPeriodTitle').textContent, 'Dec 2025 \u2013 Dec 2026');
   h.context.stepChartPeriod(-1);
   assert.equal(h.context.chartPeriod, -1);
@@ -314,6 +315,6 @@ test('the All line runs between its slot middles over the finer band', async () 
   // Band middles at 0.5, 1.5, 2.5, 3.5 weeks; line middles at 1 and 3 weeks.
   assert.deepEqual(rows.map(r => r.co2), [null, 12.5, 17.5, null]);
   assert.deepEqual(rows.map(r => r.co2__min), [8, 9, 18, null]);
-  assert.deepEqual(JSON.parse(JSON.stringify(cards[2])), { band: true });
+  assert.deepEqual(JSON.parse(JSON.stringify(cards[2])), { band: true, bandScale: 'line' });
   assert.equal(byId.get('chartPeriodBar'), undefined);
 });

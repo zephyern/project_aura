@@ -17,8 +17,15 @@ add_executable(aura_ui_check ui_check.cpp ${fonts} ${images}
     "${AURA_ROOT}/src/ui/ChartPlot.cpp" "${AURA_ROOT}/src/ui/ChartBand.cpp"
     "${AURA_ROOT}/src/ui/VersionLabelLayout.cpp"
     "${AURA_ROOT}/src/ui/ChartFullScreen.cpp" "${AURA_ROOT}/src/ui/ChartFullScreenView.cpp"
-    "${AURA_ROOT}/src/ui/ChartHeaderTitle.cpp" "${AURA_ROOT}/src/ui/ChartHeaderView.cpp")
-target_include_directories(aura_ui_check PRIVATE "${AURA_ROOT}/src")
+    "${AURA_ROOT}/src/ui/ChartHeaderTitle.cpp" "${AURA_ROOT}/src/ui/ChartHeaderView.cpp"
+    "${AURA_ROOT}/src/ui/ChartValueAxis.cpp" "${AURA_ROOT}/src/ui/MultiChartAxis.cpp"
+    "${AURA_ROOT}/src/ui/LongChartSeries.cpp" "${AURA_ROOT}/src/modules/HistoryAggregate.cpp")
+# shim/: host stand-ins for Arduino.h (LongChartSeries.h names the history
+# row type, whose header includes it) and AuraI2c.h (the value axis reaches
+# config/AppConfig.h, which includes it). C++ only, so LVGL's C sources see
+# nothing of them.
+target_include_directories(aura_ui_check PRIVATE "${AURA_ROOT}/src"
+    "$<$<COMPILE_LANGUAGE:CXX>:${CMAKE_CURRENT_LIST_DIR}/shim>")
 target_link_libraries(aura_ui_check PRIVATE lvgl::lvgl)
 target_compile_features(aura_ui_check PRIVATE cxx_std_17)
 # A tap and a hold on a sensor chart reach different handlers (src/ui/ChartGestures.h).
