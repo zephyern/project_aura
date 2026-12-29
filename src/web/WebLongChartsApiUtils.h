@@ -17,7 +17,9 @@
 // (LongChartLoad), with the device's own messages when they cannot be read.
 namespace WebLongChartsApiUtils {
 
-// range=month|year|lifetime&metric=<chart key>&period=<month index, year or 0>|latest
+// range=month|year|lifetime&metric=<chart key>&period=<0, -1, -2, ...>|latest
+// Month and Year: 0 is the rolling window ending today, -1 the one before it
+// (ChartPeriod); Lifetime: 0 only. latest is 0.
 struct Request {
     LongChartLoad::Range range = LongChartLoad::Range::Month;
     // Exactly one is set: a stored metric, or a derived reading (while
@@ -64,9 +66,12 @@ void fillFailureJson(ArduinoJson::JsonObject root, const Failure &failure, const
 // where a slot has no record. Values in the units of /api/charts (`scale`
 // turns stored ppm into ppb for a SEN0321 optional gas sensor).
 // `metric_key` is the chart key the request named. A derived reading's
-// answer then gets its zones from WebDerivedCharts::fillZonesJson.
+// answer then gets its zones from WebDerivedCharts::fillZonesJson. `window`
+// is the Month or Year window on show, sent as its first and last day (day
+// keys YYYYMMDD, the device's local days, for the page's title); null for
+// Lifetime.
 void fillChartJson(ArduinoJson::JsonObject root, LongChartLoad::Range range,
                    const char *metric_key, const char *unit, float scale, int32_t period,
-                   const Periods &periods, const LongChartLoad::Chart &chart);
+                   const ChartPeriod::Window *window, const Periods &periods, const LongChartLoad::Chart &chart);
 
 } // namespace WebLongChartsApiUtils

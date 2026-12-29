@@ -757,15 +757,14 @@ void UiController::update_graph_time_labels(lv_obj_t *graph_container,
     }
 
     const uint8_t last_tick = (label_count > 0) ? static_cast<uint8_t>(label_count - 1U) : 0U;
-    // Year and Lifetime: one label per calendar period at that period's
-    // middle (ChartPeriod::yearMonthTicks / ChartPeriod::spanTicks), not
-    // evenly spaced ticks, so every label names the period under it.
-    const bool calendar_ticks =
-        chart_axis_.kind == ChartAxis::Kind::Months || chart_axis_.kind == ChartAxis::Kind::YearMonths;
+    // Month, Year and Lifetime: one label per calendar period at that
+    // period's middle (ChartPeriod::monthWindowTicks / yearWindowTicks /
+    // spanTicks), not evenly spaced ticks, so every label names the period
+    // under it.
     int64_t tick_at[ChartPeriod::kMaxSpanTicks] = {};
     char tick_text[ChartPeriod::kMaxSpanTicks][kCalendarTickTextLen] = {};
     uint8_t tick_count = 0;
-    if (calendar_ticks && chart_axis_.valid && !fill_calendar_ticks(label_count, tick_at, tick_text, tick_count)) {
+    if (period_axis && chart_axis_.valid && !fill_calendar_ticks(label_count, tick_at, tick_text, tick_count)) {
         for (uint8_t i = 0; i < label_count; ++i) {
             if (labels[i]) {
                 safe_label_set_text(labels[i], "");
@@ -788,24 +787,13 @@ void UiController::update_graph_time_labels(lv_obj_t *graph_container,
         char buf[24];
         bool formatted = false;
         if (period_axis) {
-            // Day numbers or month names across the long chart, from its first
-            // point to its last. Month names are words, so they take the
-            // language's body font like every other label.
+            // Day numbers, month names or dates across the long chart, from
+            // its first point to its last. Month names are words, so they take
+            // the language's body font like every other label.
             if (chart_axis_.kind == ChartAxis::Kind::Months) {
                 lv_obj_set_style_text_font(label, UiLocalization::bodyFont14(ui_language), LV_PART_MAIN | LV_STATE_DEFAULT);
             }
-            if (calendar_ticks) {
-                safe_label_set_text(label, i < tick_count ? tick_text[i] : "");
-                continue;
-            }
-            const int64_t tick_epoch = (last_tick > 0)
-                ? chart_axis_.first + ((chart_axis_.last - chart_axis_.first) * i) / last_tick
-                : chart_axis_.first;
-            if (!format_period_tick(tick_epoch, buf, sizeof(buf))) {
-                LOGE("Charts", "no local date for chart tick %lld", static_cast<long long>(tick_epoch));
-                buf[0] = '\0';
-            }
-            safe_label_set_text(label, buf);
+            safe_label_set_text(label, i < tick_count ? tick_text[i] : "");
             continue;
         }
         if (absolute_time) {
@@ -837,7 +825,7 @@ void UiController::update_graph_time_labels(lv_obj_t *graph_container,
         lv_obj_update_layout(label);
         const lv_coord_t label_w = lv_obj_get_width(label);
         lv_coord_t tick_x = chart_x;
-        if (calendar_ticks) {
+        if (period_axis) {
             if (i >= tick_count) {
                 continue;
             }

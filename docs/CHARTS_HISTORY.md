@@ -296,7 +296,8 @@ Tests: `scripts/tests/dashboard-chart-band.test.mjs`.
 ## Month range (long-term history, `history.log_enabled`)
 
 With long-term history on, every range group on the info screen (all twelve sensor charts) gets a
-fourth button, **Month**, after 24h. Month shows one local calendar month:
+fourth button, **Month**, after 24h. Month shows the last 30 days, a rolling window of whole
+local days ending today (see "Rolling windows" below):
 
 - **Line:** one point per three hours, the sample-weighted mean of the three hourly
   summaries in that slot (`HistoryAggregates::combine`, the same merge the history files
@@ -306,36 +307,67 @@ fourth button, **Month**, after 24h. Month shows one local calendar month:
   so every three-hour line point of a day lies inside that day's band. The band is part of the Month view and is drawn whatever
   `band_enabled` says (that setting is about the five-minute charts).
 - **Data:** the line reads the hourly files (`/aura/history/hourly/YYYY-MM.csv`, UTC hours)
-  through `LongHistory::hourlyChart`, which reads every hour that starts inside the local
-  month with `HourlySummary::readRange` (it already crosses the UTC month files). The band
+  through `LongHistory::hourlyChart`, which reads every hour that starts inside the window
+  with `HourlySummary::readRange` (it already crosses the UTC month files). The band
   reads the daily files (`/aura/history/days/YYYY.csv`, local years) through
-  `LongHistory::dailyChart`, every day that starts inside the local month. Both share one
+  `LongHistory::dailyChart`, every day that starts inside the window. Both share one
   reader (`LongHistory::chartRead`: the long-term history lock, the same answers, records
   limited to the range, then the hour or day still in progress). No copy of the file logic.
-- **Header:** the sensor name is replaced by the month ("October 2026", from the language's
-  template and month names) between ‹ and › buttons. ‹ stops at the month of the oldest
-  record (`LongHistory::firstDayKey`), › stops at the current month: there is no future
-  month. An arrow that cannot move is hidden. A title too long for the space scrolls.
-- **Time labels:** the day of the month under each of the seven ticks.
+- **Header:** the sensor name is replaced by the window's first and last day ("Nov 29 –
+  Dec 28", from the language's day template `LabelChartDayTitle` and short month names)
+  between ‹ and › buttons. Each arrow moves one whole window (30 days). ‹ stops at the
+  window holding the oldest record's day (`LongHistory::firstDayKey`), › stops at the
+  window ending today: there is no future window. An arrow that cannot move is hidden, so
+  with less than 30 days of history there are no arrows. A title too long for the space
+  scrolls.
+- **Time labels:** the day of the month on every fifth day counting back from the window's
+  last day (six labels over 30 days, the rightmost one today), each at the middle of its
+  own local day (`ChartPeriod::monthWindowTicks`), so every number names the day under it.
+  Every fifth day is our pick: six numbers fit the seven label slots every chart has.
 - **Messages instead of an empty chart:** "Long-term history is off", "No SD card – history
   off" (the log is on but no card is ready; the alert bar's own text, `MsgStorageNoCard`, so
   both say the same), "History could not be read" (after the read error is logged) and
-  "Clock not set" (no trusted time, so no local month). While a web operation holds the history for a moment, the chart keeps what
+  "Clock not set" (no trusted time, so no today for a window to end on). While a web operation holds the history for a moment, the chart keeps what
   it had and retries at the next refresh.
-- **Reading cost:** the month is read once and kept; it is read again only when the sensor,
-  the month or (for the current month) the hour changes, never on the five-second refresh.
+- **Reading cost:** the window is read once and kept; it is read again only when the sensor,
+  the window (a step, or the date changing, which moves every window on a day) or (for the
+  window ending today) the hour changes, never on the five-second refresh.
   The optional gas chart shows only records of the gas sensor fitted now.
 - Turning the setting off while Month is on screen returns that chart to 3h.
 
-Both grids are anchored at local midnight on the 1st (`ChartPeriod::localMonthBounds`,
-which asks `mktime` and so follows daylight saving time: a fall-back month has one hour
-more). Each record goes to the slot that holds its middle (`LongChartSeries::Builder`).
+### Rolling windows
+
+Month and Year are rolling windows of whole local days ending today
+(`ChartPeriod::rollingWindow`), from local midnight on the first day to local midnight after
+the last, so the window ending today runs to tonight's midnight and its last hours are
+still empty. Whole days keep the daily band and the daily reads ("every day that starts
+inside the window") lined up with the window: no partial day at either edge.
+
+- A window is a single integer, the period: 0 ends today, -1 is the window before it, and
+  so on. ‹ › add or take one, so the arrows are plain integer limits (`ChartPeriod::Navigator`)
+  and a window follows today as the date changes.
+- **Month** window p holds the 30 days ending 30 × −p days before today: on Dec 28, 2026,
+  window 0 is Nov 29 – Dec 28 and −1 is Oct 30 – Nov 28.
+- **Year** window p ends on today's date −p years earlier and starts the day after the end
+  of the window before it: on Dec 28, 2026, window 0 is Dec 29, 2025 – Dec 28, 2026 and −1
+  is Dec 29, 2024 – Dec 28, 2025. That is 365 days, or 366 when it holds a 29th of February.
+  On a 29th of February the earlier windows end on the 28th. Stepping by the calendar date
+  was chosen over a fixed 365 days because a fixed count drifts a day against the date
+  every leap year (after four steps back the title no longer ends on today's date), while
+  windows that end on the same date each year never overlap or leave a gap and their title
+  always names today's month and day.
+- The oldest window is the one holding the first record's day (`ChartPeriod::oldestPeriod`),
+  so it usually starts before the first record and its earlier days are empty.
+- The dates are local calendar dates, so a window crossing a daylight saving change is an
+  hour shorter or longer than its days × 24 hours (`mktime` decides the midnights).
+
+Both Month grids are anchored at local midnight on the window's first day. Each record goes to the slot that holds its middle (`LongChartSeries::Builder`).
 The band has one 24-hour slot per day (`LongChartSeries::kMonthBandSlotSeconds`): a local
 day is 23 to 25 hours, but an hour of daylight saving shift cannot move a day's middle out
 of its slot, so every day keeps its own step (a fall-back month's extra hour leaves one
 empty slot at the end). The line has three-hour slots
 (`LongChartSeries::kMonthLineSlotSeconds`) of hourly records; in a zone with a half-hour
-offset the first and last line slot of a month may each miss one hour.
+offset the first and last line slot of a window may each miss one hour.
 
 The band is drawn in steps (`LongChartSeries::plotStepBand`): the builder keeps each slot's
 span, from the earliest start to the latest end of its records, which for a band slot is
@@ -347,14 +379,15 @@ straight lines, so near midnight, between the last point of one day and the firs
 next, a line segment can leave the band for a few pixels; the points themselves never do.
 After a daylight saving change the three-hour slots run an hour off local midnight, so a
 slot holding hours of two days has a mean of both and is not tied to one day's band. In a
-month whose last three-hour slot is partial (a fall-back month, 721 hours) the line's last
-point sits after midnight at the month's end and the band stops a pixel or two short of the
-right edge.
+window whose last three-hour slot is partial (one holding the fall back, 721 hours) the
+line's last point sits after midnight at the window's end and the band stops a pixel or two
+short of the right edge.
 
 How it is built:
 
-- `src/ui/ChartPeriod.{h,cpp}`: month numbering, the ‹ › limits (`Navigator`), local month
-  and year bounds, and the title template (`{month}` and `{year}` exactly once each).
+- `src/ui/ChartPeriod.{h,cpp}`: the rolling windows and their numbering, the ‹ › limits
+  (`Navigator`), the oldest window, the time labels and the title templates (each token
+  exactly once).
 - `src/ui/LongChartSeries.{h,cpp}`: puts history records on a regular grid of slots and
   hands the slots to `ChartPlot` as samples, so the line, band, unit conversion and axis
   code are the ones the short charts use. It names the Month slot sizes, and its `Feed`
@@ -370,89 +403,103 @@ How it is built:
   copies of each handler; it also draws the header and the messages.
 - The buttons and arrows are EEZ widgets (`ui/aura-lvgl.eez-project`), hidden by default.
 - New texts in all 11 languages (10 are machine translations for review): the button, the
-  title template, the twelve month names and the three messages. One Chinese glyph was
-  added to the 14 px Noto Sans SC subset.
+  title templates (`LabelChartPeriodTitle` "{month} {year}" for Year, `LabelChartDayTitle`
+  "{month} {day}" for Month, e.g. German "{day}. {month}", Japanese "{month}{day}日"), the
+  twelve month names and the three messages. One Chinese glyph was added to the 14 px Noto
+  Sans SC subset. The titles use the short month names and join the two days with " – "
+  (U+2013, in every UI font: `tools/check_ui_font_coverage.py`).
 
-Host tests: `test/test_chart_period` (month numbering, arrow limits, bounds across DST and
-year ends, local month of a time, title templates), `test/test_long_chart_series` (slot
+Host tests: `test/test_chart_period` (arrow limits; the Month and Year windows, contiguous,
+at any time of day; windows crossing the spring and fall daylight saving changes; the 29th
+of February; the oldest window, including one starting before the first record and a first
+day after today; the Month and Year labels, also across daylight saving; the title templates
+in English, German and Japanese), `test/test_long_chart_series` (slot
 counts, exact three-hour merge, gaps, records off the grid, the gas source check, the Month
-layout of three-hour line and one-day band slots, every local day of a March and a November
-in its own band slot with its local day as span, the step band flat over each day, every
+layout of three-hour line and one-day band slots, every local day of windows holding March 8
+and November 1 in its own band slot with its local day as span, the step band flat over each day, every
 three-hour line point inside its day's step in value and in the filled pixels for a month
 of records made from the same readings, the feed handing records only to the builders it
 names),
 `test/test_long_history` (`hourlyChart` reads the range and the hour in progress once;
-`dailyChart` reads the local days and the day in progress; a November with the 25-hour day
-read as the chart does, line from the hourly and band from the daily records; refused when
-off; `NoCard` without a card), `test/test_chart_band` (cutting at the first and last
+`dailyChart` reads the local days and the day in progress; the 30 days ending Nov 30 with the
+25-hour day read as the chart does, line from the hourly and band from the daily records; the
+arrow limits; a window crossing the fall back that starts two weeks before the first record,
+its earlier days empty and Nov 1 in band slot 15; refused when off; `NoCard` without a card), `test/test_chart_band` (cutting at the first and last
 column).
 
 ### On the web dashboard
 
 The Charts tab follows the same long-term history setting: while it is on, a **Month** button
-follows 24h; with it off the page is what it was before. Month shows the same month the
+follows 24h; with it off the page is what it was before. Month shows the same window the
 device would, from the same reads (`LongChartLoad`, above), through one new route:
 
-`GET /api/charts/long?range=month&metric=<key>&period=<month index|latest>`
+`GET /api/charts/long?range=month&metric=<key>&period=<0|-1|-2|…|latest>`
 
 - `metric` is a chart key of `/api/charts` (`co2`, `temperature`, `optional_gas`, `pm25`, …).
-- `period` is a month index (year × 12 + month − 1, as `ChartPeriod::monthIndex`) or
-  `latest` for the current month.
-- Answer: `period`, `year`, `month`, `oldest` and `latest` (the ‹ › limits), `unit`, and
+- `period` is a window (0 ends today on the device's clock, −1 is the 30 days before it;
+  "Rolling windows" above) or `latest` (0).
+- Answer: `period`, `first_day` and `last_day` (the window's days as day keys, `YYYYMMDD`,
+  in the device's local time), `oldest` and `latest` (the ‹ › limits), `unit`, and
   `line` (`start`, `slot_seconds`, `mean`, `min`, `max`: the three-hour points) and `band`
   (`start`, `slot_seconds`, `min`, `max`, `span_start`, `span_end`: one step per day with its
   local day). Times are Unix seconds; a slot without records is `null`; values are in the
   units of `/api/charts` (the optional gas in ppb when its sensor reports ppb).
-- When the month cannot be read the answer is `success: false` with a `status` and the
+- When the window cannot be read the answer is `success: false` with a `status` and the
   device's own message: `off` (503, long-term history is off or did not start) and
   `no_card` (503), `unreadable` (500), `clock_not_set` (503), `busy` (503, "Long-term
-  history is busy; the chart loads on the next refresh") and `no_period` (400, a month
-  outside the limits). The page shows the message in red where the charts go.
+  history is busy; the chart loads on the next refresh") and `no_period` (400, "No such
+  30-day window in the long-term history", a window outside the limits). The page shows the message in red where the charts go.
 
-The page reads one month per line of the group, draws the line at the middle of each
+The page reads one window per line of the group, draws the line at the middle of each
 three-hour slot and the band as one flat step per local day, always (as on the device),
-cut at the first and last point. The header shows the month between ‹ and ›, hidden where
-the device hides them. It keeps each month: a past month is read once, the current month
-again when the hour changes, never on the five-second refresh. While the history is busy it
-keeps the month on show and tries again on the next refresh. Turning the setting off while
+cut at the first and last point. The header shows the window's days from the answer's
+`first_day` and `last_day` ("Nov 29 – Dec 28"; the button's name until the first answer)
+between ‹ and ›, hidden where the device hides them. It keeps each window's answers and reads
+them again when the hour changes, past windows too (every window moves when the device's date
+changes), never on the five-second refresh. While the history is busy it keeps the window on
+show and tries again on the next refresh. Turning the setting off while
 Month is on show returns the tab to 3h. The page is English only, like the rest of the
 dashboard, so the month names and messages are the English ones.
 
 Tests: `scripts/tests/dashboard-chart-month.test.mjs` and the host tests
-`test/test_web_long_charts_api_utils` (request checks, every failure answer, the month's
-JSON with gaps and the ppb scale) and `test/test_long_history` (the screen's and the web's
-load give the same month; the arrow limits; off and no card).
+`test/test_web_long_charts_api_utils` (request checks, every failure answer, the window's
+JSON with its days, gaps and the ppb scale) and `test/test_long_history` (the screen's and
+the web's load give the same window; the arrow limits; off and no card).
 
 Not verified on hardware: the look of the Month button, header and band on the real panels.
 
 ## Year range (long-term history, `history.log_enabled`)
 
-With long-term history on, every range group gets a **Year** button after Month. Year shows one local calendar year:
+With long-term history on, every range group gets a **Year** button after Month. Year shows the last 12 months, a rolling window of whole local days ending today ("Rolling windows" above):
 
 - **Line and band:** one point per local day: the day's mean, and a band from its lowest to
   its highest reading. Both come from the daily files (`/aura/history/days/YYYY.csv`, local
   years) through `LongHistory::dailyChart`, which shares one reader with `hourlyChart`
   (`LongHistory::chartRead`: the same lock, the same `Off`/`NoCard`/`Busy`/`Failed` answers,
   records limited to the range, then the day still in progress). One read feeds both grids.
-- **Header:** the year ("2026") between ‹ and ›; ‹ stops at the year of the oldest record,
-  › at the current year.
-- **Time labels:** the short month name of every second month (Jan, Mar, May, Jul, Sep,
-  Nov), each centred on the middle of its own month, in the language's body font (the
-  Chinese and Japanese names are characters). Evenly spaced ticks were used first and
-  could not work: a year does not split into equal steps that land in alternate months,
-  so seven ticks over 2026 read Jan, Mar, May, Jul, Sep, Oct, Dec. The labels now come
-  from `ChartPeriod::yearMonthTicks` and sit at each month's middle on the time scale.
-  Two months per label is our pick; six names fit in the seven label slots every chart has.
-- The messages, the hourly re-read of the year in progress, the gas sensor check and the
+- **Header:** the months of the window's first and last day ("Dec 2025 – Dec 2026", from
+  `LabelChartPeriodTitle` and the short month names) between ‹ and ›, each moving one whole
+  window (12 months); ‹ stops at the window holding the oldest record's day, › at the window
+  ending today.
+- **Time labels:** the short month name of every second month from January (Jan, Mar, May,
+  Jul, Sep, Nov) whose middle lies inside the window, each centred on the middle of its own
+  month, in the language's body font (the Chinese and Japanese names are characters): six
+  or seven over a window (for the window ending Jun 15, 2026: Jul, Sep, Nov, Jan, Mar,
+  May). Evenly spaced ticks were used first and could not work: a year does not split into
+  equal steps that land in alternate months, so seven ticks over 2026 read Jan, Mar, May,
+  Jul, Sep, Oct, Dec. The labels come from `ChartPeriod::yearWindowTicks` and sit at each
+  month's middle on the time scale. Two months per label is our pick, January-aligned so
+  the same months are named as the window moves.
+- The messages, the hourly re-read of the window ending today, the gas sensor check and the
   return to 3h when the setting is turned off work as for Month.
 
-The grid has one 24-hour slot per day from local midnight on January 1st. A local day is
+The grid has one 24-hour slot per day from local midnight on the window's first day. A local day is
 23 to 25 hours long, but a daily record goes to the slot holding its middle, and an hour of
 daylight saving shift cannot move a middle out of its slot, so every day keeps its own point.
 
 How it is built: the Month code became two tables of long ranges, so Year is one new row
-in each and not a second copy: `LongChartLoad` (slot sizes, reader, an optional band reader,
-period bounds and the period of a day: what the screen and the web share) and
+in each and not a second copy: `LongChartLoad` (slot sizes, reader, an optional band reader
+and the rolling window: what the screen and the web share) and
 `UiController::kLongRangeSpecs` (setting, button text, title, time labels and whether the
 band is drawn in steps). Month names `hourlyChart` as its reader and
 `dailyChart` as its band reader and draws its band in day steps; Year has no band reader,
@@ -462,24 +509,25 @@ now names the body fonts of each language in one place (`bodyFont14`/`bodyFont18
 New texts: the button and twelve short month names in all 11 languages (10 machine
 translations for review).
 
-Host tests: `test/test_long_chart_series` (every day of a year with both daylight saving
-changes gets its own slot); `dailyChart` itself is tested with Month in
+Host tests: `test/test_long_chart_series` (every day of a 12-month window with both daylight
+saving changes gets its own slot); the windows themselves are tested in `test/test_chart_period`; `dailyChart` itself is tested with Month in
 `test/test_long_history`.
 
 ### Year on the web dashboard
 
 The Charts tab follows long-term history the same way: while it is on, a **Year** button
 follows Month; with it off the page is what it was before.
-The route is the Month one with `range=year` and `period` a year (`2026`) or `latest`; the
-answer has the same fields, with `year` and without `month`, a line and band of one slot
-per day, and `no_period` ("No such year in the long-term history") for its own failures. The page
-draws one point per day with the band joined like the line, as on the device, the year
-between ‹ and ›, and day names like "Mar 5" in the tooltip. Keeping, re-reading and the
+The route is the Month one with `range=year` and `period` a window (0, −1, …) or `latest`;
+the answer has the same fields (`first_day` and `last_day` of the 12-month window), a line
+and band of one slot per day, and `no_period` ("No such 12-month window in the long-term
+history") for its own failures. The page draws one point per day with the band joined like
+the line, as on the device, the window's months between ‹ and › ("Dec 2025 – Dec 2026"),
+and day names like "Mar 5" in the tooltip. Keeping, re-reading and the
 messages work as for Month.
 
 Tests: `scripts/tests/dashboard-chart-month.test.mjs` (the Year button and its order, a
-year's points and band, the header), `test/test_web_long_charts_api_utils` (the year
-request and JSON) and `test/test_long_history` (a year read for both callers).
+window's points and band, the header), `test/test_web_long_charts_api_utils` (the Year
+request and JSON with the window's days) and `test/test_long_history` (a year read for both callers).
 
 Not verified on hardware: the look of the Year button and month labels on the real panels.
 

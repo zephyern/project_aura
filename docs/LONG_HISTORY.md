@@ -267,7 +267,7 @@ exclusive `end_utc` after the start, and low/high seconds counted from the recor
   the 15-minute rows of that month. Bad lines elsewhere are skipped and logged by the
   shared reader.
 - `readRange(start, end)` returns the records starting in `[start, end)` from every UTC
-  month file the range touches, so a local calendar month reads from up to two files.
+  month file the range touches, so a Month chart window (30 local days) reads from up to two files.
 
 Host tests: `test/test_hourly_summary` (span layout round trip, live hour from logged
 quarters, boot rebuild equals live and continues the open hour, damaged file rebuilt, close

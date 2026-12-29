@@ -263,15 +263,15 @@ float localDayOfMonth(uint32_t epoch) {
 // The Month view as the device and the web dashboard load it
 // (LongChartLoad::load): the hourly records feed the three-hour line and
 // the daily records feed the one-day band, each through its own read.
-// November 2026 in New York starts with the 25-hour day, so band slots would
-// mix two days if the band were cut from hourly records.
+// The 30 days ending Nov 30, 2026 in New York start with the 25-hour day,
+// so band slots would mix two days if the band were cut from hourly records.
 void test_month_line_reads_hourly_records_and_band_reads_daily_records() {
     writeQuarters(kNov1Local, kNov1Local + 49 * kH + 6 * kH, &localDayOfMonth);
     Rig rig;
     rig.history.poll(static_cast<time_t>(kNov1Local + 49 * kH + 6 * kH), true, LongHistory::Space{});
-    const int32_t november = ChartPeriod::monthIndex(2026, 11);
+    const time_t nov30 = static_cast<time_t>(kNov1Local) + static_cast<time_t>(29 * 24 + 1) * kH + 8 * kH;
     LongChartSeries::Layout layout;
-    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Month, november, 0, 0, layout));
+    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Month, 0, 0, nov30, layout));
     const uint32_t start = layout.start;
     TEST_ASSERT_EQUAL_UINT32(kNov1Local, start);
     // Both callers read the same chart (the web one only waits longer for the lock).
@@ -316,7 +316,8 @@ void test_month_line_reads_hourly_records_and_band_reads_daily_records() {
     }
 }
 
-// The months that can be shown: back to the first record's month, forward to now.
+// The windows that can be shown: back to the 30 days holding the first
+// record's day, forward to the 30 days ending today.
 void test_month_navigator_runs_from_the_first_record_to_now() {
     writeQuarters(kNov1Local, kNov1Local + 6 * kH, &localDayOfMonth);
     Rig rig;
@@ -325,12 +326,61 @@ void test_month_navigator_runs_from_the_first_record_to_now() {
     const time_t january = static_cast<time_t>(kNov1Local) + static_cast<time_t>(70) * 86400;
     uint32_t first = 1;
     TEST_ASSERT_TRUE(LongChartLoad::navigator(LongChartLoad::Range::Month, rig.history, january, nav, first));
-    TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2026, 11), nav.oldest);
-    TEST_ASSERT_EQUAL_INT32(ChartPeriod::monthIndex(2027, 1), nav.latest);
+    // 23:00 on Jan 9, 2027: window 0 is Dec 11 - Jan 9, -1 Nov 11 - Dec 10,
+    // -2 Oct 12 - Nov 10, which holds Nov 1.
+    TEST_ASSERT_EQUAL_INT32(-2, nav.oldest);
+    TEST_ASSERT_EQUAL_INT32(0, nav.latest);
     TEST_ASSERT_EQUAL_INT32(nav.latest, nav.current);
     TEST_ASSERT_EQUAL_UINT32(0, first);
-    // Before the clock is set there is no month to show.
+    ChartPeriod::Window oldest;
+    TEST_ASSERT_TRUE(LongChartLoad::window(LongChartLoad::Range::Month, nav.oldest, january, oldest));
+    TEST_ASSERT_EQUAL_UINT32(20261012U, oldest.first_day);
+    TEST_ASSERT_EQUAL_UINT32(20261110U, oldest.last_day);
+    TEST_ASSERT_FALSE(LongChartLoad::window(LongChartLoad::Range::Lifetime, 0, january, oldest));
+    // Before the clock is set there is no window to show.
     TEST_ASSERT_FALSE(LongChartLoad::navigator(LongChartLoad::Range::Month, rig.history, 1000, nav, first));
+}
+
+// A window that starts before the first record: Oct 17 - Nov 15, 2026 at
+// noon on Nov 15, with records from Nov 1 only. It is the oldest window, its
+// days before Nov 1 are empty, and Nov 1 (the 25-hour day, in the middle of
+// the window) is band slot 15.
+void test_month_window_starting_before_the_first_record() {
+    writeQuarters(kNov1Local, kNov1Local + 49 * kH + 6 * kH, &localDayOfMonth);
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(kNov1Local + 49 * kH + 6 * kH), true, LongHistory::Space{});
+    const time_t nov15 = static_cast<time_t>(kNov1Local) + static_cast<time_t>(14 * 24 + 1) * kH + 8 * kH;
+    ChartPeriod::Navigator nav;
+    uint32_t first = 1;
+    TEST_ASSERT_TRUE(LongChartLoad::navigator(LongChartLoad::Range::Month, rig.history, nov15, nav, first));
+    TEST_ASSERT_EQUAL_INT32(0, nav.oldest);
+    TEST_ASSERT_EQUAL_INT32(0, nav.latest);
+    ChartPeriod::Window window;
+    TEST_ASSERT_TRUE(LongChartLoad::window(LongChartLoad::Range::Month, 0, nov15, window));
+    TEST_ASSERT_EQUAL_UINT32(20261017U, window.first_day);
+    TEST_ASSERT_EQUAL_UINT32(20261115U, window.last_day);
+    LongChartSeries::Layout layout;
+    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Month, 0, 0, nov15, layout));
+    TEST_ASSERT_EQUAL_UINT32(window.start, layout.start);
+    TEST_ASSERT_EQUAL_UINT32(window.end, layout.end);
+    TEST_ASSERT_EQUAL_UINT32(kNov1Local - 15 * 24 * kH, layout.start); // 15 EDT days before Nov 1
+    LongChartLoad::Chart chart;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongChartLoad::Status::Ready),
+                      static_cast<int>(LongChartLoad::load(LongChartLoad::Range::Month, rig.history,
+                                                           LongHistory::ChartCaller::MainLoop, layout,
+                                                           LongChartLoad::Metric{TEMP, false, 0}, chart)));
+    TEST_ASSERT_EQUAL_UINT32(31, chart.band.size()); // 721 hours
+    for (uint32_t slot = 0; slot < 15; ++slot) TEST_ASSERT_FALSE(chart.band[slot].valid);
+    for (uint32_t day = 0; day < 3; ++day) {
+        TEST_ASSERT_TRUE(chart.band[15 + day].valid);
+        TEST_ASSERT_EQUAL_FLOAT(static_cast<float>(day + 1), chart.band[15 + day].low);
+    }
+    TEST_ASSERT_TRUE(chart.band_spans[15].valid);
+    TEST_ASSERT_EQUAL_UINT32(kNov1Local, chart.band_spans[15].start);
+    TEST_ASSERT_EQUAL_UINT32(kNov1Local + 25 * kH, chart.band_spans[15].end);
+    TEST_ASSERT_FALSE(chart.band[18].valid);
+    TEST_ASSERT_FALSE(chart.line[15 * 8 - 1].valid); // the last three hours of Oct 31
+    TEST_ASSERT_TRUE(chart.line[15 * 8].valid);       // the first three hours of Nov 1
 }
 
 // The Year view as the device and the web dashboard load it: one daily read
@@ -343,10 +393,13 @@ void test_year_reads_one_point_per_day_from_the_daily_records() {
     const time_t january = static_cast<time_t>(kNov1Local) + static_cast<time_t>(70) * 86400;
     uint32_t first = 0;
     TEST_ASSERT_TRUE(LongChartLoad::navigator(LongChartLoad::Range::Year, rig.history, january, nav, first));
-    TEST_ASSERT_EQUAL_INT32(2026, nav.oldest);
-    TEST_ASSERT_EQUAL_INT32(2027, nav.latest);
+    // Jan 9, 2027: the 12 months from Jan 10, 2026 hold Nov 1.
+    TEST_ASSERT_EQUAL_INT32(0, nav.oldest);
+    TEST_ASSERT_EQUAL_INT32(0, nav.latest);
+    // The 12 months ending Dec 31, 2026 are Jan 1 - Dec 31.
+    const time_t dec31 = static_cast<time_t>(kNov1Local) + static_cast<time_t>(60 * 24 + 1) * kH + 8 * kH;
     LongChartSeries::Layout year;
-    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Year, 2026, first, january, year));
+    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Year, 0, first, dec31, year));
     const LongHistory::ChartCaller callers[] = {LongHistory::ChartCaller::MainLoop, LongHistory::ChartCaller::Web};
     for (LongHistory::ChartCaller caller : callers) {
         LongChartLoad::Chart chart;
@@ -470,8 +523,8 @@ void test_chart_reads_without_a_card_say_no_card() {
 // The Month chart passes on why it could not read: off and no card.
 void test_month_load_reports_off_and_no_card() {
     LongChartSeries::Layout november;
-    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Month, ChartPeriod::monthIndex(2026, 11), 0, 0,
-                                           november));
+    const time_t nov30 = static_cast<time_t>(kNov1Local) + static_cast<time_t>(29 * 24 + 1) * kH + 8 * kH;
+    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Month, 0, 0, nov30, november));
     LongChartLoad::Chart chart;
     {
         Rig rig;
@@ -635,6 +688,7 @@ int main(int, char **) {
     RUN_TEST(test_daily_chart_reads_the_local_days_and_the_day_in_progress);
     RUN_TEST(test_month_line_reads_hourly_records_and_band_reads_daily_records);
     RUN_TEST(test_month_navigator_runs_from_the_first_record_to_now);
+    RUN_TEST(test_month_window_starting_before_the_first_record);
     RUN_TEST(test_year_reads_one_point_per_day_from_the_daily_records);
     RUN_TEST(test_month_load_reports_off_and_no_card);
     RUN_TEST(test_weekly_chart_reaches_the_present_at_every_level);

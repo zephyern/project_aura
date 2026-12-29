@@ -375,6 +375,7 @@ inline const char *MsgMoreLogBusy() { return UiStrings::text(UiStrings::TextId::
 inline const char *MsgMoreCardRequired() { return UiStrings::text(UiStrings::TextId::MsgMoreCardRequired); }
 inline const char *MsgMoreWebOnly() { return UiStrings::text(UiStrings::TextId::MsgMoreWebOnly); }
 inline const char *LabelChartPeriodTitle() { return UiStrings::text(UiStrings::TextId::LabelChartPeriodTitle); }
+inline const char *LabelChartDayTitle() { return UiStrings::text(UiStrings::TextId::LabelChartDayTitle); }
 inline const char *MsgChartHistoryOff() { return UiStrings::text(UiStrings::TextId::MsgChartHistoryOff); }
 inline const char *MsgChartHistoryUnreadable() { return UiStrings::text(UiStrings::TextId::MsgChartHistoryUnreadable); }
 inline const char *MsgChartClockNotSet() { return UiStrings::text(UiStrings::TextId::MsgChartClockNotSet); }

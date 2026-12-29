@@ -98,8 +98,12 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
         return;
     }
 
+    // Month and Year: the window's days for the page's title.
+    ChartPeriod::Window window;
+    const bool has_window = LongChartLoad::hasPeriods(range);
     LongChartSeries::Layout layout;
-    if (!LongChartLoad::layout(range, period, first, now, layout)) {
+    if ((has_window && !LongChartLoad::window(range, period, now, window)) ||
+        !LongChartLoad::layout(range, period, first, now, layout)) {
         LOGE("Web", "no time span for %s %ld", LongChartLoad::name(range), static_cast<long>(period));
         send_failure(*server, WebLongChartsApiUtils::loadFailure(LongChartLoad::Status::Unreadable), &periods);
         return;
@@ -137,7 +141,8 @@ void handleData(WebHandlerContext &context, bool ota_busy, const char *ota_busy_
     }
     ArduinoJson::JsonDocument doc;
     ArduinoJson::JsonObject root = doc.to<ArduinoJson::JsonObject>();
-    WebLongChartsApiUtils::fillChartJson(root, range, key, unit, scale, period, periods, chart);
+    WebLongChartsApiUtils::fillChartJson(root, range, key, unit, scale, period, has_window ? &window : nullptr, periods,
+                                        chart);
     if (parsed.request.derived) {
         WebDerivedCharts::fillZonesJson(root, parsed.request.derived->id, context.display_thresholds->snapshot());
     }

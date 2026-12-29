@@ -4558,13 +4558,11 @@ async function refreshSensorHistory() {
 
 // ── Month, Year and All (history.log_enabled, long-term history; docs/CHARTS_HISTORY.md) ──
 // As on the device: Month, Year and All buttons after 24h while long-term
-// history is on, one local calendar month or year, or everything
-// recorded, read from the long-term history on the SD card
-// (/api/charts/long, the device's own reader), a header with the month or
-// year between ‹ and › (none for All), and the device's messages when it
-// cannot be read.
-const MONTH_NAMES = ['January','February','March','April','May','June','July','August',
-  'September','October','November','December'];
+// history is on, the last 30 days or 12 months (a rolling window of local
+// days, stepped a whole window with ‹ ›), or everything recorded, read from
+// the long-term history on the SD card (/api/charts/long, the device's own
+// reader), a header with the window's days between ‹ and › (none for All),
+// and the device's messages when it cannot be read.
 const MONTH_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 // In button order.
 const LONG_RANGES = [
@@ -4573,8 +4571,9 @@ const LONG_RANGES = [
   // The device's button text for its Lifetime range.
   { range: 'lifetime', label: 'All', periods: false },
 ];
-let chartPeriod = null;   // month index or year on show; null: the device's current one
+let chartPeriod = null;   // window on show: 0 ends today, -1 the one before; null: the current one
 let chartPeriods = null;  // { oldest, latest } from the device's last answer
+let chartWindow = null;   // { range, period, first_day, last_day } from the device's last chart
 // The period's answers, kept like the device keeps its chart: read again only
 // when the range, group or period changes or, for the current one, the hour.
 let monthChartCache = null;
@@ -4587,12 +4586,19 @@ function hasChartPeriods(range) {
   return LONG_RANGES.some(r => r.range === range && r.periods);
 }
 
-function monthTitle(period) {
-  return MONTH_NAMES[((period % 12) + 12) % 12] + ' ' + Math.floor(period / 12);
+// A day key (YYYYMMDD, the device's local day) as "Dec 28" (Month) or
+// "Dec 2026" (Year), as the device's English title shows it.
+function windowDay(range, key) {
+  const month = MONTH_SHORT[Math.floor(key / 100) % 100 - 1];
+  return month + ' ' + (range === 'year' ? Math.floor(key / 10000) : key % 100);
 }
 
+// "Nov 29 \u2013 Dec 28" / "Dec 2025 \u2013 Dec 2026"; null until the device
+// sent the days of this window.
 function periodTitle(range, period) {
-  return range === 'year' ? String(period) : monthTitle(period);
+  const w = chartWindow;
+  if (!w || w.range !== range || w.period !== period) return null;
+  return windowDay(range, w.first_day) + ' \u2013 ' + windowDay(range, w.last_day);
 }
 
 function syncLongRangeButtons() {
@@ -4643,7 +4649,8 @@ function syncChartPeriodBar() {
   }
   const period = chartPeriod !== null ? chartPeriod : (chartPeriods ? chartPeriods.latest : null);
   const label = LONG_RANGES.find(r => r.range === chartRange).label;
-  document.getElementById('chartPeriodTitle').textContent = period === null ? label : periodTitle(chartRange, period);
+  const title = period === null ? null : periodTitle(chartRange, period);
+  document.getElementById('chartPeriodTitle').textContent = title === null ? label : title;
   const canBack = period !== null && chartPeriods && period > chartPeriods.oldest;
   const canForward = period !== null && chartPeriods && period < chartPeriods.latest;
   document.getElementById('chartPeriodPrev').classList.toggle('is-hidden', !canBack);
@@ -4660,7 +4667,7 @@ function stepChartPeriod(delta) {
   refreshCharts().catch(() => {});
 }
 
-// One metric's month or year: { value } or { error, status } (with the
+// One metric's Month or Year window: { value } or { error, status } (with the
 // period limits when the device sent them). An abort is passed on.
 async function readLongChart(range, key, period, signal) {
   const url = '/api/charts/long?range=' + range + '&metric=' + encodeURIComponent(key) +
@@ -4678,6 +4685,9 @@ async function readLongChart(range, key, period, signal) {
   if (isNum(json.oldest) && isNum(json.latest)) chartPeriods = { oldest: json.oldest, latest: json.latest };
   if (!response.ok || json.success !== true) {
     return { error: json.error || (url + ' answered HTTP ' + response.status + '.'), status: json.status || '' };
+  }
+  if (isNum(json.first_day) && isNum(json.last_day)) {
+    chartWindow = { range, period: json.period, first_day: json.first_day, last_day: json.last_day };
   }
   return { value: json };
 }
@@ -4698,8 +4708,13 @@ async function refreshMonthCharts(token, signal) {
   const range = chartRange;
   const id = range + '|' + chartGroup + '|' + period + (chartOutdoorOn() ? '|outdoor' : '');
   const cache = monthChartCache;
-  const pastMonth = cache && cache.period !== null && chartPeriods && cache.period < chartPeriods.latest;
-  if (cache && cache.id === id && (pastMonth || cache.hour === hour)) {
+  // Read again each hour, past windows too: every window follows the
+  // device's today, so after its midnight the same period covers other days.
+  if (cache && cache.id === id && cache.hour === hour) {
+    const first = keys.length ? cache.answers[keys[0]] : null;
+    if (first && isNum(first.first_day)) {
+      chartWindow = { range, period: first.period, first_day: first.first_day, last_day: first.last_day };
+    }
     syncChartPeriodBar();
     renderMonthCharts(cache.answers);
     return;
@@ -4710,7 +4725,7 @@ async function refreshMonthCharts(token, signal) {
     if (token !== chartsRefreshToken) return;
     if (read.error) {
       syncChartPeriodBar();
-      // Busy: keep what is on show for this month, as the device does.
+      // Busy: keep what is on show for this window, as the device does.
       if (read.status === 'busy' && cache && cache.id === id) return;
       renderChartsError(read.error);
       return;

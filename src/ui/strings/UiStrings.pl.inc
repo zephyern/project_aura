@@ -433,3 +433,4 @@
     "Historia jest zajęta. Spróbuj ponownie za chwilę.",
     "Błąd karty SD – historia %s–%s utracona",
     "Plik historii w starym formacie, nieodczytany: %s",
+    "{day} {month}",

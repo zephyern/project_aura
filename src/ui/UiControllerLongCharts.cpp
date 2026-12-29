@@ -27,15 +27,17 @@ constexpr const char *kTag = "Charts";
 constexpr lv_coord_t kRangeButtonClickArea = 12;
 constexpr size_t kPeriodTitleCapacity = 48;
 
-bool monthTitle(int32_t month_index, char *out, size_t len) {
-    return ChartPeriod::formatTitle(UiText::LabelChartPeriodTitle(),
-                                    UiText::MonthName(ChartPeriod::monthOfYear(month_index)),
-                                    ChartPeriod::monthYear(month_index), out, len);
+bool windowTitle(ChartPeriod::Rolling kind, const ChartPeriod::Window &window, char *out, size_t len) {
+    return ChartPeriod::formatWindowTitle(kind, window, UiText::LabelChartDayTitle(), UiText::LabelChartPeriodTitle(),
+                                          &UiText::MonthShortName, out, len);
 }
 
-bool yearTitle(int32_t year, char *out, size_t len) {
-    const int written = snprintf(out, len, "%ld", static_cast<long>(year));
-    return written > 0 && static_cast<size_t>(written) < len;
+bool monthTitle(const ChartPeriod::Window &window, char *out, size_t len) {
+    return windowTitle(ChartPeriod::Rolling::Month, window, out, len);
+}
+
+bool yearTitle(const ChartPeriod::Window &window, char *out, size_t len) {
+    return windowTitle(ChartPeriod::Rolling::Year, window, out, len);
 }
 
 } // namespace
@@ -45,8 +47,9 @@ struct UiController::LongRangeSpec {
     const char *(*button_text)();
     // The reads, grids and periods, shared with the web (LongChartLoad).
     LongChartLoad::Range load;
-    // Title between ‹ ›; nullptr for a range without periods (no header).
-    bool (*title)(int32_t period, char *out, size_t len);
+    // Title between ‹ ›, the window's days; nullptr for a range without
+    // periods (no header).
+    bool (*title)(const ChartPeriod::Window &window, char *out, size_t len);
     ChartAxis::Kind ticks;
     // true: the band is one flat step per band slot, over the time its
     // records cover (Month: each local day, LongChartSeries::plotStepBand);
@@ -268,7 +271,8 @@ UiController::PeriodChartStatus UiController::load_period_chart(LongRange range,
     const bool has_source =
         !is_derived && ChartsHistory::metricHasSource(static_cast<ChartsHistory::Metric>(metric_id));
     const uint8_t source = is_derived ? 0U : chartsHistory.chartSource(static_cast<ChartsHistory::Metric>(metric_id));
-    // The period in progress is read again each hour; a past one never changes.
+    // The window holding now is read again each hour; any window is read again
+    // when the date moves it on (its start changes).
     const time_t now = time(nullptr);
     const uint32_t hour = (now >= static_cast<time_t>(start) && now < static_cast<time_t>(end))
         ? static_cast<uint32_t>(now / HourlySummary::kHourSeconds)
@@ -277,7 +281,7 @@ UiController::PeriodChartStatus UiController::load_period_chart(LongRange range,
     // separately and kept side by side.
     PeriodChartCache &cache = period_charts_[static_cast<size_t>(chart_line)];
     if (cache.loaded && cache.range == range && cache.metric == metric_id && cache.source == source &&
-        cache.period == nav.nav.current && cache.hour == hour) {
+        cache.period == nav.nav.current && cache.start == start && cache.hour == hour) {
         return PeriodChartStatus::Ready;
     }
 
@@ -308,6 +312,7 @@ UiController::PeriodChartStatus UiController::load_period_chart(LongRange range,
     cache.metric = metric_id;
     cache.source = source;
     cache.period = nav.nav.current;
+    cache.start = start;
     cache.hour = hour;
     cache.loaded = true;
     return PeriodChartStatus::Ready;
@@ -491,9 +496,14 @@ void UiController::sync_chart_period_header() {
     const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
     const bool clock_set = nav.valid;
     char text[kPeriodTitleCapacity];
+    ChartPeriod::Window window;
     if (!clock_set) {
         safe_label_set_text(chart_period_title_, spec.button_text());
-    } else if (spec.title(nav.nav.current, text, sizeof(text))) {
+    } else if (!LongChartLoad::window(spec.load, nav.nav.current, time(nullptr), window)) {
+        LOGE(kTag, "no %s window %ld for the title", LongChartLoad::name(spec.load),
+             static_cast<long>(nav.nav.current));
+        safe_label_set_text(chart_period_title_, "");
+    } else if (spec.title(window, text, sizeof(text))) {
         safe_label_set_text(chart_period_title_, text);
     } else {
         LOGE(kTag, "%s title does not fit or its template is invalid for this language",
@@ -517,50 +527,46 @@ void UiController::update_long_range_texts() {
     }
 }
 
-// The Month chart's evenly spaced ticks: the local day of the month.
-bool UiController::format_period_tick(int64_t epoch, char *buf, size_t len) const {
-    const time_t t = static_cast<time_t>(epoch);
-    struct tm local {};
-    if (!localtime_r(&t, &local)) return false;
-    const int written = snprintf(buf, len, "%d", local.tm_mday);
-    return written > 0 && static_cast<size_t>(written) < len;
-}
-
 bool UiController::fill_calendar_ticks(uint8_t label_count,
                                        int64_t (&at)[ChartPeriod::kMaxSpanTicks],
                                        char (&text)[ChartPeriod::kMaxSpanTicks][kCalendarTickTextLen],
                                        uint8_t &count) const {
     count = 0;
     const uint8_t room = label_count < ChartPeriod::kMaxSpanTicks ? label_count : ChartPeriod::kMaxSpanTicks;
-    if (chart_axis_.kind == ChartAxis::Kind::Months) {
-        int32_t year = 0;
-        ChartPeriod::MonthTick ticks[ChartPeriod::kYearTickCount];
-        if (room < ChartPeriod::kYearTickCount ||
-            !ChartPeriod::localYearAt(static_cast<time_t>(chart_axis_.first), year) ||
-            !ChartPeriod::yearMonthTicks(year, ticks)) {
-            LOGE(kTag, "no local months for the year chart starting %lld", static_cast<long long>(chart_axis_.first));
-            return false;
-        }
-        for (uint8_t i = 0; i < ChartPeriod::kYearTickCount; ++i) {
-            const int written = snprintf(text[i], sizeof(text[i]), "%s", UiText::MonthShortName(ticks[i].month));
-            if (written <= 0 || static_cast<size_t>(written) >= sizeof(text[i])) {
-                LOGE(kTag, "month name %d does not fit a time label", static_cast<int>(ticks[i].month));
-                return false;
-            }
-            at[i] = ticks[i].at;
-        }
-        count = ChartPeriod::kYearTickCount;
-        return true;
-    }
     ChartPeriod::SpanTick ticks[ChartPeriod::kMaxSpanTicks];
-    if (!ChartPeriod::spanTicks(chart_axis_.first, chart_axis_.last, room, ticks, count)) {
+    bool found = false;
+    switch (chart_axis_.kind) {
+        case ChartAxis::Kind::Days:
+            found = ChartPeriod::monthWindowTicks(chart_axis_.first, chart_axis_.last, room, ticks, count);
+            break;
+        case ChartAxis::Kind::Months:
+            found = ChartPeriod::yearWindowTicks(chart_axis_.first, chart_axis_.last, room, ticks, count);
+            break;
+        case ChartAxis::Kind::YearMonths:
+            found = ChartPeriod::spanTicks(chart_axis_.first, chart_axis_.last, room, ticks, count);
+            break;
+        case ChartAxis::Kind::Recent:
+            break;
+    }
+    if (!found) {
         LOGE(kTag, "no calendar labels for the chart from %lld to %lld", static_cast<long long>(chart_axis_.first),
              static_cast<long long>(chart_axis_.last));
         count = 0;
         return false;
     }
     for (uint8_t i = 0; i < count; ++i) {
-        if (!ChartPeriod::formatSpanTick(ticks[i], text[i], sizeof(text[i]))) {
+        bool fits = false;
+        if (chart_axis_.kind == ChartAxis::Kind::Days) {
+            // The day of the month; the title names the months.
+            const int written = snprintf(text[i], sizeof(text[i]), "%d", static_cast<int>(ticks[i].day));
+            fits = written > 0 && static_cast<size_t>(written) < sizeof(text[i]);
+        } else if (chart_axis_.kind == ChartAxis::Kind::Months) {
+            const int written = snprintf(text[i], sizeof(text[i]), "%s", UiText::MonthShortName(ticks[i].month));
+            fits = written > 0 && static_cast<size_t>(written) < sizeof(text[i]);
+        } else {
+            fits = ChartPeriod::formatSpanTick(ticks[i], text[i], sizeof(text[i]));
+        }
+        if (!fits) {
             LOGE(kTag, "chart label %u does not fit", static_cast<unsigned>(i));
             count = 0;
             return false;
