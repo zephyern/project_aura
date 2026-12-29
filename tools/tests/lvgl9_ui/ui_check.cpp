@@ -11,6 +11,7 @@
 #include "ui/LongChartSeries.h"
 #include "ui/RangeRow.h"
 #include "ui/RangeRowView.h"
+#include "ui/MultiChartAxis.h"
 #include "ui/ThemeColorStorage.h"
 #include "ui/UiCo2CardPresentation.h"
 #include "ui/UiOutdoorTemp.h"
@@ -1516,6 +1517,316 @@ static void set_more_log_busy_example() {
     lv_label_set_text(objects.label_more_restart, kEn[K_MsgMoreLogBusy]);
 }
 
+
+// ---- Multi-sensor chart (docs/CHARTS_HISTORY.md, "Multi-sensor chart") ------
+// The header with every range on (1h to All), LINES and BACK, checked in
+// every language; then the chart on Month, Year and All with three lines on
+// two axes: temperature and the outdoor temperature on the left (one unit),
+// CO2 on the right, drawn as UiController::draw_multi_chart does.
+
+// As UiLocalization::updateLanguageFonts: every body font in the page
+// swapped for the language's.
+static void set_page_fonts(lv_obj_t *obj, const Language &language) {
+    const lv_font_t *font = lv_obj_get_style_text_font(obj, LV_PART_MAIN);
+    const bool is14 = font == &ui_font_jet_reg_14 || font == &ui_font_noto_sans_sc_reg_14 ||
+                      font == &ui_font_noto_sans_jp_reg_14;
+    const bool is18 = font == &ui_font_jet_reg_18 || font == &ui_font_noto_sans_sc_reg_18 ||
+                      font == &ui_font_noto_sans_jp_reg_18;
+    if (is14) lv_obj_set_style_text_font(obj, language.font14, LV_PART_MAIN);
+    if (is18) lv_obj_set_style_text_font(obj, font18_for(language), LV_PART_MAIN);
+    for (uint32_t i = 0; i < lv_obj_get_child_count(obj); ++i)
+        set_page_fonts(lv_obj_get_child(obj, static_cast<int32_t>(i)), language);
+}
+
+static lv_obj_t *const *multi_header_buttons(size_t &count) {
+    static lv_obj_t *buttons[8];
+    lv_obj_t *const list[] = {objects.btn_multi_chart_range_1h,    objects.btn_multi_chart_range_3h,
+                              objects.btn_multi_chart_range_24h,   objects.btn_multi_chart_range_month,
+                              objects.btn_multi_chart_range_year,  objects.btn_multi_chart_range_all,
+                              objects.btn_multi_chart_lines,       objects.btn_multi_chart_back};
+    std::copy(std::begin(list), std::end(list), buttons);
+    count = 8;
+    return buttons;
+}
+
+static void set_multi_header_texts(const Language &language) {
+    const char *const *t = language.texts;
+    lv_label_set_text(objects.label_multi_chart_title, t[K_LabelMultiChartTitle]);
+    lv_label_set_text(objects.label_btn_multi_chart_range_month, t[K_LabelChartRangeMonth]);
+    lv_label_set_text(objects.label_btn_multi_chart_range_year, t[K_LabelChartRangeYear]);
+    lv_label_set_text(objects.label_btn_multi_chart_range_all, t[K_LabelChartRangeLifetime]);
+    lv_label_set_text(objects.label_btn_multi_chart_lines, t[K_LabelMultiChartLines]);
+    lv_label_set_text(objects.label_btn_multi_chart_back, t[K_LabelDiagBack]);
+    set_page_fonts(objects.page_multi_chart, language);
+}
+
+// Every header text on one line inside its button, nothing overlapping,
+// everything inside the header, in every language.
+static void check_multi_header() {
+    lv_obj_t *header = objects.container_multi_chart_header;
+    size_t count = 0;
+    lv_obj_t *const *buttons = multi_header_buttons(count);
+    for (size_t i = 0; i < count; ++i) show(buttons[i], true);
+    for (const Language &language : kLanguages) {
+        set_multi_header_texts(language);
+        lv_obj_update_layout(objects.page_multi_chart);
+        lv_area_t bar;
+        lv_obj_get_coords(header, &bar);
+        int32_t tightest = 1000;
+        const char *tightest_text = "";
+        std::vector<lv_obj_t *> shown = {objects.label_multi_chart_title};
+        for (size_t i = 0; i < count; ++i) shown.push_back(buttons[i]);
+        for (lv_obj_t *obj : shown) {
+            lv_area_t a;
+            lv_obj_get_coords(obj, &a);
+            if (a.x1 < bar.x1 || a.x2 > bar.x2 || a.y1 < bar.y1 || a.y2 > bar.y2)
+                fail("multi chart header: outside the header", language.name);
+        }
+        for (size_t i = 0; i < shown.size(); ++i)
+            for (size_t j = i + 1; j < shown.size(); ++j)
+                if (overlaps(shown[i], shown[j])) {
+                    std::fprintf(stderr, "multi chart header, %s: objects %zu and %zu overlap\n", language.name, i, j);
+                    fail("multi chart header overlap", language.name);
+                }
+        for (size_t i = 0; i < count; ++i) {
+            lv_obj_t *label = lv_obj_get_child(buttons[i], 0);
+            const char *text = lv_label_get_text(label);
+            const int32_t room = lv_obj_get_content_width(buttons[i]);
+            const int32_t px = text_px(text, lv_obj_get_style_text_font(label, LV_PART_MAIN));
+            if (px > room || text_lines(label) != 1) {
+                std::fprintf(stderr, "multi chart header, %s: \"%s\" is %d px in %d px\n", language.name, text,
+                             static_cast<int>(px), static_cast<int>(room));
+                fail("multi chart button text does not fit", text);
+            }
+            if (room - px < tightest) {
+                tightest = room - px;
+                tightest_text = text;
+            }
+        }
+        std::printf("multi chart header, %s: fits; tightest \"%s\" with %d px to spare\n", language.name,
+                    tightest_text, static_cast<int>(tightest));
+    }
+    set_multi_header_texts(kLanguages[0]);
+}
+
+static lv_obj_t *g_multi_axis_labels[2][MultiChartAxis::kDivisions + 1] = {};
+static lv_obj_t *g_multi_time_labels[7] = {};
+static lv_obj_t *g_multi_period_title = nullptr;
+
+// One multi chart drawing. `range`: 0 Month (240 three-hour points), 1 Year
+// (365 days), 2 All (60 weeks).
+static void draw_multi_chart_example(int range) {
+    const size_t points = range == 0 ? 240 : range == 1 ? 365 : 60;
+    const double step_h = range == 0 ? 3.0 : range == 1 ? 24.0 : 168.0;
+    lv_obj_t *buttons[] = {objects.btn_multi_chart_range_month, objects.btn_multi_chart_range_year,
+                           objects.btn_multi_chart_range_all};
+    size_t count = 0;
+    lv_obj_t *const *all_buttons = multi_header_buttons(count);
+    for (size_t i = 0; i < count; ++i) {
+        show(all_buttons[i], true);
+        lv_obj_remove_state(all_buttons[i], LV_STATE_CHECKED);
+    }
+    lv_obj_add_state(buttons[range], LV_STATE_CHECKED);
+    show(objects.container_multi_chart_lines, false);
+    show(objects.label_multi_chart_message, false);
+    show(objects.container_multi_chart_legend, true);
+
+    lv_obj_t *chart = objects.chart_multi_chart;
+    while (lv_chart_series_t *s = lv_chart_get_series_next(chart, nullptr)) lv_chart_remove_series(chart, s);
+    const lv_color_t card_bg = lv_obj_get_style_bg_color(objects.card_co2_pro, LV_PART_MAIN);
+    const lv_color_t border = lv_obj_get_style_border_color(objects.card_co2_pro, LV_PART_MAIN);
+    const lv_color_t text = lv_obj_get_style_text_color(objects.label_temp_value_1, LV_PART_MAIN);
+    lv_chart_set_type(chart, LV_CHART_TYPE_LINE);
+    lv_obj_set_style_bg_color(chart, card_bg, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(chart, LV_OPA_30, LV_PART_MAIN);
+    lv_obj_set_style_border_color(chart, border, LV_PART_MAIN);
+    lv_obj_set_style_border_width(chart, 1, LV_PART_MAIN);
+    lv_obj_set_style_line_color(chart, lv_color_mix(border, card_bg, LV_OPA_50), LV_PART_MAIN);
+    lv_obj_set_style_line_width(chart, 3, LV_PART_ITEMS);
+    lv_obj_set_style_size(chart, 0, 0, LV_PART_INDICATOR);
+    lv_chart_set_div_line_count(chart, MultiChartAxis::kDivisions + 1, 13);
+    lv_chart_set_point_count(chart, static_cast<uint32_t>(points));
+
+    // UiController::kMultiSeriesStyles: temperature, outdoor, CO2.
+    struct Line {
+        const char *name;
+        uint32_t colour;
+        int axis; // 0 left, 1 right
+        float mean, swing, spread;
+    };
+    const Line lines[] = {{kEn[K_SensorInfoTitleTemperature], 0xFF8A65, 0, 21.5f, 0.8f, 0.6f},
+                          {kEn[K_LabelTempOutdoor], kOutdoorTempLineColour, 0, 2.0f, 6.0f, 1.5f},
+                          {"CO2", 0x4FC3F7, 1, 650.0f, 180.0f, 40.0f}};
+    std::vector<std::vector<ChartPlot::Sample>> samples(3, std::vector<ChartPlot::Sample>(points));
+    for (size_t l = 0; l < 3; ++l) {
+        for (size_t i = 0; i < points; ++i) {
+            const double hours = (i + 0.5) * step_h;
+            samples[l][i] = day_sample(hours, lines[l].mean, lines[l].swing, lines[l].spread);
+            // A year's swing for the outdoor line; a few weeks before the
+            // card went in are empty on All.
+            if (l == 1 && range > 0) samples[l][i].mean += 10.0f * static_cast<float>(std::sin(hours / 8760.0 * 2 * M_PI));
+            if (range == 2 && i < 6) samples[l][i].valid = false;
+        }
+    }
+    lv_obj_update_layout(objects.card_multi_chart);
+    for (int axis = 0; axis < 2; ++axis) {
+        float low = 0, high = 0;
+        bool any = false;
+        std::vector<int32_t> values(points);
+        for (size_t l = 0; l < 3; ++l) {
+            if (lines[l].axis != axis) continue;
+            const ChartPlot::Stats st = ChartPlot::plotLine(samples[l].data(), points, ChartPlot::Options{}, values.data());
+            // The line alone sets the scale (no band on this chart).
+            low = any ? std::min(low, st.scale_min) : st.scale_min;
+            high = any ? std::max(high, st.scale_max) : st.scale_max;
+            any = true;
+        }
+        MultiChartAxis::Axis fit;
+        if (!MultiChartAxis::fit(low, high, fit)) fail("multi chart", "no axis");
+        const lv_chart_axis_t chart_axis = axis == 0 ? LV_CHART_AXIS_PRIMARY_Y : LV_CHART_AXIS_SECONDARY_Y;
+        lv_chart_set_range(chart, chart_axis, static_cast<int32_t>(std::lround(fit.min * fit.scale)),
+                                static_cast<int32_t>(std::lround(fit.max() * fit.scale)));
+        ChartPlot::Options options;
+        options.point_scale = fit.scale;
+        for (size_t l = 0; l < 3; ++l) {
+            if (lines[l].axis != axis) continue;
+            ChartPlot::plotLine(samples[l].data(), points, options, values.data());
+            lv_chart_series_t *series = lv_chart_add_series(chart, lv_color_hex(lines[l].colour), chart_axis);
+            for (size_t i = 0; i < points; ++i) lv_chart_set_value_by_id(chart, series, static_cast<uint32_t>(i), values[i]);
+        }
+        // UiController::place_multi_axis_labels.
+        const lv_coord_t cx = lv_obj_get_x(chart), cy = lv_obj_get_y(chart);
+        const lv_coord_t cw = lv_obj_get_width(chart), ch = lv_obj_get_height(chart);
+        char buf[16];
+        for (int i = 0; i <= MultiChartAxis::kDivisions; ++i) {
+            lv_obj_t *&label = g_multi_axis_labels[axis][i];
+            if (!label) {
+                label = lv_label_create(objects.card_multi_chart);
+                lv_obj_set_width(label, 56);
+                lv_obj_set_style_text_font(label, &ui_font_jet_reg_14, LV_PART_MAIN);
+                lv_obj_set_style_text_align(label, axis == 0 ? LV_TEXT_ALIGN_RIGHT : LV_TEXT_ALIGN_LEFT, LV_PART_MAIN);
+                lv_obj_set_style_text_color(label, text, LV_PART_MAIN);
+            }
+            std::snprintf(buf, sizeof(buf), "%.*f", static_cast<int>(fit.decimals),
+                          static_cast<double>(fit.min + fit.step * static_cast<float>(i)));
+            lv_label_set_text(label, buf);
+            lv_obj_update_layout(label);
+            const lv_coord_t y = cy + (ch * (MultiChartAxis::kDivisions - i)) / MultiChartAxis::kDivisions -
+                                 lv_obj_get_height(label) / 2;
+            lv_obj_set_pos(label, axis == 0 ? cx - 4 - 56 : cx + cw + 4, y);
+        }
+    }
+    lv_label_set_text(objects.label_multi_chart_unit_left, "\xC2\xB0" "C");
+    lv_label_set_text(objects.label_multi_chart_unit_right, "ppm");
+
+    // Calendar labels under the chart, as fill_calendar_ticks shows them.
+    const char *month_ticks[] = {"1", "6", "11", "16", "21", "26"};
+    const char *year_ticks[] = {"Feb", "Apr", "Jun", "Aug", "Oct", "Dec"};
+    const char *all_ticks[] = {"Q4 2025", "Q1 2026", "Q2 2026", "Q3 2026", "Q4 2026"};
+    const char *const *ticks = range == 0 ? month_ticks : range == 1 ? year_ticks : all_ticks;
+    const size_t tick_count = range == 2 ? 5 : 6;
+    for (size_t i = 0; i < 7; ++i) {
+        lv_obj_t *&label = g_multi_time_labels[i];
+        if (!label) {
+            label = lv_label_create(objects.card_multi_chart);
+            lv_obj_set_style_text_font(label, &ui_font_jet_reg_14, LV_PART_MAIN);
+            lv_obj_set_style_text_color(label, text, LV_PART_MAIN);
+        }
+        show(label, i < tick_count);
+        if (i >= tick_count) continue;
+        lv_label_set_text(label, ticks[i]);
+        lv_obj_update_layout(label);
+        const lv_coord_t x = lv_obj_get_x(chart) + lv_obj_get_width(chart) * (2 * static_cast<int>(i) + 1) /
+                                                       (2 * static_cast<int>(tick_count));
+        lv_obj_set_pos(label, x - lv_obj_get_width(label) / 2, lv_obj_get_y(chart) + lv_obj_get_height(chart) + 4);
+    }
+
+    // The legend: one chip per line (UiController::add_multi_series_chip).
+    lv_obj_clean(objects.container_multi_chart_legend);
+    for (const Line &line : lines) {
+        lv_obj_t *chip = lv_obj_create(objects.container_multi_chart_legend);
+        lv_obj_remove_style_all(chip);
+        lv_obj_set_size(chip, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+        lv_obj_set_style_pad_all(chip, 6, LV_PART_MAIN);
+        lv_obj_set_style_pad_column(chip, 8, LV_PART_MAIN);
+        lv_obj_set_flex_flow(chip, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(chip, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_t *dot = lv_obj_create(chip);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, 12, 12);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, LV_PART_MAIN);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(dot, lv_color_hex(line.colour), LV_PART_MAIN);
+        lv_obj_t *name = lv_label_create(chip);
+        lv_obj_set_style_text_font(name, &ui_font_jet_reg_14, LV_PART_MAIN);
+        lv_obj_set_style_text_color(name, text, LV_PART_MAIN);
+        lv_label_set_text(name, line.name);
+    }
+
+    // The period row (UiController::sync_multi_period_row): Month and Year
+    // only, the window between ‹ ›.
+    lv_obj_t *row = objects.container_multi_chart_period;
+    show(row, range != 2);
+    if (range != 2) {
+        lv_obj_update_layout(row);
+        const ChartHeaderView::Span whole{0, lv_obj_get_content_width(row)};
+        const ChartHeaderView::Span span =
+            ChartHeaderView::placeArrows(objects.btn_multi_chart_period_prev, objects.btn_multi_chart_period_next, whole);
+        show(objects.btn_multi_chart_period_prev, true);
+        show(objects.btn_multi_chart_period_next, range == 1);  // Month: the window holding today
+        if (!g_multi_period_title) {
+            g_multi_period_title = lv_label_create(row);
+            lv_obj_remove_flag(g_multi_period_title, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+        }
+        lv_obj_set_style_text_color(g_multi_period_title, text, LV_PART_MAIN);
+        ChartHeaderTitle::Text title;
+        if (range == 0) {
+            if (!ChartHeaderTitle::periodText("Nov 30", "Dec 29", title)) fail("multi period", "Month");
+        } else if (!ChartHeaderTitle::periodText(fill_template(kEn[K_LabelChartPeriodTitle], "Dec", "{year}", "2025").c_str(),
+                                                 fill_template(kEn[K_LabelChartPeriodTitle], "Dec", "{year}", "2026").c_str(),
+                                                 title)) {
+            fail("multi period", "Year");
+        }
+        ChartHeaderTitle::Form form;
+        if (!ChartHeaderView::place(g_multi_period_title, span, {&ui_font_jet_reg_18, &ui_font_jet_reg_14}, title, form))
+            fail("multi period title does not fit", title.one_line);
+    }
+    check_inside_card(objects.card_multi_chart);
+    lv_obj_update_layout(objects.card_multi_chart);
+    // The period row clear of the unit labels and the plot.
+    if (range != 2) {
+        for (lv_obj_t *other : {objects.label_multi_chart_unit_left, objects.label_multi_chart_unit_right, chart})
+            if (overlaps(row, other)) fail("multi chart period row", "overlaps a unit label or the chart");
+    }
+}
+
+// Every language's every Month and Year title fits the period row between
+// the arrows (UiController::sync_multi_period_row).
+static void check_multi_period_titles() {
+    lv_obj_t *row = objects.container_multi_chart_period;
+    show(row, true);
+    lv_obj_update_layout(row);
+    const ChartHeaderView::Span whole{0, lv_obj_get_content_width(row)};
+    const ChartHeaderView::Span span =
+        ChartHeaderView::placeArrows(objects.btn_multi_chart_period_prev, objects.btn_multi_chart_period_next, whole);
+    lv_obj_t *label = lv_label_create(row);
+    for (const Language &language : kLanguages) {
+        int counts[ChartHeaderTitle::kFormCount] = {};
+        for (const ChartHeaderTitle::Text &text : period_titles(language)) {
+            ChartHeaderTitle::Form form;
+            if (!ChartHeaderView::place(label, span, {font18_for(language), language.font14}, text, form)) {
+                std::fprintf(stderr, "multi chart period, %s: no form fits %d px\n", language.name,
+                             static_cast<int>(span.width()));
+                fail("multi chart period title", text.one_line);
+            }
+            ++counts[static_cast<size_t>(form)];
+        }
+        std::printf("multi chart period, %s: %d in 18 px, %d in 14 px, %d on two lines (%d px)\n", language.name,
+                    counts[0], counts[1], counts[2], static_cast<int>(span.width()));
+    }
+    lv_obj_delete(label);
+}
+
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     std::filesystem::create_directories(argv[1]);
@@ -1561,7 +1872,8 @@ int main(int argc, char **argv) {
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
-        objects.page_sensors_info, objects.page_sensors_info};
+        objects.page_sensors_info, objects.page_sensors_info,
+        objects.page_multi_chart, objects.page_multi_chart, objects.page_multi_chart};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
         if (index == 15) {
@@ -1706,6 +2018,13 @@ int main(int argc, char **argv) {
             if (index == 41) check_humidity_rows();
             set_humidity_row_example(static_cast<int>(index) - 41);
         }
+        // The multi-sensor chart on Month, Year and All (docs/CHARTS_HISTORY.md):
+        // first the header in every language and every period title.
+        if (index == 44) {
+            check_multi_header();
+            check_multi_period_titles();
+        }
+        if (index >= 44 && index <= 46) draw_multi_chart_example(static_cast<int>(index) - 44);
         lv_screen_load(screens[index]);
         if (index == 31 || index == 33) {
             // Dew point and mold risk charts: the MR/DP buttons clear of the chart.
@@ -1750,5 +2069,5 @@ int main(int argc, char **argv) {
     // checked after the last screen, and the process ends here.
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
               "two-line temperature chart, Settings with MORE and the MORE page in every language, and the full-screen chart arrow and layout "
-              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, the derived-reading pages (switch off and charts), a Month chart whose band dwarfs its line (scale fitted to the line, band cut at the plot), and the humidity range row on the RH, AH, MR and DP pages (history and arrow off and on, every language) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
+              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, the derived-reading pages (switch off and charts), a Month chart whose band dwarfs its line (scale fitted to the line, band cut at the plot), and the humidity range row on the RH, AH, MR and DP pages (history and arrow off and on, every language), and the multi-sensor chart header in every language and the chart on Month, Year and All rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
 }

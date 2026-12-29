@@ -696,15 +696,17 @@ screen yet (the screen is the next change): `MultiChartSelection::Selection` in
   axis while any of its series is selected, so the other unit never jumps sides.
 - **Hide and show keep the data.** A hidden series stays selected and keeps its unit's axis;
   only removing it frees the axis.
-- **Outdoor temperature (layer E)** will be one more series with the unit `C`, so it shares
-  the indoor temperature's axis. `kMaxSeries` is the one place that grows.
+- **Outdoor temperature.** While weather is on (`sensorSeries(..., outdoor = true)`), the
+  outdoor temperature is one more series, last, with the unit `C`, so it groups with the
+  indoor temperature and shares its axis. `kMaxSeries` already counts it.
 
 Host tests: `test/test_multi_chart_selection` (7 cases), `test/test_web_charts_utils` (+1).
 
 ## Multi-sensor chart (`multi_enabled`)
 
 With `multi_enabled` on, **holding** (long press) any sensor chart on the info screen opens a
-full-screen chart that draws several sensors together over the last 1h, 3h or 24h. The
+full-screen chart that draws several sensors together over the last 1h, 3h or 24h, or over
+Month, Year or All from the SD long-term history (below). The
 chart that was held is added to the lines already chosen (or shown again if it was hidden).
 With the setting off a long press does nothing, exactly as before; turning it off while the
 screen is open returns to the sensor's own chart.
@@ -721,8 +723,10 @@ screen is open returns to the sensor's own chart.
   while it shows keep clear of it in turn, so the two never touch. With no free spot it is
   not shown and the reason is logged.
 
-- **Screen.** `page_multi_chart` (EEZ, last screen id): the title, 1h / 3h / 24h, **LINES**
-  and **BACK** in the header; the chart with one Y axis on each side, the unit above each
+- **Screen.** `page_multi_chart` (EEZ, last screen id): the title, 1h / 3h / 24h /
+  Month / Year / All, **LINES** and **BACK** in the header (the buttons are sized so the
+  widest text of every language fits: Finnish "Kuukausi" and "TAKAISIN", Polish "Całość",
+  French "COURBES"; the render check measures them); the chart with one Y axis on each side, the unit above each
   axis, times below, and a legend of the chosen lines in colour.
 - **Two Y axes.** Each unit gets its own axis (LVGL charts have exactly two: primary and
   secondary Y, which is why two units is the limit). `MultiChartAxis::fit` picks the
@@ -738,17 +742,53 @@ screen is open returns to the sensor's own chart.
 - **Values** are read exactly as each sensor's own chart reads them
   (`UiController::read_recent_samples`, shared with the single charts) and shown in the
   same display units (°C/°F, hPa/inHg, MSL pressure when an altitude is set). No band here.
+- **Outdoor temperature** ("OUTDOOR", the temperature chart's legend name and colour) is
+  in the list while weather is on, under the temperature's unit, so it shares the indoor
+  temperature's axis in °C or °F. 1h/3h/24h read its five-minute history like the
+  temperature chart's outdoor line; Month/Year/All read its long-term history columns
+  (`outdoor_temp`, only records whose `outdoor_temp_source` is the weather API).
 - The chosen lines are kept in memory until restart. A different optional gas sensor (which
-  can change its unit group) starts the selection again.
+  can change its unit group), or weather turned on or off (which adds or removes the
+  outdoor line), starts the selection again.
 - Each sensor has a fixed colour (`kMultiSeriesStyles`), so a line keeps its colour whatever
   else is shown.
+
+#### Month, Year and All on the multi-sensor chart
+
+- **Same ranges as the sensor charts.** Month (the last 30 days, three-hour points), Year
+  (the last 12 months, one point a day) and All (the week ladder from the first record) use
+  the sensor charts' reads, grids, windows and calendar labels (`LongChartLoad`); the three
+  buttons show only with the long-term history on, and turning it off while one is on show
+  goes back to 3h.
+- **‹ ›** in a row between the two unit labels step a whole window; the window's days are
+  between them ("Nov 30 – Dec 29"), placed by the sensor page's title code
+  (`ChartHeaderView`), or the range's name before the clock is set. All has no row. The
+  window is the same one the sensor charts show (`period_navs_`), so stepping here moves
+  theirs too; choosing Month or Year opens on the window holding today, as on a sensor page.
+- **One read for every line.** `LongChartLoad::loadLines` feeds one line builder per selected
+  series from a single pass over the range's files, so three lines cost one read, not three.
+  Hidden lines are read too, so tapping a chip never reads the card. The window holding now
+  is read again once an hour, as on the sensor charts.
+- **Memory.** The builders' slots and the finished lines are in PSRAM
+  (`PsramAlloc::Vector`, a standard allocator over `PsramAlloc::alloc`), never internal RAM:
+  a Year line is 365 samples of 16 bytes, three lines about 17.5 KB. Only one set is held,
+  freed before the next read, when the range goes back to 1h/3h/24h and when the screen
+  closes. Each read logs the internal RAM before and after
+  (`InternalRam::logChange("MultiChart", "Month", ...)`), as the sensor charts' long reads do.
+- **Lines only.** The multi chart draws no band, so each axis fits its lines alone.
+- **Messages** in the middle of the chart, as on the sensor charts: clock not set, history
+  off, no card, unreadable. Busy (the web holds the history for a moment) keeps what was
+  drawn for that window, or draws nothing until the next refresh.
 
 Host tests: `test/test_multi_chart_axis` (5 cases), `test/test_chart_hold_hint` (8 cases:
 a tap shows the hint, it hides after 3 s, a new tap restarts the time, millis() wrap-around,
 never with the setting off, switching off or holding hides it). The LVGL check
 `tools/tests/lvgl9_ui/chart_gesture_check.cpp` presses a real LVGL chart: a tap reaches only
-the tap handler, a hold only the hold handler. The screen itself is checked by the
-firmware build only; its look on the 4.3" and 7" panels has not been checked on a device.
+the tap handler, a hold only the hold handler. `test/test_long_history` reads Month and Year
+lines for temperature, CO2 and the outdoor temperature in one pass, and the render check
+(`tools/tests/lvgl9_ui`, screens 44 to 46) checks the header in all 11 languages, every
+period title in the row, and draws Month, Year and All with three lines. Its look on the
+4.3" and 7" panels has not been checked on a device.
 
 ### Multi-sensor chart on the web dashboard
 
@@ -760,8 +800,9 @@ With it on:
 - Each chart card gets a small **Compare** button next to its title (the web has no long
   press, so the button stands in for the device's hold). It adds that chart's lines to the
   ones already chosen, or shows a hidden one again, and opens one card in place of the chart
-  grid: the title, 1h / 3h / 24h, **Lines** and **Back**, the chart with one Y axis on each
-  side, the unit above each axis, the first and last time below, and a legend of chips.
+  grid: the title, 1h / 3h / 24h (then Month, Year and All while long-term history is on),
+  **Lines** and **Back**, the chart with one Y axis on each side, the unit above each axis,
+  the first and last time below, and a legend of chips.
 - **Axes** are fitted the same way as on the device (`multiAxisFit` is `MultiChartAxis::fit`
   in JavaScript: four divisions, steps of 1, 2 or 5 times a power of ten, decimals from the
   step), so both sides share the grid lines.
@@ -773,15 +814,41 @@ With it on:
 - **Legend chips** hide a line without dropping it; its unit keeps its axis.
 - **Values** come from the same `/api/charts` reply the cards use (one request per group the
   chosen lines come from, the same display units). No band here, as on the device.
+- **Month, Year and All** follow the sensor charts' rules: the buttons exist only while
+  `history.log_enabled` is on, and turning it off while one is on show goes back to 3h.
+  Month is the last 30 days and Year the last 12 months, rolling; All is the lifetime week
+  ladder. Each chosen line reads its own `/api/charts/long?range=…&metric=…&period=…` answer
+  (one request per line, the sensor charts' `readLongChart`), kept for the hour like theirs:
+  read again when the range, the window or the hour changes, or for a newly added line.
+  Lines only: each row is a slot middle and each line's value there is `lineValueAt`, so the
+  band and the slots' min and max are never read and the axes fit the lines alone.
+  A period row between the two unit labels (as on the device) shows the window's days
+  ("Nov 29 – Dec 28", "Dec 2025 – Dec 2026"; the button's name until the device sends them)
+  with ‹ › stepping a whole window between the oldest one and the one ending today; All has
+  no period row. A new range starts on its current window. The multi chart's window is its
+  own: reading it leaves the sensor charts' window and arrows as they were.
+  When the window cannot be read, the device's message (history off, no SD card, clock not
+  set, unreadable) shows in red in place of the plot, with the buttons still there; busy keeps
+  what is on show and reads again on the next refresh, as the sensor charts do.
+- **Outdoor temperature.** While weather is on, the Lines list has **Outdoor** right after the
+  indoor temperature, with the temperature chart's outdoor colour (`#00e5ff`) and the
+  dashboard's temperature unit (°C/°F), so it shares the indoor temperature's axis. It reads
+  the `outdoor_temp` series of the core group for 1h/3h/24h and `metric=outdoor_temp` for
+  Month, Year and All. Compare on the temperature card still adds the indoor line only.
+  Weather turned off removes it from the chosen lines (freeing its axis if it was the last
+  line of its unit).
 - Line colours are the web cards' own colours, so a line looks the same as on its own card.
 - The choice is kept until the page reloads; a different optional gas unit starts it again.
   Back, the page's own range or group buttons, and turning the setting off return to the
   chart cards.
 
-Page tests: `scripts/tests/dashboard-chart-multi.test.mjs` (9 cases: the axis against the
+Page tests: `scripts/tests/dashboard-chart-multi.test.mjs` (14 cases: the axis against the
 device's test values, adding lines, the third unit refused, hide and show again, a new gas
 unit, the setting turned off, one read per group and one line per visible sensor, the lines
-list, no button with the setting off).
+list, no button with the setting off, the long range buttons only with history on and the
+fall back to 3h, a Month window read once per line with axes fitted to the lines only and
+the hourly re-read, ‹ › stepping and All with no period row, the device messages and busy,
+the outdoor line in the list, on the temperature axis and read for Month).
 
 ## Value axis (`axis_enabled`)
 

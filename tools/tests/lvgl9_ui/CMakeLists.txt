@@ -15,6 +15,7 @@ add_executable(aura_ui_check ui_check.cpp ${fonts} ${images}
     "${AURA_ROOT}/src/ui/screens.c" "${AURA_ROOT}/src/ui/styles.c"
     "${AURA_ROOT}/src/ui/images.c"
     "${AURA_ROOT}/src/ui/ChartPlot.cpp" "${AURA_ROOT}/src/ui/ChartBand.cpp"
+    "${AURA_ROOT}/src/ui/MultiChartAxis.cpp"
     "${AURA_ROOT}/src/ui/VersionLabelLayout.cpp"
     "${AURA_ROOT}/src/ui/ChartFullScreen.cpp" "${AURA_ROOT}/src/ui/ChartFullScreenView.cpp"
     "${AURA_ROOT}/src/ui/ChartHeaderTitle.cpp" "${AURA_ROOT}/src/ui/ChartHeaderView.cpp"
