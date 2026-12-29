@@ -137,7 +137,7 @@ void test_outdoor_feed_copies_only_a_good_check() {
     uint32_t last = 0;
     TEST_ASSERT_EQUAL(ChartsHistory::metricBit(OUT), OutdoorFeed::freshBit(snap, last));
     TEST_ASSERT_EQUAL(0, OutdoorFeed::freshBit(snap, last)); // same reading again is not fresh
-    snap.status = WeatherApi::Status::NoNetwork; snap.seq = 2; OutdoorFeed::apply(snap, d);
+    snap.status = WeatherApi::Status::NoWifi; snap.seq = 2; OutdoorFeed::apply(snap, d);
     TEST_ASSERT_FALSE(d.outdoor_temp_valid); TEST_ASSERT_EQUAL(ChartsHistory::OUTDOOR_SOURCE_NONE, d.outdoor_temp_source);
     TEST_ASSERT_EQUAL(0, OutdoorFeed::freshBit(snap, last));
 }

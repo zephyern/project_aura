@@ -23,14 +23,19 @@ int g_status = 200;
 const char *g_body = kGood;
 int g_calls = 0;
 
-bool fakeGet(const char *, int &http_status, char *body, size_t cap, size_t &len, bool &truncated) {
+WeatherApi::Status g_transport = WeatherApi::Status::Ok;
+const char *g_detail = "";
+
+WeatherApi::Status fakeGet(const char *, int &http_status, char *body, size_t cap, size_t &len, bool &truncated,
+                           WeatherApi::Detail &detail) {
     ++g_calls;
     http_status = g_status;
     len = std::min(strlen(g_body), cap - 1);
     memcpy(body, g_body, len);
     body[len] = '\0';
     truncated = false;
-    return true;
+    snprintf(detail.text, sizeof(detail.text), "%s", g_detail);
+    return g_transport;
 }
 
 struct Harness {
@@ -48,6 +53,8 @@ struct Harness {
         g_status = 200;
         g_body = kGood;
         g_calls = 0;
+        g_transport = WeatherApi::Status::Ok;
+        g_detail = "";
     }
     void post(const char *body, void (*fn)(WebHandlerContext &, bool, const char *)) {
         request.args["plain"] = body;
@@ -134,6 +141,40 @@ void test_geocode_needs_a_key_then_lists_matches() {
     TEST_ASSERT_EQUAL(400, h.request.response_status);
 }
 
+void test_failed_check_names_its_reason() {
+    Harness h;
+    h.post("{\"enabled\":true,\"api_key\":\"abc123\",\"location\":{\"lat\":1,\"lon\":2,\"label\":\"X\"}}",
+           WebWeatherHandlers::handleSettingsPost);
+    TEST_ASSERT_EQUAL(200, h.request.response_status);
+    g_transport = WeatherApi::Status::TlsFailed;
+    g_detail = "connect ESP_ERR_HTTP_CONNECT; tls ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED -0x008D";
+    TEST_ASSERT_TRUE(h.weather.due(0));
+    h.weather.check(0, 0, false, true);
+    WebWeatherHandlers::handleSettingsGet(h.context);
+    ArduinoJson::JsonDocument doc = h.request.json();
+    TEST_ASSERT_EQUAL_STRING("tls_failed", doc["status"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING("Secure connection (TLS) failed", doc["status_text"].as<const char *>());
+    TEST_ASSERT_EQUAL_STRING(g_detail, doc["detail"].as<const char *>());
+
+    g_transport = WeatherApi::Status::DnsFailed;
+    g_detail = "connect ESP_ERR_HTTP_CONNECT; tls ESP_ERR_ESP_TLS_CANNOT_RESOLVE_HOSTNAME";
+    h.post("{\"kind\":\"city\",\"query\":\"Denver\",\"country\":\"US\"}", WebWeatherHandlers::handleGeocode);
+    TEST_ASSERT_EQUAL(502, h.request.response_status);
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(h.request.response.c_str(), "Weather server name not found (DNS)"),
+                                 h.request.response.c_str());
+    TEST_ASSERT_NOT_NULL_MESSAGE(strstr(h.request.response.c_str(), "CANNOT_RESOLVE_HOSTNAME"),
+                                 h.request.response.c_str());
+
+    // A good check drops the reason from the answer.
+    g_transport = WeatherApi::Status::Ok;
+    TEST_ASSERT_TRUE(h.weather.due(300000));
+    h.weather.check(300000, 0, false, true);
+    WebWeatherHandlers::handleSettingsGet(h.context);
+    doc = h.request.json();
+    TEST_ASSERT_EQUAL_STRING("ok", doc["status"].as<const char *>());
+    TEST_ASSERT_TRUE(doc["detail"].isNull());
+}
+
 void test_ota_busy_blocks_writes() {
     Harness h;
     h.request.args["plain"] = "{\"enabled\":true}";
@@ -148,6 +189,7 @@ int main(int, char **) {
     RUN_TEST(test_save_key_and_place_never_echoes_the_key);
     RUN_TEST(test_settings_post_is_strict);
     RUN_TEST(test_geocode_needs_a_key_then_lists_matches);
+    RUN_TEST(test_failed_check_names_its_reason);
     RUN_TEST(test_ota_busy_blocks_writes);
     return UNITY_END();
 }

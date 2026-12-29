@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <initializer_list>
 #include <unity.h>
 
 #include "modules/WeatherApi.h"
@@ -50,12 +51,27 @@ void test_current_weather_errors_are_typed() {
 }
 
 void test_http_classification() {
-    TEST_ASSERT_EQUAL(Status::NoNetwork, WeatherApi::classifyHttp(false, 0));
-    TEST_ASSERT_EQUAL(Status::Ok, WeatherApi::classifyHttp(true, 200));
-    TEST_ASSERT_EQUAL(Status::KeyRejected, WeatherApi::classifyHttp(true, 401));
-    TEST_ASSERT_EQUAL(Status::ServiceError, WeatherApi::classifyHttp(true, 429));
-    TEST_ASSERT_EQUAL(Status::ServiceError, WeatherApi::classifyHttp(true, 500));
-    TEST_ASSERT_EQUAL(Status::ServiceError, WeatherApi::classifyHttp(true, 404));
+    TEST_ASSERT_EQUAL(Status::Ok, WeatherApi::classifyHttp(Status::Ok, 200));
+    TEST_ASSERT_EQUAL(Status::KeyRejected, WeatherApi::classifyHttp(Status::Ok, 401));
+    TEST_ASSERT_EQUAL(Status::ServiceError, WeatherApi::classifyHttp(Status::Ok, 429));
+    TEST_ASSERT_EQUAL(Status::ServiceError, WeatherApi::classifyHttp(Status::Ok, 500));
+    TEST_ASSERT_EQUAL(Status::ServiceError, WeatherApi::classifyHttp(Status::Ok, 404));
+}
+
+void test_transport_failures_pass_through_unchanged() {
+    // A transport failure is never reported as a generic "no network": the
+    // request's own reason comes back, whatever HTTP status was seen first.
+    for (Status s : {Status::DnsFailed, Status::ConnectFailed, Status::Timeout, Status::TlsFailed, Status::NoMemory,
+                     Status::ConnectionLost}) {
+        TEST_ASSERT_TRUE(WeatherApi::isTransportFailure(s));
+        TEST_ASSERT_EQUAL(s, WeatherApi::classifyHttp(s, 0));
+        TEST_ASSERT_EQUAL(s, WeatherApi::classifyHttp(s, 200));
+    }
+    TEST_ASSERT_TRUE(WeatherApi::isTransportFailure(Status::NoWifi));
+    for (Status s : {Status::Ok, Status::Off, Status::NotSetUp, Status::Waiting, Status::KeyRejected,
+                     Status::ServiceError, Status::BadJson, Status::MissingField}) {
+        TEST_ASSERT_FALSE(WeatherApi::isTransportFailure(s));
+    }
 }
 
 void test_direct_geocode_lists_up_to_five_matches_with_labels() {
@@ -169,7 +185,13 @@ void test_next_slot_is_strictly_after_now_on_five_minute_marks() {
 
 void test_status_names_are_stable() {
     TEST_ASSERT_EQUAL_STRING("key_rejected", WeatherApi::statusName(Status::KeyRejected));
-    TEST_ASSERT_EQUAL_STRING("no_network", WeatherApi::statusName(Status::NoNetwork));
+    TEST_ASSERT_EQUAL_STRING("no_wifi", WeatherApi::statusName(Status::NoWifi));
+    TEST_ASSERT_EQUAL_STRING("dns_failed", WeatherApi::statusName(Status::DnsFailed));
+    TEST_ASSERT_EQUAL_STRING("connect_failed", WeatherApi::statusName(Status::ConnectFailed));
+    TEST_ASSERT_EQUAL_STRING("timeout", WeatherApi::statusName(Status::Timeout));
+    TEST_ASSERT_EQUAL_STRING("tls_failed", WeatherApi::statusName(Status::TlsFailed));
+    TEST_ASSERT_EQUAL_STRING("no_memory", WeatherApi::statusName(Status::NoMemory));
+    TEST_ASSERT_EQUAL_STRING("connection_lost", WeatherApi::statusName(Status::ConnectionLost));
     TEST_ASSERT_EQUAL_STRING("not_set_up", WeatherApi::statusName(Status::NotSetUp));
 }
 
@@ -179,6 +201,7 @@ int main(int, char **) {
     RUN_TEST(test_negative_and_integer_temperatures_parse);
     RUN_TEST(test_current_weather_errors_are_typed);
     RUN_TEST(test_http_classification);
+    RUN_TEST(test_transport_failures_pass_through_unchanged);
     RUN_TEST(test_direct_geocode_lists_up_to_five_matches_with_labels);
     RUN_TEST(test_direct_geocode_empty_array_is_ok_with_no_matches);
     RUN_TEST(test_direct_geocode_caps_at_five);

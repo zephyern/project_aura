@@ -40,13 +40,41 @@ The lookup uses OpenWeatherMap geocoding (`geo/1.0/direct` with `limit=5`, or
 There is no grace period: a failed check shows its reason at once and the old
 value is dropped.
 
-| What happened | Shown as |
-|---|---|
-| Wi-Fi not connected, or no answer (DNS, TLS, timeout) | No internet |
-| HTTP 401 | Bad API key |
-| Any other HTTP error (including 429) | Weather service error |
-| Answer is not JSON, is cut off, or lacks `main.temp` / `dt` | Weather service error |
-| Turned on without a key or a place | Set up on web page |
+| What happened | Status (`status`) | Web page | Device card |
+|---|---|---|---|
+| Wi-Fi not connected (no request is made) | `no_wifi` | No Wi-Fi connection | No internet |
+| The server name did not resolve | `dns_failed` | Weather server name not found (DNS) | Weather service error |
+| No TCP connection (or no free socket) | `connect_failed` | Can't connect to the weather server | Weather service error |
+| The connection or TLS handshake took too long | `timeout` | Weather server timed out | Weather service error |
+| TLS handshake or certificate check failed | `tls_failed` | Secure connection (TLS) failed | Weather service error |
+| The device ran out of memory for the request | `no_memory` | Out of memory for the request | Weather service error |
+| Connected, then the connection broke before a full answer | `connection_lost` | Connection to the weather server dropped | Weather service error |
+| HTTP 401 | `key_rejected` | Bad API key | Bad API key |
+| Any other HTTP error (including 429) | `service_error` | Weather service error | Weather service error |
+| Answer is not JSON, is cut off, or lacks `main.temp` / `dt` | `bad_json` / `missing_field` | Weather service error | Weather service error |
+| Turned on without a key or a place | `not_set_up` | Not set up | Set up on web page |
+
+A request that got no HTTP answer keeps its own reason in words (`detail` in
+`GET /api/weather/settings`, shown after the status on the web page, and in the
+log line `weather check failed: <status> (clock set|not set; <detail>)`): the
+step that failed (`connect`, `headers` or `body`), the ESP-IDF error name,
+esp-tls's last error with the mbedTLS code and certificate-verify flags, the
+socket errno, and the free and largest-free-block internal RAM at that moment
+(`int RAM <free>/<largest>`; TLS buffers come from internal RAM,
+`CONFIG_MBEDTLS_INTERNAL_MEM_ALLOC`). For example:
+
+```
+weather check failed: no_memory (clock set; connect ESP_ERR_HTTP_CONNECT; tls ESP_ERR_MBEDTLS_SSL_HANDSHAKE_FAILED -0x008D flags 0x0; errno 0; int RAM 38120/22528)
+```
+
+`-0x008D` is mbedTLS 4's out-of-memory code (`PSA_ERROR_INSUFFICIENT_MEMORY`),
+which is reported as `no_memory`. The clock state is in the line because the
+certificate's dates are not checked (`CONFIG_MBEDTLS_HAVE_TIME_DATE` is off),
+so an unset clock does not fail TLS; the line shows it so that is never guessed.
+The device card has room for one short translated line, so every failure with
+Wi-Fi up shows **Weather service error** there; the web page and the log carry
+the exact reason. A place lookup that fails the same way answers 502 with the
+web text and the detail in brackets.
 
 ## On the screen
 
@@ -139,7 +167,7 @@ thermometer added later never mixes silently with weather-service readings.
 
 | Route | Body | Notes |
 |---|---|---|
-| `GET /api/weather/settings` | — | `enabled`, `key_saved`, `location_set`, `place_label`/`lat`/`lon` when set, `status`, `status_text`, `temp_c`/`dt` when the last check worked. Never the key. |
+| `GET /api/weather/settings` | — | `enabled`, `key_saved`, `location_set`, `place_label`/`lat`/`lon` when set, `status`, `status_text`, `detail` when the last check failed with a reason in words, `temp_c`/`dt` when the last check worked. Never the key. |
 | `POST /api/weather/settings` | `{"enabled": bool, "api_key"?: str, "location"?: {"lat", "lon", "label"}}` | `enabled` is required. Unknown fields are refused by name. One save: if it fails, nothing changes. |
 | `POST /api/weather/geocode` | `{"kind": "city" \| "zip", "query": str, "country": str}` | All fields required. Needs a saved key (409 otherwise). Returns up to five `matches`. |
 

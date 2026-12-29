@@ -32,9 +32,14 @@ void test_waiting_shows_dashes_not_a_message() {
 
 void test_every_failure_shows_its_reason_and_no_value() {
     const struct { S status; Message message; } cases[] = {
-        {S::NotSetUp, Message::SetUp},      {S::NoNetwork, Message::NoInternet},
+        {S::NotSetUp, Message::SetUp},      {S::NoWifi, Message::NoInternet},
         {S::KeyRejected, Message::BadKey},  {S::ServiceError, Message::Service},
         {S::BadJson, Message::Service},     {S::MissingField, Message::Service},
+        // Wi-Fi up but the request failed: the card says the service could not
+        // be used; the exact reason is on the web page and in the log.
+        {S::DnsFailed, Message::Service},   {S::ConnectFailed, Message::Service},
+        {S::Timeout, Message::Service},     {S::TlsFailed, Message::Service},
+        {S::NoMemory, Message::Service},    {S::ConnectionLost, Message::Service},
     };
     for (const auto &c : cases) {
         const auto s = UiOutdoorTemp::resolve(c.status);
@@ -64,7 +69,8 @@ void test_dot_is_neutral_before_any_reading() {
 
 void test_dot_is_red_for_every_failure() {
     using S = WeatherApi::Status;
-    for (S s : {S::NotSetUp, S::NoNetwork, S::KeyRejected, S::ServiceError, S::BadJson, S::MissingField}) {
+    for (S s : {S::NotSetUp, S::NoWifi, S::DnsFailed, S::ConnectFailed, S::Timeout, S::TlsFailed,
+                S::NoMemory, S::ConnectionLost, S::KeyRejected, S::ServiceError, S::BadJson, S::MissingField}) {
         // Even with a recent measurement time from an earlier good check.
         TEST_ASSERT_EQUAL(static_cast<int>(UiOutdoorTemp::Dot::Failed),
                           static_cast<int>(UiOutdoorTemp::dot(s, 1000000, 1000060, true)));

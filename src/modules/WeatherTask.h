@@ -11,7 +11,8 @@
 namespace WeatherTask {
 
 // Fetches `url` over HTTPS. See WeatherManager::HttpGet.
-bool httpGet(const char *url, int &http_status, char *body, size_t cap, size_t &len, bool &truncated);
+WeatherApi::Status httpGet(const char *url, int &http_status, char *body, size_t cap, size_t &len, bool &truncated,
+                           WeatherApi::Detail &detail);
 
 // Creates the task and attaches httpGet to `manager`. False when the task
 // could not be created (logged); weather checks then never run.

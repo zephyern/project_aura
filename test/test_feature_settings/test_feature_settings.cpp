@@ -38,14 +38,15 @@ using FeatureSettings::Switch;
 constexpr Switch kAll[] = {Switch::HistoryLog, Switch::CardFullStop,    Switch::ChartBand, Switch::ChartAxis,
                            Switch::ChartFullScreen, Switch::ChartDerived, Switch::Weather};
 
-bool fakeGet(const char *, int &http_status, char *body, size_t cap, size_t &len, bool &truncated) {
+WeatherApi::Status fakeGet(const char *, int &http_status, char *body, size_t cap, size_t &len, bool &truncated,
+                           WeatherApi::Detail &) {
     const char *reply = "{\"main\":{\"temp\":7.5},\"dt\":1794380400}";
     http_status = 200;
     len = strlen(reply) < cap ? strlen(reply) : cap - 1;
     memcpy(body, reply, len);
     body[len] = '\0';
     truncated = false;
-    return true;
+    return WeatherApi::Status::Ok;
 }
 
 constexpr const char *kChartsOff =

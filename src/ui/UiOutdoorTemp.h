@@ -19,7 +19,7 @@ namespace UiOutdoorTemp {
 enum class Message : uint8_t {
     None,       // show the value (or "---" while waiting)
     SetUp,      // "Set up on web page"
-    NoInternet, // "No internet"
+    NoInternet, // "No internet" (Wi-Fi not connected)
     BadKey,     // "Bad API key"
     Service,    // "Weather service error"
 };
@@ -40,8 +40,17 @@ inline State resolve(WeatherApi::Status status) {
         case S::Ok: s.show_value = true; break;
         case S::Waiting: s.show_value = true; s.waiting = true; break;
         case S::NotSetUp: s.message = Message::SetUp; break;
-        case S::NoNetwork: s.message = Message::NoInternet; break;
+        case S::NoWifi: s.message = Message::NoInternet; break;
         case S::KeyRejected: s.message = Message::BadKey; break;
+        // Wi-Fi is up but the request failed. The card's short text says the
+        // service could not be used; the exact reason is on the web page and
+        // in the log (docs/WEATHER.md, "When a check fails").
+        case S::DnsFailed:
+        case S::ConnectFailed:
+        case S::Timeout:
+        case S::TlsFailed:
+        case S::NoMemory:
+        case S::ConnectionLost:
         case S::ServiceError:
         case S::BadJson:
         case S::MissingField: s.message = Message::Service; break;
@@ -70,7 +79,13 @@ inline Dot dot(WeatherApi::Status status, time_t measured, time_t now, bool time
         case S::Waiting: return Dot::Neutral;
         case S::Ok: break;
         case S::NotSetUp:
-        case S::NoNetwork:
+        case S::NoWifi:
+        case S::DnsFailed:
+        case S::ConnectFailed:
+        case S::Timeout:
+        case S::TlsFailed:
+        case S::NoMemory:
+        case S::ConnectionLost:
         case S::KeyRejected:
         case S::ServiceError:
         case S::BadJson:

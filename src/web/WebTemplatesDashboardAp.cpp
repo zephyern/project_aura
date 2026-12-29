@@ -2951,6 +2951,8 @@ function weatherStateText(settings) {
   parts.push(settings.location_set ? 'Place: ' + settings.place_label + '.' : 'No place picked.');
   let status = 'Status: ' + settings.status_text;
   if (settings.status === 'ok' && isNum(settings.temp_c)) status += ' (' + settings.temp_c.toFixed(1) + ' \u00b0C)';
+  // Why the last check failed, in the device's words (error names, codes, free memory).
+  if (settings.detail) status += ' (' + settings.detail + ')';
   parts.push(status + '.');
   return parts.join(' ');
 }

@@ -50,7 +50,13 @@ const char *statusName(Status status) {
         case Status::Off: return "off";
         case Status::NotSetUp: return "not_set_up";
         case Status::Waiting: return "waiting";
-        case Status::NoNetwork: return "no_network";
+        case Status::NoWifi: return "no_wifi";
+        case Status::DnsFailed: return "dns_failed";
+        case Status::ConnectFailed: return "connect_failed";
+        case Status::Timeout: return "timeout";
+        case Status::TlsFailed: return "tls_failed";
+        case Status::NoMemory: return "no_memory";
+        case Status::ConnectionLost: return "connection_lost";
         case Status::KeyRejected: return "key_rejected";
         case Status::ServiceError: return "service_error";
         case Status::BadJson: return "bad_json";
@@ -59,8 +65,29 @@ const char *statusName(Status status) {
     return "unknown";
 }
 
-Status classifyHttp(bool transport_ok, int http_status) {
-    if (!transport_ok) return Status::NoNetwork;
+bool isTransportFailure(Status status) {
+    switch (status) {
+        case Status::NoWifi:
+        case Status::DnsFailed:
+        case Status::ConnectFailed:
+        case Status::Timeout:
+        case Status::TlsFailed:
+        case Status::NoMemory:
+        case Status::ConnectionLost: return true;
+        case Status::Ok:
+        case Status::Off:
+        case Status::NotSetUp:
+        case Status::Waiting:
+        case Status::KeyRejected:
+        case Status::ServiceError:
+        case Status::BadJson:
+        case Status::MissingField: return false;
+    }
+    return false;
+}
+
+Status classifyHttp(Status transport, int http_status) {
+    if (transport != Status::Ok) return transport;
     if (http_status == 200) return Status::Ok;
     if (http_status == 401) return Status::KeyRejected;
     return Status::ServiceError;
