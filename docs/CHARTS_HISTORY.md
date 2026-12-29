@@ -57,6 +57,36 @@ chart/text button, no chart, nothing moved.
   `src/ui/DerivedChart.{h,cpp}`.
 - **Not on the multi-sensor chart**: the four stay out of its picker.
 
+### The humidity row
+
+The RH chart panel (RH, AH, MR and DP pages) shares its range-button row with the page's
+pair of page buttons: AH | RH on the RH and AH pages, MR | DP on the MR and DP pages (which
+otherwise stack them down the right side). The generated places put that pair at x 608-780,
+where All (629-725) and the full-screen arrow (737-780) also go, so with long-term history
+or the arrow on the buttons covered each other. With the chart on, the row is laid out by
+`RangeRow::place` (`src/ui/RangeRow.{h,cpp}`) and applied by `RangeRowView`
+(`src/ui/RangeRowView.{h,cpp}`, from `UiController::sync_humidity_range_row`):
+
+- The arrow's room at the right end when the full-screen switch is on, then the pair, then
+  the range buttons from the left, 12 px between the groups.
+- The pair keeps its generated size (74 px, 24 apart) when the range buttons still fit at
+  their generated places: history off, with or without the arrow, nothing but the pair
+  moves (and only with the arrow, to its left). With history on, the pair narrows to 60 px,
+  10 apart, and the six range buttons share the rest evenly, 8 px apart: 96 px wide
+  without the arrow, 87 px with it.
+- A range label wider than its button's inside (2 px clear of each border) is drawn in the
+  14 px font of the language. Today that is only Finnish "Kuukausi" in the 87 px case.
+- With the chart off, and on the text pages, every button is back at its generated place.
+  In full screen the row keeps the places it had (its buttons are hidden). A rebuilt
+  sensor screen reads the generated places again.
+
+The sizes and gaps are our picks. The render check (`tools/tests/lvgl9_ui`, screens 41 to
+43, and `check_humidity_rows`) lays out all four pages with history off and on and the arrow
+off and on in all 11 languages, and fails if any two of the range buttons, the pair and the
+arrow overlap, any of them leaves the chart's width or reaches the chart, or a range label
+leaves its button; it also checks that the generated places do collide. Host tests:
+`test/test_range_row`. Not verified on hardware.
+
 Host tests: `test/test_derived_metrics` (formulas against published values, gaps, AQI
 against the engine), `test/test_derived_chart` (switch off means no chart, draw-time
 points, zones), `test/test_feature_settings`, `test/test_web_charts_settings_api_utils`.

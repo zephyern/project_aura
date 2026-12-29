@@ -21,6 +21,7 @@
 #include "core/Logger.h"
 #include "ui/DerivedChart.h"
 #include "ui/UiControllerGraphsShared.h"
+#include "ui/UiLocalization.h"
 #include "ui/UiText.h"
 #include "ui/ui.h"
 
@@ -83,7 +84,7 @@ void UiController::sync_humidity_chart_host(bool graph_mode) {
         lv_obj_get_parent(objects.rh_info_graph) != host) {
         lv_obj_set_parent(objects.rh_info_graph, host);
     }
-    sync_mr_dp_pair_layout(derived && graph_mode && (info_sensor == INFO_MR || info_sensor == INFO_DP));
+    sync_humidity_range_row(graph_mode && humidity_chart_sensor(info_sensor));
     // The derived page's band text gives way to the chart, as RH's does.
     const bool text_shown = !(derived && graph_mode);
     switch (info_sensor) {
@@ -110,40 +111,42 @@ void UiController::sync_humidity_chart_host(bool graph_mode) {
     }
 }
 
-void UiController::sync_mr_dp_pair_layout(bool chart_row) {
+void UiController::sync_humidity_range_row(bool chart_row) {
     // Not built yet (a main-screen card picked the sensor first): the build
     // runs restore_sensor_info_selection again, which comes back here.
     if (!objects.page_sensors_info) return;
-    if (chart_row == mr_dp_pair_moved_) {
+    RangeRowView::Row row;
+    row.chart = objects.chart_rh_info;
+    lv_obj_t *const ranges[RangeRow::kMaxRangeButtons] = {
+        objects.btn_rh_range_1h, objects.btn_rh_range_3h, objects.btn_rh_range_24h,
+        objects.btn_rh_range_month, objects.btn_rh_range_year, objects.btn_rh_range_all};
+    for (size_t i = 0; i < RangeRow::kMaxRangeButtons; ++i) {
+        row.ranges[i] = ranges[i];
+        row.labels[i] = RangeRowView::labelOf(ranges[i]);
+    }
+    row.pairs[0][0] = objects.btn_ah_info;
+    row.pairs[0][1] = objects.btn_rh_info;
+    row.pairs[1][0] = objects.btn_mr_info;
+    row.pairs[1][1] = objects.btn_dp_info;
+    if (!RangeRowView::capture(row, humidity_row_saved_)) {
+        LOGE(kTag, "humidity row buttons missing; range and pair buttons left in place");
         return;
     }
-    lv_obj_t *const pair[2] = {objects.btn_mr_info, objects.btn_dp_info};
-    // Where the RH/AH page keeps its pair, left to right: AH, RH.
-    lv_obj_t *const places[2] = {objects.btn_ah_info, objects.btn_rh_info};
-    if (!pair[0] || !pair[1] || !places[0] || !places[1]) {
-        LOGE(kTag, "humidity pair buttons missing; MR/DP buttons left in place");
+    const RangeRowView::Fonts fonts{UiLocalization::bodyFont18(ui_language), UiLocalization::bodyFont14(ui_language)};
+    if (!chart_row) {
+        RangeRowView::restore(row, humidity_row_saved_, fonts);
         return;
     }
-    if (chart_row) {
-        for (int i = 0; i < 2; ++i) {
-            PairPlace &saved = mr_dp_pair_saved_[i];
-            saved.x = lv_obj_get_style_x(pair[i], LV_PART_MAIN);
-            saved.y = lv_obj_get_style_y(pair[i], LV_PART_MAIN);
-            saved.width = lv_obj_get_style_width(pair[i], LV_PART_MAIN);
-            saved.height = lv_obj_get_style_height(pair[i], LV_PART_MAIN);
-            lv_obj_set_pos(pair[i], lv_obj_get_style_x(places[i], LV_PART_MAIN),
-                           lv_obj_get_style_y(places[i], LV_PART_MAIN));
-            lv_obj_set_size(pair[i], lv_obj_get_style_width(places[i], LV_PART_MAIN),
-                            lv_obj_get_style_height(places[i], LV_PART_MAIN));
-        }
-    } else {
-        for (int i = 0; i < 2; ++i) {
-            const PairPlace &saved = mr_dp_pair_saved_[i];
-            lv_obj_set_pos(pair[i], saved.x, saved.y);
-            lv_obj_set_size(pair[i], saved.width, saved.height);
-        }
+    // Full screen: the chart is resized and the range buttons hidden, so the
+    // row keeps the places it had; leaving puts the chart back first.
+    if (chart_full_saved_.panel) return;
+    // Month, Year and All show with long-term history (sync_long_range_buttons).
+    const size_t shown = long_ranges_enabled() ? RangeRow::kMaxRangeButtons : 3U;
+    const RangeRowView::Pair pair = (info_sensor == INFO_MR || info_sensor == INFO_DP) ? RangeRowView::Pair::MrDp
+                                                                                       : RangeRowView::Pair::RhAh;
+    if (!RangeRowView::apply(row, humidity_row_saved_, shown, pair, chart_fullscreen_enabled(), fonts)) {
+        LOGE(kTag, "humidity row does not fit; range and pair buttons left in place");
     }
-    mr_dp_pair_moved_ = chart_row;
 }
 
 void UiController::set_aqi_info_mode(bool graph_mode) {
