@@ -179,4 +179,46 @@ Status load(Range range, const LongHistory &history, LongHistory::ChartCaller ca
     return Status::Ready;
 }
 
+Status loadLines(Range range, const LongHistory &history, LongHistory::ChartCaller caller,
+                 const LongChartSeries::Layout &layout, const Metric *metrics, size_t count, Lines &out) {
+    const Spec &spec = specOf(range);
+    out.lines.clear();
+    if (!metrics || count == 0) {
+        LOGE(kTag, "%s lines asked for no metric", spec.name);
+        return Status::Unreadable;
+    }
+    const LongChartSeries::Grid grid{layout.start, layout.line_slot_seconds,
+                                     LongChartSeries::slotsCovering(layout.start, layout.end,
+                                                                    layout.line_slot_seconds)};
+    std::vector<LongChartSeries::Builder> builders(count);
+    std::vector<int> ids(count);
+    for (size_t i = 0; i < count; ++i) {
+        ids[i] = metrics[i].id;
+        if (!builders[i].reset(grid, metrics[i].check_source, metrics[i].source)) {
+            LOGE(kTag, "empty grid for %s lines from %lu", spec.name, static_cast<unsigned long>(layout.start));
+            return Status::Unreadable;
+        }
+    }
+    LongChartSeries::MultiFeed feed{builders.data(), ids.data(), count, 0};
+    switch (spec.read(history, caller, layout, &LongChartSeries::feedRecords, &feed)) {
+        case LongHistory::ChartRead::Read:
+            break;
+        case LongHistory::ChartRead::Off:
+            return Status::HistoryOff;
+        case LongHistory::ChartRead::NoCard:
+            return Status::NoCard;
+        case LongHistory::ChartRead::Busy:
+            return Status::Busy;
+        case LongHistory::ChartRead::Failed:
+            return Status::Unreadable;
+    }
+    if (feed.refused > 0) {
+        LOGE(kTag, "%s lines left out %u invalid records", spec.name, static_cast<unsigned>(feed.refused));
+    }
+    out.lines.resize(count);
+    for (size_t i = 0; i < count; ++i) builders[i].samples(out.lines[i]);
+    out.grid = grid;
+    return Status::Ready;
+}
+
 } // namespace LongChartLoad

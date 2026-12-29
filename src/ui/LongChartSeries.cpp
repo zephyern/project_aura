@@ -53,6 +53,15 @@ AddResult Builder::add(uint32_t start, uint32_t end, const HistoryAggregate &agg
 
 void Builder::samples(std::vector<ChartPlot::Sample> &out) const {
     out.assign(slots_.size(), ChartPlot::Sample{});
+    fillSamples(out.data());
+}
+
+void Builder::samples(PsramAlloc::Vector<ChartPlot::Sample> &out) const {
+    out.assign(slots_.size(), ChartPlot::Sample{});
+    fillSamples(out.data());
+}
+
+void Builder::fillSamples(ChartPlot::Sample *out) const {
     for (size_t i = 0; i < slots_.size(); ++i) {
         const HistoryAggregate &a = slots_[i];
         if (a.empty()) continue;
@@ -66,7 +75,7 @@ void Builder::samples(std::vector<ChartPlot::Sample> &out) const {
 }
 
 void Builder::spans(std::vector<Span> &out) const {
-    out = spans_;
+    out.assign(spans_.begin(), spans_.end());
 }
 
 void plotStepBand(const ChartPlot::Sample *samples, const Span *spans, size_t count,
@@ -115,6 +124,13 @@ void feedRecord(const QuarterHourRow::SpanRow &row, void *context) {
     Builder *builders[] = {feed.line, feed.band};
     for (Builder *builder : builders) {
         if (builder && refused(builder->add(row.start_epoch, row.end_epoch, aggregate))) ++feed.refused;
+    }
+}
+
+void feedRecords(const QuarterHourRow::SpanRow &row, void *context) {
+    MultiFeed &feed = *static_cast<MultiFeed *>(context);
+    for (size_t i = 0; i < feed.count; ++i) {
+        if (refused(feed.lines[i].add(row.start_epoch, row.end_epoch, row.metrics[feed.metrics[i]]))) ++feed.refused;
     }
 }
 

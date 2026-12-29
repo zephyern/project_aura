@@ -80,4 +80,16 @@ bool layout(Range range, int32_t period, uint32_t first, time_t now, LongChartSe
 Status load(Range range, const LongHistory &history, LongHistory::ChartCaller caller,
             const LongChartSeries::Layout &layout, const Metric &metric, Chart &out);
 
+// Several lines at once and no band (the multi-sensor chart,
+// docs/CHARTS_HISTORY.md): one read of the range's line files feeds a line
+// builder per metric, so N lines cost one pass over the card, not N.
+// lines[i] is metrics[i], one sample per slot of `grid`, held in PSRAM.
+struct Lines {
+    LongChartSeries::Grid grid{};
+    std::vector<PsramAlloc::Vector<ChartPlot::Sample>> lines;
+};
+// Unreadable (logged) for no metrics or an empty grid; otherwise as load().
+Status loadLines(Range range, const LongHistory &history, LongHistory::ChartCaller caller,
+                 const LongChartSeries::Layout &layout, const Metric *metrics, size_t count, Lines &out);
+
 } // namespace LongChartLoad

@@ -8,6 +8,8 @@
 
 #include <vector>
 
+#include "core/PsramAlloc.h"
+
 #include "modules/HistoryAggregate.h"
 #include "modules/QuarterHourRow.h"
 #include "ui/ChartPlot.h"
@@ -78,6 +80,7 @@ public:
     const Grid &grid() const { return grid_; }
     // One sample per slot in storage units (has_range always true).
     void samples(std::vector<ChartPlot::Sample> &out) const;
+    void samples(PsramAlloc::Vector<ChartPlot::Sample> &out) const;
     // One span per slot, in the order of samples().
     void spans(std::vector<Span> &out) const;
 
@@ -85,8 +88,10 @@ private:
     Grid grid_{};
     bool check_source_ = false;
     uint8_t source_ = 0;
-    std::vector<HistoryAggregate> slots_;
-    std::vector<Span> spans_;
+    // In PSRAM: a Year grid is 365 slots of both (docs/MEMORY.md).
+    PsramAlloc::Vector<HistoryAggregate> slots_;
+    PsramAlloc::Vector<Span> spans_;
+    void fillSamples(ChartPlot::Sample *out) const;
 };
 
 // The Month band, drawn in day-wide steps: every slot with a range becomes two
@@ -113,5 +118,16 @@ struct Feed {
     uint32_t refused = 0;   // records a builder refused as invalid
 };
 void feedRecord(const QuarterHourRow::SpanRow &row, void *feed);
+
+// The same for several metrics at once, one line builder each (the
+// multi-sensor chart, LongChartLoad::loadLines): lines[i] gets metrics[i],
+// so one read of the files draws every line.
+struct MultiFeed {
+    Builder *lines = nullptr;
+    const int *metrics = nullptr; // ChartsHistory metric ids, `count` of them
+    size_t count = 0;
+    uint32_t refused = 0;
+};
+void feedRecords(const QuarterHourRow::SpanRow &row, void *feed);
 
 } // namespace LongChartSeries

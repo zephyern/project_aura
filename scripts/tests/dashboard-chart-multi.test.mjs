@@ -5,10 +5,12 @@ import vm from 'node:vm';
 
 // The multi-sensor chart on the Charts tab (docs/CHARTS_HISTORY.md): a
 // Compare button on each chart only while the device's charts.multi_enabled
-// setting is on, one chart of the chosen lines over 1h/3h/24h with one unit per
-// Y axis (two at most), a third unit refused with the device's message, legend
-// chips that hide a line without dropping it, and the same round axes as the
-// device (MultiChartAxis::fit).
+// setting is on, one chart of the chosen lines over 1h/3h/24h (and Month, Year
+// and All from /api/charts/long while long-term history is on) with one unit
+// per Y axis (two at most), a third unit refused with the device's message,
+// legend chips that hide a line without dropping it, the outdoor temperature
+// as a line while weather is on, and the same round axes as the device
+// (MultiChartAxis::fit).
 const root = new URL('../../', import.meta.url);
 const source = readFileSync(new URL('src/web/WebTemplatesDashboardAp.cpp', root), 'utf8');
 const script = source.match(/<script>\r?\n([\s\S]*?)<\/script>/)?.[1];
@@ -28,9 +30,15 @@ function constant(name) {
 }
 
 const code = [
-  ...['MULTI_RANGES', 'MULTI_DIVISIONS', 'MULTI_THIRD_UNIT', 'multiChart'].map(constant),
+  ...['MULTI_RANGES', 'MULTI_DIVISIONS', 'MULTI_THIRD_UNIT', 'multiChart', 'MONTH_SHORT', 'LONG_RANGES',
+    'OUTDOOR_TEMP_LINE'].map(constant),
+  'var chartPeriods = null; var chartWindow = null;',
   ...['multiChartEnabled', 'multiChartSensors', 'multiSensor', 'toggleMultiLine', 'multiGasUnit',
     'openMultiChart', 'multiChartOpen', 'leaveMultiChart', 'closeMultiChart', 'syncMultiChart',
+    'multiChartRanges', 'multiRangeLabel', 'selectMultiRange', 'multiPeriodShown', 'multiPeriodTitle',
+    'stepMultiPeriod', 'readMultiLongRows', 'multiLongRows',
+    'isLongRange', 'hasChartPeriods', 'windowDay', 'readLongChart', 'lineValueAt',
+    'formatMonthTime', 'formatYearDay', 'formatLifetimeDay',
     'multiNiceStep', 'multiAxisFit', 'readMultiRows', 'multiLinePath', 'renderMultiChart',
     'refreshMultiChart', 'splitSegments'].map(fn),
 ].join('\n');
@@ -47,14 +55,23 @@ const LAYOUTS = {
   ],
 };
 
-function harness({ values = { multi_enabled: true }, replies = {} } = {}) {
+function harness({ values = { multi_enabled: true }, replies = {}, longReplies = new Map(),
+                   longHistory = false, weather = false } = {}) {
   const grid = { innerHTML: '', querySelectorAll: () => [] };
   const buttons = {};
   const calls = [];
   const context = vm.createContext({
-    Math, Map, Set, Object, isFinite, Number, String,
+    Math, Map, Set, Object, isFinite, Number, String, Date,
     isNum: Number.isFinite, esc: String,
     deviceChartValues: values, chartsRefreshToken: 1,
+    deviceLongHistoryOn: longHistory, deviceWeatherOn: weather,
+    chartOutdoorOn: () => context.deviceWeatherOn === true,
+    fetch: async url => {
+      calls.push(['FETCH', url]);
+      const reply = longReplies.get(url);
+      if (!reply) return { ok: false, status: 404, json: async () => ({ success: false, error: 'No mock for ' + url }) };
+      return { ok: reply.http === undefined, status: reply.http || 200, json: async () => reply.body || reply };
+    },
     chartFullEnabled: () => false, leaveChartFull: () => {}, chartFull: { index: null, height: 140 }, 
     settings: { tempUnit: 'c' },
     gasUnit: 'ppm',
@@ -70,7 +87,10 @@ function harness({ values = { multi_enabled: true }, replies = {} } = {}) {
     document: {
       getElementById: id => {
         if (id === 'chartGrid') return grid;
-        return buttons[id] ||= { addEventListener: () => {} };
+        return buttons[id] ||= {
+          listeners: [], addEventListener(type, f) { this.listeners.push(f); },
+          click() { this.listeners.forEach(f => f()); },
+        };
       },
     },
   });
@@ -78,8 +98,23 @@ function harness({ values = { multi_enabled: true }, replies = {} } = {}) {
     ? { ...card, lines: card.lines.map(l => (l.key === 'optional_gas' ? { ...l, unit: context.gasUnit } : l)) }
     : card);
   vm.runInContext(code, context);
-  return { context, grid, calls };
+  return { context, grid, calls, buttons };
 }
+
+// Window 0 on Dec 28, 2026 is Nov 29 - Dec 28; -1 is Oct 30 - Nov 28.
+const MONTH_DAYS = { 0: [20261129, 20261228], '-1': [20261030, 20261128], '-2': [20260930, 20261029] };
+// Three three-hour slots; the band and the slots' min and max reach far past
+// the means, so an axis fitted to them would differ from one fitted to the lines.
+const longAnswer = (key, mean, period = 0, range = 'month') => ({
+  success: true, status: 'ok', range, metric: key, period, oldest: -2, latest: 0,
+  first_day: MONTH_DAYS[period][0], last_day: MONTH_DAYS[period][1],
+  line: { start: 1000, slot_seconds: 10800, mean, min: mean.map(v => (v === null ? null : v - 900)),
+          max: mean.map(v => (v === null ? null : v + 9000)) },
+  band: { start: 1000, slot_seconds: 86400, min: [-5000, null], max: [50000, null],
+          span_start: [1000, null], span_end: [91000, null] },
+});
+const longUrl = (key, period = 'latest', range = 'month') =>
+  '/api/charts/long?range=' + range + '&metric=' + key + '&period=' + period;
 
 test('the axis is the same round axis the device fits', () => {
   const { context } = harness();
@@ -207,4 +242,150 @@ test('with the setting off no chart card gets a Compare button', () => {
   assert.equal(context.multiChartEnabled(), false);
   const none = harness({ values: null });
   assert.equal(none.context.multiChartEnabled(), false);
+});
+
+test('Month, Year and All are offered only while long-term history is on, and leaving falls back to 3h', async () => {
+  const h = harness();
+  h.context.openMultiChart(['co2']);
+  await h.context.refreshMultiChart(1, null);
+  assert.deepEqual([...h.grid.innerHTML.matchAll(/data-multi-range="([^"]+)">([^<]+)</g)].map(m => m[1] + ':' + m[2]),
+    ['1h:1h', '3h:3h', '24h:24h']);
+  h.context.deviceLongHistoryOn = true;
+  await h.context.refreshMultiChart(1, null);
+  assert.deepEqual([...h.grid.innerHTML.matchAll(/data-multi-range="([^"]+)">([^<]+)</g)].map(m => m[1] + ':' + m[2]),
+    ['1h:1h', '3h:3h', '24h:24h', 'month:Month', 'year:Year', 'lifetime:All']);
+  h.context.selectMultiRange('year', false);
+  h.context.deviceLongHistoryOn = false;
+  h.context.syncMultiChart();
+  assert.equal(h.context.multiChart.range, '3h');
+});
+
+test('a Month window reads each line once from /api/charts/long and fits the axes to the lines only', async () => {
+  const longReplies = new Map([
+    [longUrl('co2'), longAnswer('co2', [400, null, 1200])],
+    [longUrl('co'), longAnswer('co', [1, 2, 3])],
+    [longUrl('temperature'), longAnswer('temperature', [20.3, 21, 23.8])],
+  ]);
+  const h = harness({ longHistory: true, longReplies });
+  h.context.openMultiChart(['co2']);
+  h.context.openMultiChart(['co']);
+  h.context.openMultiChart(['temperature']);
+  h.context.selectMultiRange('month', false);
+  await h.context.refreshMultiChart(1, null);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'FETCH').map(c => c[1]),
+    [longUrl('co2'), longUrl('co'), longUrl('temperature')]);
+  assert.equal(h.calls.filter(c => c[0] === 'GET').length, 0);
+  // CO2 has a gap, so it draws two pieces; CO and temperature one each. No band.
+  assert.equal((h.grid.innerHTML.match(/<path /g) || []).length, 4);
+  assert.doesNotMatch(h.grid.innerHTML, /chart-band/);
+  // ppm: 1..1200 from the lines -> 0..2000; the slots' max (10200) and the band are ignored.
+  assert.match(h.grid.innerHTML, /<span style="top:0.00%">2000<\/span>/);
+  // Temperature 20.3..23.8 -> 20..24 in steps of 1.
+  assert.match(h.grid.innerHTML, /<span style="top:0.00%">24<\/span>/);
+  assert.match(h.grid.innerHTML, /<span style="top:100.00%">20<\/span>/);
+  assert.match(h.grid.innerHTML, /id="multiPeriodTitle">Nov 29 \u2013 Dec 28</);
+  assert.match(h.grid.innerHTML, /chart-period-btn" id="multiPeriodPrev"/);
+  assert.match(h.grid.innerHTML, /chart-period-btn is-hidden" id="multiPeriodNext"/);
+  // The same hour reads nothing again; the sensor charts' window is untouched.
+  await h.context.refreshMultiChart(1, null);
+  assert.equal(h.calls.filter(c => c[0] === 'FETCH').length, 3);
+  assert.equal(h.context.chartPeriods, null);
+  assert.equal(h.context.chartWindow, null);
+  // A new hour reads every line again.
+  h.context.multiChart.longCache.hour = -1;
+  await h.context.refreshMultiChart(1, null);
+  assert.equal(h.calls.filter(c => c[0] === 'FETCH').length, 6);
+});
+
+test('the arrows step a whole window between the oldest one and the one ending today', async () => {
+  const longReplies = new Map([
+    [longUrl('co2'), longAnswer('co2', [400, 500, 600])],
+    [longUrl('co2', '-1'), longAnswer('co2', [410, 510, 610], -1)],
+    [longUrl('co2', '-2'), longAnswer('co2', [420, 520, 620], -2)],
+  ]);
+  const h = harness({ longHistory: true, longReplies });
+  h.context.openMultiChart(['co2']);
+  h.context.selectMultiRange('month', false);
+  await h.context.refreshMultiChart(1, null);
+  h.context.stepMultiPeriod(1);
+  assert.equal(h.context.multiChart.period, null); // never past the window ending today
+  h.buttons.multiPeriodPrev.click();
+  assert.equal(h.context.multiChart.period, -1);
+  await h.context.refreshMultiChart(1, null);
+  assert.equal(h.calls.filter(c => c[0] === 'FETCH').at(-1)[1], longUrl('co2', '-1'));
+  assert.match(h.grid.innerHTML, /id="multiPeriodTitle">Oct 30 \u2013 Nov 28</);
+  assert.match(h.grid.innerHTML, /chart-period-btn" id="multiPeriodNext"/);
+  h.context.stepMultiPeriod(-1);
+  h.context.stepMultiPeriod(-1);
+  assert.equal(h.context.multiChart.period, -2);
+  await h.context.refreshMultiChart(1, null);
+  assert.match(h.grid.innerHTML, /chart-period-btn is-hidden" id="multiPeriodPrev"/);
+  // Another range starts on its current window; All has no period row.
+  h.context.selectMultiRange('lifetime', false);
+  assert.equal(h.context.multiChart.period, null);
+  longReplies.set(longUrl('co2', 'latest', 'lifetime'), longAnswer('co2', [400, 500, 600], 0, 'lifetime'));
+  await h.context.refreshMultiChart(1, null);
+  assert.doesNotMatch(h.grid.innerHTML, /multiPeriodTitle/);
+  assert.equal((h.grid.innerHTML.match(/<path /g) || []).length, 1);
+});
+
+test('the device messages show in red in the chart, and busy keeps the window on show', async () => {
+  for (const [status, error] of [['off', 'History off'], ['no_card', 'No SD card'], ['clock_not_set', 'Clock not set']]) {
+    const longReplies = new Map([[longUrl('co2'), { http: 503, body: { success: false, status, error } }]]);
+    const h = harness({ longHistory: true, longReplies });
+    h.context.openMultiChart(['co2']);
+    h.context.selectMultiRange('month', false);
+    await h.context.refreshMultiChart(1, null);
+    assert.match(h.grid.innerHTML, new RegExp('<div class="no-data chart-error">' + error + '</div>'));
+    // The buttons stay, so the chart can be left or another range picked.
+    assert.match(h.grid.innerHTML, /id="multiBackBtn"/);
+    assert.match(h.grid.innerHTML, /id="multiPeriodTitle">Month</);
+  }
+  const longReplies = new Map([[longUrl('co2'), longAnswer('co2', [400, 500, 600])]]);
+  const h = harness({ longHistory: true, longReplies });
+  h.context.openMultiChart(['co2']);
+  h.context.selectMultiRange('month', false);
+  await h.context.refreshMultiChart(1, null);
+  h.context.multiChart.longCache.hour = -1;
+  longReplies.set(longUrl('co2'), { http: 503, body: { success: false, status: 'busy', error: 'busy' } });
+  await h.context.refreshMultiChart(1, null);
+  assert.doesNotMatch(h.grid.innerHTML, /chart-error/);
+  assert.equal((h.grid.innerHTML.match(/<path /g) || []).length, 1);
+  assert.equal(h.context.multiChart.longCache.hour, -1); // read again next time
+});
+
+test('weather on: the outdoor temperature is a line on the temperature axis, for every range', async () => {
+  const off = harness();
+  assert.equal(off.context.multiSensor('outdoor_temp'), null);
+  const longReplies = new Map([
+    [longUrl('temperature'), longAnswer('temperature', [20, 21, 22])],
+    [longUrl('outdoor_temp'), longAnswer('outdoor_temp', [-4, -2, 1])],
+  ]);
+  const replies = { '/api/charts?group=core&window=3h': {
+    timestamps: [1, 2, 3],
+    series: [{ key: 'temperature', values: [20, 21, 22] }, { key: 'outdoor_temp', values: [-4, -2, 1] }],
+  } };
+  const h = harness({ weather: true, longHistory: true, longReplies, replies });
+  const outdoor = h.context.multiSensor('outdoor_temp');
+  assert.deepEqual([outdoor.name, outdoor.color, outdoor.unit, outdoor.group], ['Outdoor', '#00e5ff', '\u00B0C', 'core']);
+  h.context.openMultiChart(['temperature']);
+  h.context.multiChart.linesOpen = true;
+  await h.context.refreshMultiChart(1, null);
+  assert.match(h.grid.innerHTML, /data-multi-line="temperature"><span>Temp<\/span>[\s\S]*data-multi-line="outdoor_temp"><span>Outdoor<\/span><span>\u00B0C<\/span>/);
+  assert.equal(h.context.toggleMultiLine('outdoor_temp'), 'added');
+  assert.deepEqual([...h.context.multiChart.axes], ['\u00B0C', null]);
+  await h.context.refreshMultiChart(1, null);
+  assert.equal((h.grid.innerHTML.match(/<path /g) || []).length, 2);
+  assert.match(h.grid.innerHTML, /stroke="#00e5ff"/);
+  h.context.selectMultiRange('month', false);
+  await h.context.refreshMultiChart(1, null);
+  assert.deepEqual(h.calls.filter(c => c[0] === 'FETCH').map(c => c[1]), [longUrl('temperature'), longUrl('outdoor_temp')]);
+  assert.equal((h.grid.innerHTML.match(/<path /g) || []).length, 2);
+  // One axis for both: -4..22 -> -10..30.
+  assert.match(h.grid.innerHTML, /<span style="top:0.00%">30<\/span>/);
+  assert.match(h.grid.innerHTML, /<span style="top:100.00%">-10<\/span>/);
+  // Weather off: the outdoor line goes.
+  h.context.deviceWeatherOn = false;
+  h.context.syncMultiChart();
+  assert.deepEqual([...h.context.multiChart.lines], ['temperature']);
 });

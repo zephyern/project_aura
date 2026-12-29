@@ -19,6 +19,8 @@
 #include <stdlib.h>
 
 #include <memory>
+#include <new>
+#include <vector>
 
 #if !defined(UNIT_TEST)
 #include <esp_heap_caps.h>
@@ -64,5 +66,29 @@ template <typename T>
 Array<T> array(size_t count) {
     return Array<T>(static_cast<T *>(alloc(count * sizeof(T))));
 }
+
+// A standard allocator over alloc/release, for containers that belong in
+// PSRAM: PsramAlloc::Vector<T>. Running out (PSRAM and internal RAM both
+// full) throws std::bad_alloc, as a plain std::vector's growth does.
+template <typename T>
+struct Allocator {
+    using value_type = T;
+    Allocator() noexcept = default;
+    template <typename U>
+    Allocator(const Allocator<U> &) noexcept {}
+    T *allocate(size_t count) {
+        void *pointer = alloc(count * sizeof(T));
+        if (!pointer) throw std::bad_alloc();
+        return static_cast<T *>(pointer);
+    }
+    void deallocate(T *pointer, size_t) noexcept { release(pointer); }
+    template <typename U>
+    bool operator==(const Allocator<U> &) const noexcept { return true; }
+    template <typename U>
+    bool operator!=(const Allocator<U> &) const noexcept { return false; }
+};
+
+template <typename T>
+using Vector = std::vector<T, Allocator<T>>;
 
 }  // namespace PsramAlloc

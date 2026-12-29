@@ -9,16 +9,18 @@
 
 namespace MultiChartSelection {
 
-bool sensorSeries(const char *optional_gas_unit, Series *out, size_t capacity, size_t &count) {
+bool sensorSeries(const char *optional_gas_unit, bool outdoor, Series *out, size_t capacity, size_t &count) {
     count = 0;
-    const size_t total = WebChartsUtils::chartMetricCount();
+    const size_t sensors = WebChartsUtils::chartMetricCount();
+    const size_t total = sensors + (outdoor ? 1U : 0U);
     if (!optional_gas_unit || !out || capacity < total) return false;
-    for (size_t i = 0; i < total; ++i) {
+    for (size_t i = 0; i < sensors; ++i) {
         const WebChartsUtils::ChartMetricSpec *spec = nullptr;
         if (!WebChartsUtils::chartMetricAt(i, spec)) return false;
         const bool gas = spec->metric == ChartsHistory::METRIC_OPTIONAL_GAS;
         out[i] = Series{spec->metric, gas ? optional_gas_unit : spec->unit};
     }
+    if (outdoor) out[sensors] = Series{WebChartsUtils::kChartOutdoorMetric.metric, WebChartsUtils::kChartOutdoorMetric.unit};
     count = total;
     return true;
 }

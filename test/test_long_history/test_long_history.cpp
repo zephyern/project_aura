@@ -39,31 +39,47 @@ constexpr const char *kQ9 = "/aura/history/15min/2026/11/2026-11-09.csv";
 constexpr const char *kQ10 = "/aura/history/15min/2026/11/2026-11-10.csv";
 constexpr const char *kHourly = "/aura/history/hourly/2026-11.csv";
 constexpr int TEMP = ChartsHistory::METRIC_TEMPERATURE;
+constexpr int CO2 = ChartsHistory::METRIC_CO2;
+constexpr int OUTDOOR = ChartsHistory::METRIC_OUTDOOR_TEMP;
 
 SdTempRoot *g_root = nullptr;
 
-QuarterHourRow::Row quarter(uint32_t start, float value = 20.0f) {
-    QuarterHourRow::Row r;
-    r.start_epoch = start;
-    HistoryAggregate &a = r.metrics[TEMP];
+void setAggregate(HistoryAggregate &a, uint32_t start, float value) {
     a.count = 3;
     a.sum = 3.0 * value;
     a.min = value;
     a.max = value;
     a.min_epoch = start;
     a.max_epoch = start;
+}
+
+QuarterHourRow::Row quarter(uint32_t start, float value = 20.0f) {
+    QuarterHourRow::Row r;
+    r.start_epoch = start;
+    setAggregate(r.metrics[TEMP], start, value);
+    return r;
+}
+
+// A row with three metrics for the multi-sensor chart: temperature `value`,
+// CO2 400 + value and the outdoor temperature value - 30 from the weather API.
+QuarterHourRow::Row multiQuarter(uint32_t start, float value) {
+    QuarterHourRow::Row r = quarter(start, value);
+    setAggregate(r.metrics[CO2], start, 400.0f + value);
+    setAggregate(r.metrics[OUTDOOR], start, value - 30.0f);
+    r.metrics[OUTDOOR].source = ChartsHistory::OUTDOOR_SOURCE_API;
     return r;
 }
 
 // 15-minute files with a row every quarter in [from, to), each reading
 // `value_at(start)` (20 when null).
-void writeQuarters(uint32_t from, uint32_t to, float (*value_at)(uint32_t) = nullptr) {
+void writeQuarters(uint32_t from, uint32_t to, float (*value_at)(uint32_t) = nullptr, bool multi = false) {
     for (uint32_t day = from - from % 86400; day < to; day += 86400) {
         String text;
         QuarterHourRow::appendHeader(text);
         for (uint32_t t = std::max(day, from); t < std::min(day + 86400, to); t += kQ) {
             const float value = value_at ? value_at(t) : 20.0f;
-            TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::appendRow(quarter(t, value), text)));
+            const QuarterHourRow::Row row = multi ? multiQuarter(t, value) : quarter(t, value);
+            TEST_ASSERT_EQUAL(0, static_cast<int>(QuarterHourRow::appendRow(row, text)));
         }
         uint32_t key = 0;
         char path[LongHistoryFiles::kPathCapacity];
@@ -314,6 +330,74 @@ void test_month_line_reads_hourly_records_and_band_reads_daily_records() {
         TEST_ASSERT_TRUE(line_samples[18].valid); // the hour in progress on Nov 3
         TEST_ASSERT_FALSE(line_samples[19].valid);
     }
+}
+
+// The multi-sensor chart's lines (LongChartLoad::loadLines): one read of
+// the hourly records feeds every line of the Month view, each its own
+// metric, and the outdoor line only takes records from its source.
+void test_month_lines_read_each_metric_from_one_read() {
+    writeQuarters(kNov1Local, kNov1Local + 49 * kH + 6 * kH, &localDayOfMonth, true);
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(kNov1Local + 49 * kH + 6 * kH), true, LongHistory::Space{});
+    const time_t nov30 = static_cast<time_t>(kNov1Local) + static_cast<time_t>(29 * 24 + 1) * kH + 8 * kH;
+    LongChartSeries::Layout layout;
+    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Month, 0, 0, nov30, layout));
+    const LongChartLoad::Metric metrics[] = {
+        {TEMP, false, 0},
+        {CO2, false, 0},
+        {OUTDOOR, true, ChartsHistory::OUTDOOR_SOURCE_API},
+        {OUTDOOR, true, ChartsHistory::OUTDOOR_SOURCE_NONE}, // no record has it
+    };
+    LongChartLoad::Lines lines;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongChartLoad::Status::Ready),
+                      static_cast<int>(LongChartLoad::loadLines(LongChartLoad::Range::Month, rig.history,
+                                                                LongHistory::ChartCaller::MainLoop, layout, metrics,
+                                                                4, lines)));
+    TEST_ASSERT_EQUAL_UINT32(layout.start, lines.grid.first_start);
+    TEST_ASSERT_EQUAL_UINT32(LongChartSeries::kMonthLineSlotSeconds, lines.grid.slot_seconds);
+    TEST_ASSERT_EQUAL_UINT32(4, lines.lines.size());
+    for (const auto &line : lines.lines) TEST_ASSERT_EQUAL_UINT32(241, line.size());
+    // Slot 0 is Nov 1 00:00-03:00, every quarter reading 1.
+    TEST_ASSERT_TRUE(lines.lines[0][0].valid);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, lines.lines[0][0].mean);
+    TEST_ASSERT_EQUAL_FLOAT(401.0f, lines.lines[1][0].mean);
+    TEST_ASSERT_EQUAL_FLOAT(-29.0f, lines.lines[2][0].mean);
+    // The same slots as the one-line load: slot 8 spans Nov 1 and Nov 2.
+    TEST_ASSERT_EQUAL_FLOAT(402.0f, lines.lines[1][8].high);
+    TEST_ASSERT_EQUAL_FLOAT(-28.0f, lines.lines[2][8].high);
+    TEST_ASSERT_TRUE(lines.lines[2][18].valid);
+    TEST_ASSERT_FALSE(lines.lines[2][19].valid);
+    for (const auto &sample : lines.lines[3]) TEST_ASSERT_FALSE(sample.valid);
+}
+
+// Year reads one daily point per line; no metrics is a caller error.
+void test_year_lines_and_no_metric() {
+    writeQuarters(kNov1Local, kNov1Local + 49 * kH + 6 * kH, &localDayOfMonth, true);
+    Rig rig;
+    rig.history.poll(static_cast<time_t>(kNov1Local + 49 * kH + 6 * kH), true, LongHistory::Space{});
+    const time_t dec31 = static_cast<time_t>(kNov1Local) + static_cast<time_t>(60 * 24 + 1) * kH + 8 * kH;
+    ChartPeriod::Navigator nav;
+    uint32_t first = 0;
+    TEST_ASSERT_TRUE(LongChartLoad::navigator(LongChartLoad::Range::Year, rig.history, dec31, nav, first));
+    LongChartSeries::Layout year;
+    TEST_ASSERT_TRUE(LongChartLoad::layout(LongChartLoad::Range::Year, 0, first, dec31, year));
+    const LongChartLoad::Metric metrics[] = {{CO2, false, 0}, {OUTDOOR, true, ChartsHistory::OUTDOOR_SOURCE_API}};
+    LongChartLoad::Lines lines;
+    TEST_ASSERT_EQUAL(static_cast<int>(LongChartLoad::Status::Ready),
+                      static_cast<int>(LongChartLoad::loadLines(LongChartLoad::Range::Year, rig.history,
+                                                                LongHistory::ChartCaller::Web, year, metrics, 2,
+                                                                lines)));
+    TEST_ASSERT_EQUAL_UINT32(86400, lines.grid.slot_seconds);
+    for (uint32_t day = 0; day < 3; ++day) {
+        TEST_ASSERT_EQUAL_FLOAT(401.0f + static_cast<float>(day), lines.lines[0][304 + day].mean);
+        TEST_ASSERT_EQUAL_FLOAT(-29.0f + static_cast<float>(day), lines.lines[1][304 + day].mean);
+    }
+    TEST_ASSERT_FALSE(lines.lines[0][303].valid);
+    TEST_ASSERT_EQUAL(static_cast<int>(LongChartLoad::Status::Unreadable),
+                      static_cast<int>(LongChartLoad::loadLines(LongChartLoad::Range::Year, rig.history,
+                                                                LongHistory::ChartCaller::Web, year, metrics, 0,
+                                                                lines)));
+    TEST_ASSERT_TRUE(lines.lines.empty());
 }
 
 // The windows that can be shown: back to the 30 days holding the first
@@ -688,6 +772,8 @@ int main(int, char **) {
     RUN_TEST(test_daily_chart_reads_the_local_days_and_the_day_in_progress);
     RUN_TEST(test_month_line_reads_hourly_records_and_band_reads_daily_records);
     RUN_TEST(test_month_navigator_runs_from_the_first_record_to_now);
+    RUN_TEST(test_month_lines_read_each_metric_from_one_read);
+    RUN_TEST(test_year_lines_and_no_metric);
     RUN_TEST(test_month_window_starting_before_the_first_record);
     RUN_TEST(test_year_reads_one_point_per_day_from_the_daily_records);
     RUN_TEST(test_month_load_reports_off_and_no_card);
