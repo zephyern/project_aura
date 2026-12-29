@@ -27,6 +27,7 @@
 #include "core/NetworkCommandQueue.h"
 #include "core/Logger.h"
 #include "core/NetworkIdentity.h"
+#include "core/WifiJoinLog.h"
 #include "config/AppConfig.h"
 #include "ui/ThemeManager.h"
 #include "web/WebHandlers.h"
@@ -59,6 +60,21 @@ constexpr wifi_err_reason_t kWifiInactiveReason = WIFI_REASON_DISASSOC_DUE_TO_IN
 constexpr wifi_err_reason_t kWifiInactiveReason = WIFI_REASON_ASSOC_EXPIRE;
 #endif
 static_assert(kWifiInactiveReason == 4, "Preserve the existing inactivity retry policy");
+static_assert(WIFI_REASON_AUTH_EXPIRE == WifiJoinLog::kReasonAuthExpire &&
+                  WIFI_REASON_AUTH_LEAVE == WifiJoinLog::kReasonAuthLeave &&
+                  WIFI_REASON_ASSOC_LEAVE == WifiJoinLog::kReasonAssocLeave &&
+                  WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT == WifiJoinLog::kReasonHandshakeTimeout4Way &&
+                  WIFI_REASON_STA_LEAVING == WifiJoinLog::kReasonStaLeaving &&
+                  WIFI_REASON_BEACON_TIMEOUT == WifiJoinLog::kReasonBeaconTimeout &&
+                  WIFI_REASON_NO_AP_FOUND == WifiJoinLog::kReasonNoApFound &&
+                  WIFI_REASON_AUTH_FAIL == WifiJoinLog::kReasonAuthFail &&
+                  WIFI_REASON_ASSOC_FAIL == WifiJoinLog::kReasonAssocFail &&
+                  WIFI_REASON_HANDSHAKE_TIMEOUT == WifiJoinLog::kReasonHandshakeTimeout &&
+                  WIFI_REASON_CONNECTION_FAIL == WifiJoinLog::kReasonConnectionFail &&
+                  WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY == WifiJoinLog::kReasonNoApCompatibleSecurity &&
+                  WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD == WifiJoinLog::kReasonNoApAuthmodeThreshold &&
+                  WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD == WifiJoinLog::kReasonNoApRssiThreshold,
+              "WifiJoinLog reason codes must match the SDK");
 
 bool is_retryable_connect_reason(wifi_err_reason_t reason) {
     return reason == WIFI_REASON_AUTH_EXPIRE ||
@@ -196,6 +212,19 @@ void network_wifi_event(arduino_event_id_t event, arduino_event_info_t info) {
     const wl_status_t status = WiFi.status();
     const bool is_connecting =
         g_network && g_network->state() == AuraNetworkManager::WIFI_STATE_STA_CONNECTING;
+    if (g_network && g_network->isOwnDisconnectEvent(disc.reason, millis())) {
+        // Aura ended the attempt or restarted the station itself
+        // (core/WifiJoinLog.h). Not a warning, and not a reason the join failed.
+        Logger::log(Logger::Info, "WiFi",
+                    "STA stopped by Aura (reason=%u %s, status=%d)",
+                    static_cast<unsigned>(disc.reason),
+                    (reason_name && reason_name[0] != '\0') ? reason_name : "unknown",
+                    static_cast<int>(status));
+        return;
+    }
+    if (is_connecting) {
+        g_network->noteStaConnectReason(disc.reason);
+    }
     const bool retryable_connect_reason = is_connecting && is_retryable_connect_reason(reason);
     const bool terminal_connect_reason = reason == WIFI_REASON_AUTH_FAIL || reason == WIFI_REASON_ASSOC_FAIL;
     const bool quiet_startup_retry = is_connecting && terminal_connect_reason &&
@@ -397,10 +426,12 @@ void AuraNetworkManager::begin(StorageManager &storage) {
         warmupIfDisabled();
         stopMdns();
         WiFi.persistent(false);
+        markOwnDisconnect();
         WiFi.disconnect();
         WiFi.mode(WIFI_OFF);
         network_hostname_.clearLive();
         resetColdBootStaAssist();
+        join_streak_.clear();
         setWifiState(WIFI_STATE_OFF);
     }
     wifi_state_last_ = state();
@@ -490,6 +521,8 @@ void AuraNetworkManager::resetStaConnectAttemptState() {
     wifi_connect_failed_.store(false, std::memory_order_release);
     wifi_connect_transient_failures_.store(0, std::memory_order_release);
     wifi_connect_last_transient_reason_.store(0, std::memory_order_release);
+    std::lock_guard<std::mutex> lock(wifi_attempt_reasons_mutex_);
+    wifi_attempt_reasons_.clear();
 }
 
 void AuraNetworkManager::resetColdBootStaAssist() {
@@ -499,24 +532,79 @@ void AuraNetworkManager::resetColdBootStaAssist() {
     wifi_cold_boot_soft_connects_left_ = 0;
 }
 
+void AuraNetworkManager::markOwnDisconnect() {
+    own_disconnect_at_ms_.store(millis(), std::memory_order_release);
+    own_disconnect_requested_.store(true, std::memory_order_release);
+}
+
+bool AuraNetworkManager::isOwnDisconnectEvent(uint32_t reason, uint32_t now_ms) const {
+    return WifiJoinLog::isOwnDisconnect(reason,
+                                        own_disconnect_requested_.load(std::memory_order_acquire),
+                                        own_disconnect_at_ms_.load(std::memory_order_acquire),
+                                        now_ms);
+}
+
+void AuraNetworkManager::noteStaConnectReason(uint32_t reason) {
+    if (state() != WIFI_STATE_STA_CONNECTING) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(wifi_attempt_reasons_mutex_);
+    wifi_attempt_reasons_.add(reason);
+}
+
 void AuraNetworkManager::scheduleStaRetry(const char *log_reason, bool warn) {
+    // What this attempt's driver events said, before the reset clears them.
+    WifiJoinLog::ReasonTally attempt_reasons;
+    {
+        std::lock_guard<std::mutex> lock(wifi_attempt_reasons_mutex_);
+        attempt_reasons = wifi_attempt_reasons_;
+    }
+    const char *what = (log_reason && log_reason[0] != '\0') ? log_reason : "connect failed";
+    char reasons_text[112];
+    reasons_text[0] = '\0';
+    if (!attempt_reasons.empty()) {
+        attempt_reasons.format(reasons_text, sizeof(reasons_text));
+    }
+    const char *sep = reasons_text[0] != '\0' ? ": " : "";
+    const uint32_t now_ms = millis();
+    join_streak_.noteAttemptFailed(now_ms, attempt_reasons);
+
     resetStaConnectAttemptState();
+    markOwnDisconnect();
     WiFi.disconnect(false, false);
     if (wifi_retry_count_ < Config::WIFI_CONNECT_MAX_RETRIES) {
         wifi_retry_count_++;
         wifi_retry_at_ms_ = millis() + Config::WIFI_CONNECT_RETRY_DELAY_MS;
         setWifiState(WIFI_STATE_OFF);
         wifi_ui_dirty_ = true;
+        if (warn) join_streak_.markShown();
         Logger::log(warn ? Logger::Warn : Logger::Info, "WiFi",
-                    "%s, retry %u/%u",
-                    (log_reason && log_reason[0] != '\0') ? log_reason : "connect failed",
+                    "%s%s%s; retry %u/%u",
+                    what, sep, reasons_text,
                     static_cast<unsigned>(wifi_retry_count_),
                     static_cast<unsigned>(Config::WIFI_CONNECT_MAX_RETRIES));
     } else {
-        Logger::log(Logger::Warn, "WiFi",
-                    "%s, enter error state; background retry in %u seconds",
-                    (log_reason && log_reason[0] != '\0') ? log_reason : "connect failed",
-                    static_cast<unsigned>(kWifiRecoveryRetryDelayMs / 1000UL));
+        // Background retry every kWifiRecoveryRetryDelayMs, unchanged; only how
+        // loud each failure is depends on the streak (core/WifiJoinLog.h).
+        const unsigned retry_s = static_cast<unsigned>(kWifiRecoveryRetryDelayMs / 1000UL);
+        char failing_for[24];
+        WifiJoinLog::formatDuration(join_streak_.failingForMs(now_ms), failing_for, sizeof(failing_for));
+        const WifiJoinLog::JoinStreak::Show show = join_streak_.showBackgroundFailure(now_ms);
+        if (show == WifiJoinLog::JoinStreak::Show::Summary) {
+            char streak_text[112];
+            join_streak_.reasons().format(streak_text, sizeof(streak_text));
+            Logger::log(Logger::Warn, "WiFi",
+                        "still can't join Wi-Fi: %u failed tries over %s (%s); retrying every %u s",
+                        static_cast<unsigned>(join_streak_.failedAttempts()),
+                        failing_for, streak_text, retry_s);
+        } else {
+            Logger::log(show == WifiJoinLog::JoinStreak::Show::Warn ? Logger::Warn : Logger::Info,
+                        "WiFi",
+                        "%s%s%s; %u failed tries over %s, retry in %u s",
+                        what, sep, reasons_text,
+                        static_cast<unsigned>(join_streak_.failedAttempts()),
+                        failing_for, retry_s);
+        }
         setWifiState(WIFI_STATE_OFF);
         wifi_retry_count_ = Config::WIFI_CONNECT_MAX_RETRIES;
         wifi_retry_at_ms_ = millis() + kWifiRecoveryRetryDelayMs;
@@ -643,8 +731,10 @@ void AuraNetworkManager::shutdownWifi(bool erase_sdk_credentials) {
     // Retain worker ownership until its blocking SDK operation has returned.
     stopScan();
     wifi_scan_options_.clear();
+    markOwnDisconnect();
     WiFi.disconnect(true, erase_sdk_credentials);
     WiFi.mode(WIFI_OFF);
+    join_streak_.clear();
     network_hostname_.clearLive();
     setWifiState(WIFI_STATE_OFF);
     wifi_retry_count_ = 0;
@@ -831,9 +921,24 @@ void AuraNetworkManager::poll() {
             resetColdBootStaAssist();
             wifi_ui_dirty_ = true;
             startMdns();
-            Logger::log(Logger::Info, "WiFi",
-                        "connected, IP: %s",
-                        WiFi.localIP().toString().c_str());
+            const bool failures_shown = join_streak_.shown();
+            uint32_t failing_for_ms = 0;
+            const uint16_t failed_tries = join_streak_.noteJoined(millis(), failing_for_ms);
+            if (failed_tries == 0) {
+                Logger::log(Logger::Info, "WiFi",
+                            "connected, IP: %s",
+                            WiFi.localIP().toString().c_str());
+            } else {
+                // Closes the warnings the System Log screen showed, so it does
+                // not look still broken.
+                char failing_for[24];
+                WifiJoinLog::formatDuration(failing_for_ms, failing_for, sizeof(failing_for));
+                Logger::log(failures_shown ? Logger::Warn : Logger::Info, "WiFi",
+                            "connected after %u failed tries over %s, IP: %s",
+                            static_cast<unsigned>(failed_tries),
+                            failing_for,
+                            WiFi.localIP().toString().c_str());
+            }
         } else if (early_retry_reason) {
             scheduleStaRetry("connect transient failed early", false);
         } else if (wifi_connect_failed_.load(std::memory_order_acquire) ||
@@ -974,6 +1079,7 @@ void AuraNetworkManager::warmupIfDisabled() {
     WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
     delay(50);
+    markOwnDisconnect();
     WiFi.disconnect();
     WiFi.mode(WIFI_OFF);
     network_hostname_.clearLive();
@@ -1112,6 +1218,7 @@ void AuraNetworkManager::startSta() {
             LOGI("WiFi", "starting cold-boot STA warmup %u ms",
                  static_cast<unsigned>(kWifiColdBootWarmupMs));
             resetStaConnectAttemptState();
+            markOwnDisconnect();
             WiFi.mode(WIFI_OFF);
             network_hostname_.clearLive();
             if (!wait_for_sta_stopped(kWifiStaTransitionTimeoutMs)) {
@@ -1154,6 +1261,7 @@ void AuraNetworkManager::startSta() {
         // A clean STA reset avoids stale auth state on the first post-boot connect too.
         LOGI("WiFi", "forcing STA reset before connect");
         resetStaConnectAttemptState();
+        markOwnDisconnect();
         WiFi.mode(WIFI_OFF);
         network_hostname_.clearLive();
         if (!wait_for_sta_stopped(kWifiStaTransitionTimeoutMs)) {
@@ -1183,6 +1291,7 @@ void AuraNetworkManager::startSta() {
     delay(kWifiStaStartSettleMs);
     apply_sta_default_power_save("sta start");
     // Clear any previous association state before a fresh begin(), but keep config intact.
+    markOwnDisconnect();
     WiFi.disconnect(false, false);
     delay(50);
     // Apply the hostname to the live STA esp-netif before WiFi.begin() starts
