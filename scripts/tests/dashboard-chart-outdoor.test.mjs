@@ -174,6 +174,7 @@ test('a weather state that did not load is shown in red and no chart is asked fo
 test('the weather state follows the device: on while its status is not off', () => {
   const ctx = vm.createContext({
     setWeatherEnabledSwitch: () => {}, setSettingsNote: () => {}, weatherStateText: () => '',
+    syncWeatherCheckBtn: () => {},
     deviceWeatherOn: null, deviceWeatherError: 'old',
   });
   vm.runInContext(fn('renderWeatherSettings'), ctx);
