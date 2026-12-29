@@ -361,6 +361,8 @@ private:
     struct LongRangeSpec;
     static const LongRangeSpec kLongRangeSpecs[kLongRangeCount];
     static bool long_range_of(TempGraphRange graph_range, LongRange &range);
+    // A range's name as its button shows it ("24h", "Month"); null for an unknown range.
+    static const char *graph_range_text(TempGraphRange graph_range);
     enum class PeriodChartStatus : uint8_t { Ready, ClockNotSet, HistoryOff, NoCard, Unreadable, Busy };
     // What the time labels under the chart show: clock times back from the
     // newest five-minute entry, or the day of the month (every fifth day) /

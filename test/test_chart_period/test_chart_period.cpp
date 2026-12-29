@@ -453,6 +453,24 @@ void test_window_titles_in_three_languages() {
                                                      out, sizeof(out)));
 }
 
+void test_window_ends_match_the_title() {
+    const time_t now = nowAt(2026, 12, 29, 7);
+    const ChartPeriod::Window month = windowOf(kMonth, now, 0);
+    char from[ChartPeriod::kWindowEndCapacity];
+    char to[ChartPeriod::kWindowEndCapacity];
+    TEST_ASSERT_TRUE(ChartPeriod::formatWindowEnds(kMonth, month, "{month} {day}", "{month} {year}", &englishShort,
+                                                   from, sizeof(from), to, sizeof(to)));
+    TEST_ASSERT_EQUAL_STRING("Nov 30", from);
+    TEST_ASSERT_EQUAL_STRING("Dec 29", to);
+    char title[48];
+    TEST_ASSERT_TRUE(ChartPeriod::formatWindowTitle(kMonth, month, "{month} {day}", "{month} {year}", &englishShort,
+                                                    title, sizeof(title)));
+    TEST_ASSERT_EQUAL_STRING("Nov 30 \u2013 Dec 29", title);
+    // An end that does not fit its buffer.
+    TEST_ASSERT_FALSE(ChartPeriod::formatWindowEnds(kMonth, month, "{month} {day}", "{month} {year}", &englishShort,
+                                                    from, 6, to, sizeof(to)));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_arrows_stop_at_oldest_and_current);
@@ -474,5 +492,6 @@ int main(int, char **) {
     RUN_TEST(test_template_fills_every_token_in_any_order);
     RUN_TEST(test_template_rejects_bad_templates_and_short_buffers);
     RUN_TEST(test_window_titles_in_three_languages);
+    RUN_TEST(test_window_ends_match_the_title);
     return UNITY_END();
 }

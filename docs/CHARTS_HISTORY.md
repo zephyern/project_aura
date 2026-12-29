@@ -118,11 +118,13 @@ arrow turns into a collapse arrow in the top bar, and a tap on it puts the page 
 default (Settings › MORE › FULL SCREEN on the device, or System › Device Charts on the web
 page). **Off**, no arrow is created and the pages are drawn exactly as before.
 
-- **What full screen shows.** Only the chart, the top bar with the sensor's name (or, on
-  Month and Year, the period title) and the collapse arrow. Every other button on the page
-  is hidden: the range buttons (1h ... Lifetime), back, the chart/text button, the period
-  arrows and pressure's altitude button. The sensor's value, unit and status dot are
-  hidden too, and the chart's panel covers the thresholds and explanation text under it.
+- **What full screen shows.** Only the chart, the top bar and the collapse arrow. The top
+  bar keeps the sensor's status dot, value and unit, and its title says what the chart
+  shows: the sensor, the range and, on Month and Year, the period, e.g.
+  `CO2 | Month | Nov 30 – Dec 29` or `CO2 | 24h` (see "Top bar title" below). Every other
+  button on the page is hidden: the range buttons (1h ... Lifetime), back, the chart/text
+  button, the period arrows and pressure's altitude button, and the chart's panel covers
+  the thresholds and explanation text under it.
   Holding the chart still opens the multi-sensor chart (`multi_enabled`).
 - **The arrow moves into the top bar** (our pick), at the right end where the back
   button was and as tall as it, so it covers no data and the chart can start right under
@@ -144,6 +146,32 @@ page). **Off**, no arrow is created and the pages are drawn exactly as before.
   `test/test_chart_full_screen`), the arrow and the move in
   `src/ui/ChartFullScreenView.{h,cpp}`, which the render check
   (`tools/tests/lvgl9_ui`, screens 23 to 27) draws with the device's own code.
+
+### Top bar title
+
+The title in a sensor page's top bar is placed so it never scrolls
+(`src/ui/ChartHeaderTitle.{h,cpp}` for the text and the choice of form, host tests in
+`test/test_chart_header_title`; `src/ui/ChartHeaderView.{h,cpp}` for measuring and placing,
+which the render check draws).
+
+- **Where it goes.** The room runs from the right edge of the sensor's dot, value and unit
+  (and pressure's altitude button when it shows) to the left edge of the chart/text button
+  (or the back button), 8 px clear of each (`ChartHeaderView::room`). On Month and Year the
+  ‹ › arrows sit at the two ends of that room and the period title is centred between them;
+  the arrows keep their place whether or not they show, so the title does not move as you
+  step. In full screen the room ends at the collapse arrow.
+- **What it says.** Normal page, Month and Year: the period, `Nov 30 – Dec 29` (the range's
+  name before the clock is set). Full screen, every range: `sensor | range`, plus
+  `| period` on Month and Year. The parts are split by `|` because the UI fonts have no
+  middle dot. The short ranges are named as their buttons are (`1h`, `3h`, `24h`, the
+  same in every language).
+- **Fitting.** The title is measured in three forms and drawn in the first that fits the
+  room (`ChartHeaderTitle::choose`): the top bar's 18 px font on one line, the 14 px font on
+  one line, then the 14 px font on two lines (`Nov 30 –` over `Dec 29`, or
+  `CO2 | Month` over the period). If none fits, the two-line form is cut off with "..." and
+  the System Log says so; the render check fails if any language's longest Month or Year
+  title needs that, on the CO2 page, on the pressure page (its altitude button leaves the
+  least room) and in full screen.
 
 ### Full screen on the web dashboard
 

@@ -16,9 +16,6 @@ constexpr int32_t kTmYearBase = 1900;
 constexpr const char *kMonthToken = "{month}";
 constexpr const char *kYearToken = "{year}";
 constexpr const char *kDayToken = "{day}";
-// Between a window's first and last day in its title (U+2013, in every UI
-// font: tools/check_ui_font_coverage.py).
-constexpr const char *kTitleJoin = " \u2013 ";
 // Year windows are counted back with a loop; no history reaches this far.
 constexpr int32_t kMaxYearsBack = 1000;
 
@@ -394,21 +391,28 @@ bool formatWindowDay(Rolling kind, const Date &d, const char *day_template, cons
 
 } // namespace
 
-bool formatWindowTitle(Rolling kind, const Window &window, const char *day_template, const char *month_template,
-                       const char *(*month_name)(int month), char *out, size_t len) {
+bool formatWindowEnds(Rolling kind, const Window &window, const char *day_template, const char *month_template,
+                      const char *(*month_name)(int month), char *from, size_t from_len, char *to, size_t to_len) {
     Date first;
     Date last;
-    if (!month_name || !out || len == 0 || !dateOfDayKey(window.first_day, first) ||
+    if (!month_name || !from || from_len == 0 || !to || to_len == 0 || !dateOfDayKey(window.first_day, first) ||
         !dateOfDayKey(window.last_day, last)) {
         return false;
     }
-    char from[48] = {};
-    char to[48] = {};
-    if (!formatWindowDay(kind, first, day_template, month_template, month_name, from, sizeof(from)) ||
-        !formatWindowDay(kind, last, day_template, month_template, month_name, to, sizeof(to))) {
+    return formatWindowDay(kind, first, day_template, month_template, month_name, from, from_len) &&
+           formatWindowDay(kind, last, day_template, month_template, month_name, to, to_len);
+}
+
+bool formatWindowTitle(Rolling kind, const Window &window, const char *day_template, const char *month_template,
+                       const char *(*month_name)(int month), char *out, size_t len) {
+    if (!out || len == 0) return false;
+    char from[kWindowEndCapacity] = {};
+    char to[kWindowEndCapacity] = {};
+    if (!formatWindowEnds(kind, window, day_template, month_template, month_name, from, sizeof(from), to,
+                          sizeof(to))) {
         return false;
     }
-    const int written = snprintf(out, len, "%s%s%s", from, kTitleJoin, to);
+    const int written = snprintf(out, len, "%s %s %s", from, kTitleDash, to);
     return written > 0 && static_cast<size_t>(written) < len;
 }
 

@@ -11,8 +11,9 @@
 // switch on, a sensor page showing its chart gets an arrow button on the
 // chart; a tap grows the chart's panel to everything under the top bar and
 // hides every button on the page but the arrow (range buttons, back,
-// chart/text, period arrows, altitude) and the sensor's value, unit, dot and
-// text; another tap puts it all back. Leaving the page, changing sensor,
+// chart/text, period arrows, altitude) and the sensor's text; the top bar
+// keeps the dot, value and unit and names the sensor, range and period
+// (ui/ChartHeaderView.h). Another tap puts it all back. Leaving the page, changing sensor,
 // switching the page to text or turning the switch off puts it back too. The
 // screen code asks this state what to show and moves the panel by Layout.
 namespace ChartFullScreen {
