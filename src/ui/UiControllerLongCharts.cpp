@@ -17,6 +17,8 @@
 #include "modules/ChartsHistory.h"
 #include "modules/HourlySummary.h"
 #include "modules/LongHistory.h"
+#include "ui/ChartHeaderTitle.h"
+#include "ui/ChartHeaderView.h"
 #include "ui/LongChartLoad.h"
 #include "ui/UiLocalization.h"
 #include "ui/UiText.h"
@@ -26,19 +28,19 @@ namespace {
 
 constexpr const char *kTag = "Charts";
 constexpr lv_coord_t kRangeButtonClickArea = 12;
-constexpr size_t kPeriodTitleCapacity = 48;
 
-bool windowTitle(ChartPeriod::Rolling kind, const ChartPeriod::Window &window, char *out, size_t len) {
-    return ChartPeriod::formatWindowTitle(kind, window, UiText::LabelChartDayTitle(), UiText::LabelChartPeriodTitle(),
-                                          &UiText::MonthShortName, out, len);
+bool windowEnds(ChartPeriod::Rolling kind, const ChartPeriod::Window &window, char *from, size_t from_len, char *to,
+                size_t to_len) {
+    return ChartPeriod::formatWindowEnds(kind, window, UiText::LabelChartDayTitle(), UiText::LabelChartPeriodTitle(),
+                                         &UiText::MonthShortName, from, from_len, to, to_len);
 }
 
-bool monthTitle(const ChartPeriod::Window &window, char *out, size_t len) {
-    return windowTitle(ChartPeriod::Rolling::Month, window, out, len);
+bool monthTitle(const ChartPeriod::Window &window, char *from, size_t from_len, char *to, size_t to_len) {
+    return windowEnds(ChartPeriod::Rolling::Month, window, from, from_len, to, to_len);
 }
 
-bool yearTitle(const ChartPeriod::Window &window, char *out, size_t len) {
-    return windowTitle(ChartPeriod::Rolling::Year, window, out, len);
+bool yearTitle(const ChartPeriod::Window &window, char *from, size_t from_len, char *to, size_t to_len) {
+    return windowEnds(ChartPeriod::Rolling::Year, window, from, from_len, to, to_len);
 }
 
 } // namespace
@@ -48,9 +50,10 @@ struct UiController::LongRangeSpec {
     const char *(*button_text)();
     // The reads, grids and periods, shared with the web (LongChartLoad).
     LongChartLoad::Range load;
-    // Title between ‹ ›, the window's days; nullptr for a range without
-    // periods (no header).
-    bool (*title)(const ChartPeriod::Window &window, char *out, size_t len);
+    // The window's first and last day for the title between ‹ ›
+    // (ChartHeaderTitle::periodText); nullptr for a range without periods
+    // (no period in the title).
+    bool (*title)(const ChartPeriod::Window &window, char *from, size_t from_len, char *to, size_t to_len);
     ChartAxis::Kind ticks;
     // true: the band is one flat step per band slot, over the time its
     // records cover (Month: each local day, LongChartSeries::plotStepBand);
@@ -466,9 +469,15 @@ void UiController::sync_chart_period_header() {
                                   pressure_altitude_overlay_open_;
     LongRange range = LongRange::Month;
     const bool long_active = active_long_range(range);
-    const bool show = long_active && kLongRangeSpecs[static_cast<size_t>(range)].title && !pressure_overlay;
-    if (!show) {
-        if (!long_active || pressure_overlay) hide_chart_message();
+    const bool period = long_active && kLongRangeSpecs[static_cast<size_t>(range)].title && !pressure_overlay;
+    // Full screen: the title names the sensor, the range and the period
+    // (docs/CHARTS_HISTORY.md, "Top bar title"); the period arrows are hidden.
+    const bool full = chart_full_.full() && !pressure_overlay;
+    if (!long_active || pressure_overlay) hide_chart_message();
+    if (!period && !full) {
+        // The sensor's name is back in the top bar (the altitude panel hides
+        // it on its own, sync_pressure_altitude_ui).
+        if (!pressure_overlay) set_visible(objects.label_sensor_info_title, true);
         set_visible(objects.btn_chart_period_prev, false);
         set_visible(objects.btn_chart_period_next, false);
         if (chart_period_title_ && lv_obj_is_valid(chart_period_title_)) {
@@ -483,48 +492,102 @@ void UiController::sync_chart_period_header() {
         LOGE(kTag, "chart period header objects missing");
         return;
     }
-    // The period title replaces the sensor name between the two arrows.
+    // This title replaces the sensor name in the top bar.
     lv_obj_t *header = lv_obj_get_parent(title);
     if (!chart_period_title_ || !lv_obj_is_valid(chart_period_title_)) {
         chart_period_title_ = lv_label_create(header);
         lv_obj_clear_flag(chart_period_title_,
                           static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-        lv_obj_set_style_text_align(chart_period_title_, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_label_set_long_mode(chart_period_title_, LV_LABEL_LONG_MODE_SCROLL_CIRCULAR);
     }
-    lv_obj_set_style_text_font(chart_period_title_, lv_obj_get_style_text_font(title, LV_PART_MAIN),
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(chart_period_title_, lv_obj_get_style_text_color(title, LV_PART_MAIN),
                                 LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_update_layout(header);
-    const lv_coord_t left = lv_obj_get_x(prev) + lv_obj_get_width(prev);
-    lv_obj_set_pos(chart_period_title_, left, lv_obj_get_y(title));
-    lv_obj_set_width(chart_period_title_, lv_obj_get_x(next) - left);
 
-    const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
-    const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
-    const bool clock_set = nav.valid;
-    char text[kPeriodTitleCapacity];
-    ChartPeriod::Window window;
-    if (!clock_set) {
-        safe_label_set_text(chart_period_title_, spec.button_text());
-    } else if (!LongChartLoad::window(spec.load, nav.nav.current, time(nullptr), window)) {
-        LOGE(kTag, "no %s window %ld for the title", LongChartLoad::name(spec.load),
-             static_cast<long>(nav.nav.current));
-        safe_label_set_text(chart_period_title_, "");
-    } else if (spec.title(window, text, sizeof(text))) {
-        safe_label_set_text(chart_period_title_, text);
+    // The period: a Month or Year window, or the range's name before the
+    // clock is set.
+    ChartHeaderTitle::Text period_text;
+    bool has_period = false;
+    bool clock_set = false;
+    if (period) {
+        const LongRangeSpec &spec = kLongRangeSpecs[static_cast<size_t>(range)];
+        const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+        clock_set = nav.valid;
+        char from[ChartPeriod::kWindowEndCapacity];
+        char to[ChartPeriod::kWindowEndCapacity];
+        ChartPeriod::Window window;
+        if (!clock_set) {
+            has_period = !full && ChartHeaderTitle::plainText(spec.button_text(), period_text);
+        } else if (!LongChartLoad::window(spec.load, nav.nav.current, time(nullptr), window)) {
+            LOGE(kTag, "no %s window %ld for the title", LongChartLoad::name(spec.load),
+                 static_cast<long>(nav.nav.current));
+        } else if (spec.title(window, from, sizeof(from), to, sizeof(to)) &&
+                   ChartHeaderTitle::periodText(from, to, period_text)) {
+            has_period = true;
+        } else {
+            LOGE(kTag, "%s title does not fit or its template is invalid for this language",
+                 LongChartLoad::name(spec.load));
+        }
+    }
+
+    ChartHeaderTitle::Text text;
+    ChartHeaderView::Span span;
+    bool ready = false;
+    if (full) {
+        const RangeGroup *group = active_range_group();
+        const char *range_name = group ? graph_range_text(this->*group->range) : nullptr;
+        ready = ChartHeaderTitle::fullText(lv_label_get_text(title), range_name,
+                                           has_period ? period_text.one_line : nullptr, text);
+        if (!ready) LOGE(kTag, "no full-screen title for sensor %d", static_cast<int>(info_sensor));
+        set_visible(prev, false);
+        set_visible(next, false);
+        if (ready && !ChartHeaderView::room(header, {objects.dot_sensor_info, objects.label_sensor_value,
+                                                     objects.label_sensor_info_unit},
+                                            {chart_full_arrow_}, span)) {
+            LOGE(kTag, "no room in the top bar for the full-screen title");
+            ready = false;
+        }
     } else {
-        LOGE(kTag, "%s title does not fit or its template is invalid for this language",
-             LongChartLoad::name(spec.load));
-        safe_label_set_text(chart_period_title_, "");
+        text = period_text;
+        ready = has_period;
+        ChartHeaderView::Span bar;
+        if (!ChartHeaderView::room(header, {objects.dot_sensor_info, objects.label_sensor_value,
+                                            objects.label_sensor_info_unit, objects.btn_set_altitude},
+                                   {objects.btn_info_graph, objects.btn_back_1}, bar)) {
+            LOGE(kTag, "no room in the top bar for the period title");
+            ready = false;
+        } else {
+            span = ChartHeaderView::placeArrows(prev, next, bar);
+        }
+        const PeriodNav &nav = period_navs_[static_cast<size_t>(range)];
+        set_visible(prev, clock_set && ChartPeriod::canStep(nav.nav, ChartPeriod::Step::Back));
+        set_visible(next, clock_set && ChartPeriod::canStep(nav.nav, ChartPeriod::Step::Forward));
+        lv_obj_move_foreground(prev);
+        lv_obj_move_foreground(next);
     }
     set_visible(title, false);
+    if (!ready) {
+        lv_obj_add_flag(chart_period_title_, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    const ChartHeaderView::Fonts fonts{UiLocalization::bodyFont18(ui_language), UiLocalization::bodyFont14(ui_language)};
+    ChartHeaderTitle::Form form = ChartHeaderTitle::Form::Large;
+    if (!ChartHeaderView::place(chart_period_title_, span, fonts, text, form)) {
+        LOGE(kTag, "top bar title does not fit in %d px: %s", static_cast<int>(span.width()), text.one_line);
+    }
     lv_obj_clear_flag(chart_period_title_, LV_OBJ_FLAG_HIDDEN);
-    set_visible(prev, clock_set && ChartPeriod::canStep(nav.nav, ChartPeriod::Step::Back));
-    set_visible(next, clock_set && ChartPeriod::canStep(nav.nav, ChartPeriod::Step::Forward));
-    lv_obj_move_foreground(prev);
-    lv_obj_move_foreground(next);
+}
+
+const char *UiController::graph_range_text(TempGraphRange graph_range) {
+    // The short ranges' buttons say "1h", "3h" and "24h" in every language
+    // (ui/screens.c).
+    switch (graph_range) {
+        case TEMP_GRAPH_RANGE_1H: return "1h";
+        case TEMP_GRAPH_RANGE_3H: return "3h";
+        case TEMP_GRAPH_RANGE_24H: return "24h";
+        default: break;
+    }
+    LongRange range = LongRange::Month;
+    if (long_range_of(graph_range, range)) return kLongRangeSpecs[static_cast<size_t>(range)].button_text();
+    return nullptr;
 }
 
 void UiController::update_long_range_texts() {

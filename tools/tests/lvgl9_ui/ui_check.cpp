@@ -4,6 +4,8 @@
 #include "ui/screens.h"
 #include "ui/ChartBand.h"
 #include "ui/ChartFullScreenView.h"
+#include "ui/ChartHeaderTitle.h"
+#include "ui/ChartHeaderView.h"
 #include "ui/ChartPlot.h"
 #include "ui/ThemeColorStorage.h"
 #include "ui/UiCo2CardPresentation.h"
@@ -511,7 +513,6 @@ static void check_full_layout(lv_obj_t *panel, lv_obj_t *chart, lv_obj_t *last_r
         fail("full-screen arrow", "not in the top bar");
     if (arrow.x2 != back.x2 || arrow.y1 != back.y1 || arrow.y2 != back.y2)
         fail("full-screen arrow", "not at the back button's right end");
-    if (overlaps(g_full_arrow, objects.label_sensor_info_title)) fail("full-screen arrow", "covers the sensor name");
     for (lv_obj_t *button : {objects.btn_back_1, objects.btn_info_graph, objects.btn_chart_period_prev,
                              objects.btn_chart_period_next, objects.btn_set_altitude})
         if (!lv_obj_has_flag(button, LV_OBJ_FLAG_HIDDEN)) fail("full-screen chart", "a top-bar button is showing");
@@ -535,8 +536,6 @@ static void full_arrow_on(lv_obj_t *panel, lv_obj_t *chart, bool full) {
 static void full_screen_off() {
     if (g_full_saved.panel) ChartFullScreenView::leave(g_full_host, g_full_saved);
     if (g_full_arrow) lv_obj_add_flag(g_full_arrow, LV_OBJ_FLAG_HIDDEN);
-    for (lv_obj_t *obj : {objects.label_sensor_value, objects.label_sensor_info_unit, objects.dot_sensor_info})
-        show(obj, true);
 }
 
 // As UiController::on_chart_fullscreen_event and sync_chart_fullscreen.
@@ -549,8 +548,6 @@ static void full_screen_on(lv_obj_t *panel, lv_obj_t *chart) {
     if (ChartFullScreenView::enter(g_full_host, panel, chart, top_bar_buttons, g_full_saved) !=
         ChartFullScreenView::Enter::Entered)
         fail("full-screen chart", "layout");
-    for (lv_obj_t *obj : {objects.label_sensor_value, objects.label_sensor_info_unit, objects.dot_sensor_info})
-        show(obj, false);
 }
 
 // A one-line CO2 chart (24h, five-minute points) on its own page.
@@ -876,6 +873,222 @@ static const lv_font_t *font18_for(const Language &language) {
     return &ui_font_jet_reg_18;
 }
 
+// ---- Top bar title (docs/CHARTS_HISTORY.md, "Top bar title") -----------------
+// Placed by the firmware's own code (ui/ChartHeaderView.cpp), with the room
+// worked out as UiController::sync_chart_period_header does.
+
+static lv_obj_t *g_header_title = nullptr;
+
+enum class HeaderMode { Period, Full };
+
+static std::string fill_template(const char *tmpl, const char *month, const char *other_token, const char *other) {
+    std::string out = tmpl;
+    const auto put = [&out](const std::string &token, const char *value) {
+        const size_t at = out.find(token);
+        if (at == std::string::npos) fail("title template without", token.c_str());
+        out.replace(at, token.size(), value);
+    };
+    put("{month}", month);
+    put(other_token, other);
+    return out;
+}
+
+// Every Month and Year period title a language can show: the window's first
+// day in each month, its last day in the same or the next month (Month), or
+// the same or the next month a year earlier (Year); widest days only.
+static std::vector<ChartHeaderTitle::Text> period_titles(const Language &language) {
+    const char *const *t = language.texts;
+    std::vector<ChartHeaderTitle::Text> out;
+    const auto add = [&out](const std::string &from, const std::string &to) {
+        ChartHeaderTitle::Text text;
+        if (!ChartHeaderTitle::periodText(from.c_str(), to.c_str(), text)) fail("period title", from.c_str());
+        out.push_back(text);
+    };
+    for (int month = 0; month < 12; ++month) {
+        const char *first = t[K_LabelMonthShort1 + month];
+        const char *after = t[K_LabelMonthShort1 + (month + 1) % 12];
+        for (const char *day_from : {"28", "30"}) {
+            for (const char *day_to : {"29", "31"}) {
+                add(fill_template(t[K_LabelChartDayTitle], first, "{day}", day_from),
+                    fill_template(t[K_LabelChartDayTitle], after, "{day}", day_to));
+                add(fill_template(t[K_LabelChartDayTitle], first, "{day}", day_from),
+                    fill_template(t[K_LabelChartDayTitle], first, "{day}", day_to));
+            }
+        }
+        add(fill_template(t[K_LabelChartPeriodTitle], after, "{year}", "2025"),
+            fill_template(t[K_LabelChartPeriodTitle], first, "{year}", "2026"));
+        add(fill_template(t[K_LabelChartPeriodTitle], first, "{year}", "2025"),
+            fill_template(t[K_LabelChartPeriodTitle], first, "{year}", "2026"));
+    }
+    return out;
+}
+
+// The sensor names a top bar can show (UiControllerInfo) and the range names
+// (graph_range_text).
+static std::vector<const char *> sensor_names(const Language &language) {
+    const char *const *t = language.texts;
+    return {"CO2", "VOC", "NOx", "PM2.5", t[K_SensorInfoTitleTemperature], t[K_SensorInfoTitleFormaldehyde],
+            t[K_SensorInfoTitleRh], t[K_SensorInfoTitleAh], t[K_SensorInfoTitleDp], t[K_SensorInfoTitleMr],
+            t[K_LabelAqi]};
+}
+
+// As UiController::sync_chart_period_header: the room, the arrows (Period)
+// and the title placed in the first form that fits. False when none fits.
+static bool header_title(HeaderMode mode, const Language &language, const ChartHeaderTitle::Text &text,
+                         ChartHeaderTitle::Form &form, ChartHeaderView::Span &span) {
+    lv_obj_t *header = objects.container_settings_header_1;
+    if (!g_header_title) {
+        g_header_title = lv_label_create(header);
+        lv_obj_remove_flag(g_header_title, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    }
+    lv_obj_set_style_text_color(g_header_title, lv_obj_get_style_text_color(objects.label_sensor_info_title, LV_PART_MAIN),
+                                LV_PART_MAIN);
+    show(objects.label_sensor_info_title, false);
+    if (mode == HeaderMode::Full) {
+        show(objects.btn_chart_period_prev, false);
+        show(objects.btn_chart_period_next, false);
+        if (!ChartHeaderView::room(header, {objects.dot_sensor_info, objects.label_sensor_value,
+                                            objects.label_sensor_info_unit},
+                                   {g_full_arrow}, span))
+            fail("top bar title", "no room in full screen");
+    } else {
+        ChartHeaderView::Span bar;
+        if (!ChartHeaderView::room(header, {objects.dot_sensor_info, objects.label_sensor_value,
+                                            objects.label_sensor_info_unit, objects.btn_set_altitude},
+                                   {objects.btn_info_graph, objects.btn_back_1}, bar))
+            fail("top bar title", "no room for the period");
+        span = ChartHeaderView::placeArrows(objects.btn_chart_period_prev, objects.btn_chart_period_next, bar);
+        show(objects.btn_chart_period_prev, true);
+        show(objects.btn_chart_period_next, true);
+        lv_obj_move_foreground(objects.btn_chart_period_prev);
+        lv_obj_move_foreground(objects.btn_chart_period_next);
+    }
+    const ChartHeaderView::Fonts fonts{font18_for(language), language.font14};
+    const bool fits = ChartHeaderView::place(g_header_title, span, fonts, text, form);
+    show(g_header_title, true);
+    return fits;
+}
+
+// A one-line text's width in `font`, measured on a scratch label.
+static int32_t text_px(const char *text, const lv_font_t *font) {
+    static lv_obj_t *scratch = nullptr;
+    if (!scratch) {
+        scratch = lv_label_create(lv_layer_top());
+        lv_obj_add_flag(scratch, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_set_style_text_font(scratch, font, LV_PART_MAIN);
+    lv_label_set_text(scratch, text);
+    lv_obj_update_layout(scratch);
+    return lv_obj_get_width(scratch);
+}
+
+// The title clear of everything else shown in the top bar and inside it.
+static void check_header_title(const char *what) {
+    lv_obj_t *header = objects.container_settings_header_1;
+    lv_obj_update_layout(header);
+    lv_area_t bar, title;
+    lv_obj_get_coords(header, &bar);
+    lv_obj_get_coords(g_header_title, &title);
+    if (title.y1 < bar.y1 || title.y2 > bar.y2 || title.x1 < bar.x1 || title.x2 > bar.x2)
+        fail(what, "title outside the top bar");
+    for (lv_obj_t *other : {objects.dot_sensor_info, objects.label_sensor_value, objects.label_sensor_info_unit,
+                            objects.btn_set_altitude, objects.btn_chart_period_prev, objects.btn_chart_period_next,
+                            objects.btn_info_graph, objects.btn_back_1, g_full_arrow}) {
+        if (other && !lv_obj_has_flag(other, LV_OBJ_FLAG_HIDDEN) && overlaps(other, g_header_title))
+            fail(what, "title overlaps a top-bar object");
+    }
+}
+
+// Every language's every period title (Period) or every sensor's full-screen
+// title on every range (Full) fits the top bar as it is set up now. Returns
+// the widest one-line text seen and its language, to draw.
+static void check_header_titles(HeaderMode mode, const char *what, std::string &widest, const Language *&widest_language) {
+    int32_t widest_px = -1;
+    const char *const short_ranges[] = {"1h", "3h", "24h"};
+    for (const Language &language : kLanguages) {
+        const std::vector<ChartHeaderTitle::Text> periods = period_titles(language);
+        std::vector<ChartHeaderTitle::Text> texts;
+        if (mode == HeaderMode::Period) {
+            texts = periods;
+        } else {
+            const char *const *t = language.texts;
+            for (const char *name : sensor_names(language)) {
+                ChartHeaderTitle::Text text;
+                for (const char *range : short_ranges) {
+                    if (!ChartHeaderTitle::fullText(name, range, nullptr, text)) fail(what, name);
+                    texts.push_back(text);
+                }
+                if (!ChartHeaderTitle::fullText(name, t[K_LabelChartRangeLifetime], nullptr, text)) fail(what, name);
+                texts.push_back(text);
+                for (const ChartHeaderTitle::Text &period : periods) {
+                    for (int key : {K_LabelChartRangeMonth, K_LabelChartRangeYear}) {
+                        if (!ChartHeaderTitle::fullText(name, t[key], period.one_line, text)) fail(what, name);
+                        texts.push_back(text);
+                    }
+                }
+            }
+        }
+        int counts[ChartHeaderTitle::kFormCount] = {};
+        for (const ChartHeaderTitle::Text &text : texts) {
+            ChartHeaderTitle::Form form;
+            ChartHeaderView::Span span;
+            if (!header_title(mode, language, text, form, span)) {
+                std::fprintf(stderr, "%s, %s: no form fits %d px\n", what, language.name, static_cast<int>(span.width()));
+                fail(what, text.one_line);
+            }
+            check_header_title(what);
+            ++counts[static_cast<size_t>(form)];
+            const int32_t px = text_px(text.one_line, font18_for(language));
+            if (px > widest_px) {
+                widest_px = px;
+                widest = text.one_line;
+                widest_language = &language;
+            }
+        }
+        std::printf("%s, %s: %zu titles, %d in 18 px, %d in 14 px, %d on two lines\n", what, language.name,
+                    texts.size(), counts[0], counts[1], counts[2]);
+    }
+}
+
+// Draws one title in the top bar as it is set up now.
+static void draw_header_title(HeaderMode mode, const Language &language, const char *one_line, const char *two_lines) {
+    ChartHeaderTitle::Text text;
+    std::snprintf(text.one_line, sizeof(text.one_line), "%s", one_line);
+    std::snprintf(text.two_lines, sizeof(text.two_lines), "%s", two_lines);
+    ChartHeaderTitle::Form form;
+    ChartHeaderView::Span span;
+    if (!header_title(mode, language, text, form, span)) fail("top bar title", one_line);
+    check_header_title("top bar title");
+    std::printf("top bar title \"%s\" (%s): form %d in %d px\n", one_line, language.name, static_cast<int>(form),
+                static_cast<int>(span.width()));
+}
+
+// The sensor page's top bar for a sensor with its chart shown: dot, value,
+// unit, chart/text and back as the info page sets them; pressure's altitude
+// button when `altitude`. In full screen (`full`) the buttons stay as
+// ChartFullScreenView::hideButtons left them.
+static void set_chart_header(const char *name, const char *value, const char *unit, bool altitude, bool full) {
+    lv_label_set_text(objects.label_sensor_info_title, name);
+    lv_label_set_text(objects.label_sensor_value, value);
+    lv_label_set_text(objects.label_sensor_info_unit, unit);
+    for (lv_obj_t *obj : {objects.dot_sensor_info, objects.label_sensor_value, objects.label_sensor_info_unit})
+        show(obj, true);
+    if (full) return;
+    show(objects.btn_info_graph, true);
+    show(objects.btn_back_1, true);
+    show(objects.btn_set_altitude, altitude);
+    lv_obj_add_state(objects.btn_info_graph, LV_STATE_CHECKED);
+}
+
+// Back to the generated top bar: the sensor's name, no arrows, no title.
+static void clear_chart_header() {
+    if (g_header_title) show(g_header_title, false);
+    show(objects.btn_chart_period_prev, false);
+    show(objects.btn_chart_period_next, false);
+    show(objects.btn_set_altitude, false);
+    show(objects.label_sensor_info_title, true);
+}
+
 static void set_more_texts(const Language &language) {
     const char *const *t = language.texts;
     const lv_font_t *f14 = language.font14;
@@ -1086,7 +1299,9 @@ int main(int argc, char **argv) {
         objects.page_sensors_info, objects.page_sensors_info,
         objects.page_settings_more, objects.page_settings_more,
         objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
-        objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info};
+        objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
+        objects.page_sensors_info, objects.page_sensors_info, objects.page_sensors_info,
+        objects.page_sensors_info};
     for (size_t index = 0; index < sizeof(screens) / sizeof(*screens); ++index) {
         assert(screens[index]);
         if (index == 15) {
@@ -1128,12 +1343,17 @@ int main(int argc, char **argv) {
             show(g_full_host, true);
             ChartFullScreenView::hideButtons(g_full_saved);  // after the page's own drawing, as the device
             full_arrow_on(objects.temperature_info_graph, objects.chart_temp_info, true);
+            set_chart_header(kEn[K_SensorInfoTitleTemperature], "21.6", "\u00b0C", false, true);
+            draw_header_title(HeaderMode::Full, kLanguages[0], "Temperature | 24h", "Temperature\n24h");
         }
         if (index == 25) {
             draw_temp_chart(240, 3.0, 30, 24.0, objects.btn_temp_range_month);
             show(g_full_host, true);
             ChartFullScreenView::hideButtons(g_full_saved);  // after the page's own drawing, as the device
             full_arrow_on(objects.temperature_info_graph, objects.chart_temp_info, true);
+            set_chart_header(kEn[K_SensorInfoTitleTemperature], "21.6", "\u00b0C", false, true);
+            draw_header_title(HeaderMode::Full, kLanguages[0], "Temperature | Month | Nov 30 \u2013 Dec 29",
+                              "Temperature | Month\nNov 30 \u2013 Dec 29");
         }
         if (index == 26) {
             full_screen_off();
@@ -1141,9 +1361,12 @@ int main(int argc, char **argv) {
             draw_co2_chart();
             ChartFullScreenView::hideButtons(g_full_saved);
             full_arrow_on(objects.co2_info_graph, objects.chart_co2_info, true);
+            set_chart_header("CO2", "488", "ppm", false, true);
+            draw_header_title(HeaderMode::Full, kLanguages[0], "CO2 | 24h", "CO2\n24h");
         }
         if (index == 27) {
             full_screen_off();
+            clear_chart_header();
             draw_co2_chart();
             full_arrow_on(objects.co2_info_graph, objects.chart_co2_info, false);
         }
@@ -1154,6 +1377,57 @@ int main(int argc, char **argv) {
         // switch off, then on (24h); absolute humidity 3h; mold risk Month;
         // AQI with the switch off, then on (24h).
         if (index >= 30 && index <= 35) set_derived_example(static_cast<int>(index) - 30);
+        // The top bar's title (docs/CHARTS_HISTORY.md, "Top bar title"): every
+        // language's every Month and Year title fits between the ‹ › arrows
+        // on the CO2 page and on the pressure page (whose altitude button
+        // leaves the least room), and every sensor's full-screen title on
+        // every range fits beside the dot and value. Each draws the CO2
+        // Month example, then the widest title found.
+        if (index == 36 || index == 37) {
+            const bool pressure = index == 37;
+            full_screen_off();
+            draw_co2_chart();
+            lv_obj_remove_state(objects.btn_co2_range_24h, LV_STATE_CHECKED);
+            lv_obj_add_state(objects.btn_co2_range_month, LV_STATE_CHECKED);
+            set_chart_header(pressure ? "Pressure" : "CO2", pressure ? "1013" : "488", pressure ? "hPa" : "ppm",
+                             pressure, false);
+            std::string widest;
+            const Language *widest_language = &kLanguages[0];
+            check_header_titles(HeaderMode::Period, pressure ? "pressure period title" : "CO2 period title", widest,
+                                widest_language);
+            if (pressure) {
+                const std::string dash = " \u2013 ";
+                const size_t at = widest.find(dash);
+                const std::string two = widest.substr(0, at) + " \u2013\n" + widest.substr(at + dash.size());
+                draw_header_title(HeaderMode::Period, *widest_language, widest.c_str(), two.c_str());
+            } else {
+                draw_header_title(HeaderMode::Period, kLanguages[0], "Nov 30 \u2013 Dec 29", "Nov 30 \u2013\nDec 29");
+            }
+        }
+        if (index == 38 || index == 39) {
+            full_screen_off();
+            clear_chart_header();
+            full_screen_on(objects.co2_info_graph, objects.chart_co2_info);
+            draw_co2_chart();
+            lv_obj_remove_state(objects.btn_co2_range_24h, LV_STATE_CHECKED);
+            lv_obj_add_state(objects.btn_co2_range_month, LV_STATE_CHECKED);
+            ChartFullScreenView::hideButtons(g_full_saved);
+            full_arrow_on(objects.co2_info_graph, objects.chart_co2_info, true);
+            set_chart_header("CO2", "488", "ppm", false, true);
+            if (index == 38) {
+                draw_header_title(HeaderMode::Full, kLanguages[0], "CO2 | Month | Nov 30 \u2013 Dec 29",
+                                  "CO2 | Month\nNov 30 \u2013 Dec 29");
+            } else {
+                std::string widest;
+                const Language *widest_language = &kLanguages[0];
+                check_header_titles(HeaderMode::Full, "full-screen title", widest, widest_language);
+                // The widest is "name | range | period": two lines break
+                // before the period.
+                const size_t at = widest.rfind(" | ");
+                const std::string two = widest.substr(0, at) + "\n" + widest.substr(at + 3);
+                draw_header_title(HeaderMode::Full, *widest_language, widest.c_str(), two.c_str());
+            }
+        }
         lv_screen_load(screens[index]);
         if (index == 31 || index == 33) {
             // Dew point and mold risk charts: the MR/DP buttons clear of the chart.
@@ -1171,8 +1445,8 @@ int main(int argc, char **argv) {
             lv_obj_t *chart = index == 23 ? objects.chart_temp_info : objects.chart_co2_info;
             check_full_layout(panel, chart, index == 23 ? objects.btn_temp_range_all : objects.btn_co2_range_all, false);
         }
-        if (index >= 24 && index <= 26) {
-            const bool co2 = index == 26;
+        if ((index >= 24 && index <= 26) || index == 38 || index == 39) {
+            const bool co2 = index == 26 || index >= 38;
             check_full_layout(co2 ? objects.co2_info_graph : objects.temperature_info_graph,
                               co2 ? objects.chart_co2_info : objects.chart_temp_info,
                               co2 ? objects.btn_co2_range_all : objects.btn_temp_range_all, true);
@@ -1198,5 +1472,5 @@ int main(int argc, char **argv) {
     // checked after the last screen, and the process ends here.
     std::puts("All 15 generated screens, CO2 warmup, the weather-on temperature card in every language and the "
               "two-line temperature chart, Settings with MORE and the MORE page in every language, and the full-screen chart arrow and layout "
-              "(temperature 24h and Month, CO2), the MORE page with the SD-card-required and history-busy notes, and the derived-reading pages (switch off and charts) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
+              "(temperature 24h and Month, CO2), the top bar title on the CO2 and pressure pages and in full screen in every language, the MORE page with the SD-card-required and history-busy notes, and the derived-reading pages (switch off and charts) rendered; the longest version fits the boot, diagnostics and About texts; all 65536 saved RGB565 colors round-trip.");
 }

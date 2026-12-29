@@ -96,13 +96,13 @@ void UiController::sync_chart_fullscreen() {
     ChartFullScreenView::placeArrow(chart_full_arrow_, panel, chart, objects.btn_back_1, full, icon);
 
     if (full) {
-        // Only the chart, the sensor's name (or the period title) and the
-        // arrow: no other button, value, unit or dot. The redraw's own rules
-        // show some of these again, so this runs after them every time.
+        // Only the chart, the arrow and the top bar's dot, value, unit and
+        // title (sensor, range and period, sync_chart_period_header): no
+        // other button. The redraw's own rules show some buttons again, so
+        // this runs after them every time, and the title is placed after the
+        // buttons are hidden and the arrow is in the top bar.
         ChartFullScreenView::hideButtons(chart_full_saved_);
-        set_visible(objects.label_sensor_value, false);
-        set_visible(objects.label_sensor_info_unit, false);
-        set_visible(objects.dot_sensor_info, false);
+        sync_chart_period_header();
     }
 }
 

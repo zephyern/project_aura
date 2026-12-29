@@ -118,6 +118,18 @@ struct Token {
 // the result does not fit.
 bool fillTemplate(const char *title_template, const Token *tokens, size_t token_count, char *out, size_t len);
 
+// Between a window's first and last day in its title, with a space either
+// side (U+2013, in every UI font: tools/check_ui_font_coverage.py).
+constexpr const char *kTitleDash = "\u2013";
+// Room for one end of a window's title (formatWindowEnds).
+constexpr size_t kWindowEndCapacity = 48;
+
+// A window's first and last day as its title shows them (formatWindowTitle),
+// each on its own, for a title that breaks between them
+// (ui/ChartHeaderTitle.h). False as formatWindowTitle.
+bool formatWindowEnds(Rolling kind, const Window &window, const char *day_template, const char *month_template,
+                      const char *(*month_name)(int month), char *from, size_t from_len, char *to, size_t to_len);
+
 // A window's title: its first and last day joined by " – ". Month: each day
 // from `day_template` ("{month}" and "{day}"), e.g. "Nov 29 – Dec 28". Year:
 // each day's month from `month_template` ("{month}" and "{year}"), e.g.
