@@ -338,7 +338,8 @@ const char kDashboardPageTemplateAp[] PROGMEM = R"HTML_DASH_AP(
     .multi-axis span { position: absolute; transform: translateY(-50%); white-space: nowrap; }
     .multi-axis.left span { right: 0; }
     .multi-axis.right span { left: 0; }
-    .multi-units { display: flex; justify-content: space-between; font-size: 11px; font-weight: 700; color: #9ca3af; margin-bottom: 4px; }
+    .multi-units { display: flex; justify-content: space-between; align-items: center; font-size: 11px; font-weight: 700; color: #9ca3af; margin-bottom: 4px; }
+    .multi-units .chart-period-bar { margin: 0; }
     .multi-plot .chart-svg-wrap { height: 220px; }
     .multi-times { display: flex; justify-content: space-between; font-size: 10px; color: #6b7280; margin-top: 4px; }
     .multi-legend { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
@@ -4887,9 +4888,10 @@ function renderChartsError(message) {
 // ── Multi-sensor chart (charts.multi_enabled; docs/CHARTS_HISTORY.md) ──
 // As on the device: while the setting is on, each chart gets a Compare button
 // (the device: hold the chart) that adds its lines to the ones already chosen
-// and opens one chart of several sensors over 1h, 3h or 24h, one unit per Y
-// axis (two at most), with LINES to pick them by unit and legend chips that
-// hide a line without dropping it. Kept in memory until the page reloads.
+// and opens one chart of several sensors over 1h, 3h or 24h (and Month, Year
+// and All while long-term history is on), one unit per Y axis (two at most),
+// with LINES to pick them by unit and legend chips that hide a line without
+// dropping it. Kept in memory until the page reloads.
 const MULTI_RANGES = ['1h', '3h', '24h'];
 const MULTI_DIVISIONS = 4;
 const MULTI_THIRD_UNIT = 'Only two units fit, one per side. Remove the lines of one unit first.';
@@ -4902,6 +4904,12 @@ const multiChart = {
   linesOpen: false,
   thirdUnit: false,
   gasUnit: null,        // the optional gas unit the selection was made with
+  // Month, Year and All (the sensor charts' rules, kept apart from theirs):
+  period: null,         // window on show: 0 ends today, -1 the one before; null: the current one
+  periods: null,        // { oldest, latest } from the device's last answer
+  window: null,         // { range, period, first_day, last_day } of the window on show
+  longCache: null,      // { id, hour, answers }: each line's /api/charts/long answer
+  message: '',          // the device's message when the window cannot be read
 };
 
 function multiChartEnabled() {
@@ -4909,16 +4917,20 @@ function multiChartEnabled() {
 }
 
 // Every sensor the page charts, with the name, unit and colour of its chart.
+// Weather on: the outdoor temperature too, after the indoor one, with the
+// temperature chart's outdoor colour and name and the same unit, so it shares
+// that axis.
 function multiChartSensors() {
   const out = [];
   Object.keys(CHART_LAYOUTS).forEach(group => CHART_LAYOUTS[group]
     .filter(shouldShowChartCard)
     .map(chartCardForState)
-    .forEach(card => card.lines.forEach(line => {
+    .forEach(card => (chartOutdoorOn() && card.lines.some(line => line && line.key === 'temperature')
+      ? card.lines.concat([OUTDOOR_TEMP_LINE]) : card.lines).forEach(line => {
       let unit = line.unit || card.unit || '';
       let name = line.name || line.key.toUpperCase();
       let digits = Number.isInteger(line.digits) ? line.digits : 1;
-      if (line.key === 'temperature') unit = temperatureUnitLabel(settings.tempUnit);
+      if (line.key === 'temperature' || line.key === 'outdoor_temp') unit = temperatureUnitLabel(settings.tempUnit);
       if (line.key === 'pressure') {
         unit = pressureUnitLabel(settings.tempUnit);
         name = pressureLabelText();
@@ -5052,8 +5064,64 @@ function closeMultiChart() {
 }
 
 // Turned off while open: back to the sensor charts, as on the device.
+// Long-term history off: back to 3h, as the sensor charts do. Weather off:
+// the outdoor line goes and frees its axis if it was the last of its unit.
 function syncMultiChart() {
   if (multiChart.open && !multiChartEnabled()) closeMultiChart();
+  if (isLongRange(multiChart.range) && deviceLongHistoryOn !== true) selectMultiRange('3h', false);
+  if (!chartOutdoorOn() && multiChart.lines.includes('outdoor_temp')) {
+    multiChart.lines = multiChart.lines.filter(k => k !== 'outdoor_temp');
+    delete multiChart.hidden.outdoor_temp;
+    multiChart.axes = multiChart.axes.map(unit =>
+      unit !== null && multiChart.lines.some(k => { const s = multiSensor(k); return s && s.unit === unit; }) ? unit : null);
+  }
+}
+
+// 1h, 3h and 24h, then Month, Year and All while long-term history is on,
+// as the sensor charts' buttons.
+function multiChartRanges() {
+  return deviceLongHistoryOn === true ? MULTI_RANGES.concat(LONG_RANGES.map(r => r.range)) : MULTI_RANGES;
+}
+
+function multiRangeLabel(range) {
+  const spec = LONG_RANGES.find(r => r.range === range);
+  return spec ? spec.label : range;
+}
+
+// A new range starts on its current window, as the sensor charts do.
+function selectMultiRange(range, refresh) {
+  multiChart.range = range;
+  multiChart.period = null;
+  multiChart.periods = null;
+  multiChart.window = null;
+  multiChart.message = '';
+  if (refresh !== false) refreshCharts().catch(() => {});
+}
+
+// The window shown by the period row: the one chosen, else the device's latest.
+function multiPeriodShown() {
+  if (multiChart.period !== null) return multiChart.period;
+  return multiChart.periods ? multiChart.periods.latest : null;
+}
+
+// "Nov 29 \u2013 Dec 28" / "Dec 2025 \u2013 Dec 2026", or the button's name
+// until the device sent that window's days.
+function multiPeriodTitle() {
+  const range = multiChart.range;
+  const period = multiPeriodShown();
+  const w = multiChart.window;
+  if (period === null || !w || w.range !== range || w.period !== period) return multiRangeLabel(range);
+  return windowDay(range, w.first_day) + ' \u2013 ' + windowDay(range, w.last_day);
+}
+
+// ‹ › step a whole window, between the oldest one and the one ending today.
+function stepMultiPeriod(delta) {
+  if (!multiChart.periods) return;
+  const next = multiPeriodShown() + delta;
+  if (next < multiChart.periods.oldest || next > multiChart.periods.latest) return;
+  multiChart.period = next;
+  multiChart.window = null;
+  refreshCharts().catch(() => {});
 }
 
 function multiNiceStep(value) {
@@ -5108,6 +5176,65 @@ async function readMultiRows(signal) {
   return [...byTs.values()].sort((a, b) => a._ts - b._ts);
 }
 
+// Month, Year or All: each chosen line's own /api/charts/long answer (one
+// request per line, the sensor charts' reader), kept like theirs: read again
+// only when the range or window changes or the hour does. { rows }, or
+// { error } with the device's message; null when a newer refresh started.
+// Busy keeps what is on show for this window, as the sensor charts do.
+async function readMultiLongRows(token, signal) {
+  const sensors = multiChart.lines.map(multiSensor).filter(Boolean);
+  const range = multiChart.range;
+  const period = multiChart.period !== null ? String(multiChart.period) : 'latest';
+  const hour = Math.floor(Date.now() / 3600000);
+  const id = range + '|' + period;
+  const old = multiChart.longCache && multiChart.longCache.id === id ? multiChart.longCache : null;
+  const answers = old && old.hour === hour ? { ...old.answers } : {};
+  // readLongChart keeps the sensor charts' window; theirs stays theirs.
+  const saved = [chartPeriods, chartWindow];
+  try {
+    for (const s of sensors) {
+      if (answers[s.key]) continue;
+      chartPeriods = null;
+      const read = await readLongChart(range, s.key, period, signal);
+      if (token !== chartsRefreshToken) return null;
+      if (chartPeriods) multiChart.periods = chartPeriods;
+      if (read.error) {
+        if (read.status === 'busy' && old) return { rows: multiLongRows(range, sensors, old.answers) };
+        return { error: read.error };
+      }
+      answers[s.key] = read.value;
+    }
+  } finally {
+    chartPeriods = saved[0];
+    chartWindow = saved[1];
+  }
+  multiChart.longCache = { id, hour, answers };
+  const first = sensors.length ? answers[sensors[0].key] : null;
+  if (first && isNum(first.first_day) && isNum(first.last_day)) {
+    multiChart.window = { range, period: first.period, first_day: first.first_day, last_day: first.last_day };
+  }
+  return { rows: multiLongRows(range, sensors, answers) };
+}
+
+// One row per slot middle of the lines, each line's value at it as the
+// device draws it (lineValueAt). Lines only: the band and the slots' min and
+// max are not read, so the axes fit the lines alone.
+function multiLongRows(range, sensors, answers) {
+  const format = range === 'year' ? formatYearDay : range === 'lifetime' ? formatLifetimeDay : formatMonthTime;
+  const lines = sensors
+    .filter(s => answers[s.key] && answers[s.key].line && Array.isArray(answers[s.key].line.mean))
+    .map(s => ({ key: s.key, line: answers[s.key].line }));
+  const times = new Set();
+  lines.forEach(({ line }) => {
+    for (let i = 0; i < line.mean.length; ++i) times.add(line.start + i * line.slot_seconds + line.slot_seconds / 2);
+  });
+  return [...times].sort((a, b) => a - b).map(ts => {
+    const row = { _ts: ts, _time: format(ts) };
+    lines.forEach(({ key, line }) => { row[key] = convertChartValueByKey(key, lineValueAt(line, ts), settings.tempUnit); });
+    return row;
+  });
+}
+
 function multiLinePath(rows, key, yFor) {
   const xFor = i => rows.length <= 1 ? 0 : (i / (rows.length - 1)) * 100;
   const pts = rows.map((row, i) => ({ x: xFor(i), y: isNum(row[key]) ? yFor(row[key]) : null, v: row[key] }));
@@ -5126,7 +5253,9 @@ function renderMultiChart(rows) {
     return vals.length ? multiAxisFit(Math.min(...vals), Math.max(...vals)) : null;
   });
   let svg = '<div class="no-data">Pick lines to compare</div>';
-  if (visible.length && rows.length >= 2) {
+  if (multiChart.message) {
+    svg = `<div class="no-data chart-error">${esc(multiChart.message)}</div>`;
+  } else if (visible.length && rows.length >= 2) {
     let paths = '';
     visible.forEach(s => {
       const axis = axes[multiChart.axes.indexOf(s.unit)];
@@ -5155,8 +5284,18 @@ function renderMultiChart(rows) {
     }
     return `<div class="multi-axis ${side}">${html}</div>`;
   };
-  const rangeBtns = MULTI_RANGES.map(r =>
-    `<button class="seg-btn${r === multiChart.range ? ' active' : ''}" type="button" data-multi-range="${r}">${r}</button>`).join('');
+  const rangeBtns = multiChartRanges().map(r =>
+    `<button class="seg-btn${r === multiChart.range ? ' active' : ''}" type="button" data-multi-range="${r}">${esc(multiRangeLabel(r))}</button>`).join('');
+  let periodRow = '';
+  if (hasChartPeriods(multiChart.range)) {
+    const shown = multiPeriodShown();
+    const p = multiChart.periods;
+    const canBack = shown !== null && p && shown > p.oldest;
+    const canForward = shown !== null && p && shown < p.latest;
+    periodRow = `<div class="chart-period-bar"><button type="button" class="chart-period-btn${canBack ? '' : ' is-hidden'}" id="multiPeriodPrev" aria-label="Previous">\u2039</button>` +
+      `<span class="chart-period-title" id="multiPeriodTitle">${esc(multiPeriodTitle())}</span>` +
+      `<button type="button" class="chart-period-btn${canForward ? '' : ' is-hidden'}" id="multiPeriodNext" aria-label="Next">\u203A</button></div>`;
+  }
   const chips = sensors.map(s =>
     `<button class="multi-chip${multiChart.hidden[s.key] ? ' off' : ''}" type="button" data-multi-chip="${esc(s.key)}"><span class="multi-dot" style="background:${s.color}"></span>${esc(s.name)}</button>`).join('');
   let linesHtml = '';
@@ -5179,16 +5318,14 @@ function renderMultiChart(rows) {
       <button class="multi-btn${multiChart.linesOpen ? ' active' : ''}" type="button" id="multiLinesBtn">Lines</button>
       <button class="multi-btn" type="button" id="multiBackBtn">Back</button>
     </div>
-    <div class="multi-units"><span>${esc(multiChart.axes[0] || '')}</span><span>${esc(multiChart.axes[1] || '')}</span></div>
+    <div class="multi-units"><span>${esc(multiChart.axes[0] || '')}</span>${periodRow}<span>${esc(multiChart.axes[1] || '')}</span></div>
     <div class="multi-plot">${axisLabels('left', axes[0])}<div class="chart-svg-wrap">${svg}</div>${axisLabels('right', axes[1])}</div>
     <div class="multi-times"><span>${esc(first)}</span><span>${esc(last)}</span></div>
     <div class="multi-legend">${chips}</div>
     ${linesHtml}
   </div>`;
-  el.querySelectorAll('[data-multi-range]').forEach(btn => btn.addEventListener('click', () => {
-    multiChart.range = btn.getAttribute('data-multi-range');
-    refreshCharts().catch(() => {});
-  }));
+  el.querySelectorAll('[data-multi-range]').forEach(btn => btn.addEventListener('click', () =>
+    selectMultiRange(btn.getAttribute('data-multi-range'))));
   el.querySelectorAll('[data-multi-chip]').forEach(btn => btn.addEventListener('click', () => {
     const key = btn.getAttribute('data-multi-chip');
     if (multiChart.hidden[key]) delete multiChart.hidden[key]; else multiChart.hidden[key] = true;
@@ -5204,11 +5341,24 @@ function renderMultiChart(rows) {
     renderMultiChart(rows);
   });
   document.getElementById('multiBackBtn').addEventListener('click', closeMultiChart);
+  if (periodRow) {
+    document.getElementById('multiPeriodPrev').addEventListener('click', () => stepMultiPeriod(-1));
+    document.getElementById('multiPeriodNext').addEventListener('click', () => stepMultiPeriod(1));
+  }
 }
 
 async function refreshMultiChart(token, signal) {
-  const rows = await readMultiRows(signal);
-  if (token !== chartsRefreshToken) return;
+  let rows;
+  if (isLongRange(multiChart.range)) {
+    const read = await readMultiLongRows(token, signal);
+    if (!read || token !== chartsRefreshToken) return;
+    multiChart.message = read.error || '';
+    rows = read.rows || [];
+  } else {
+    rows = await readMultiRows(signal);
+    if (token !== chartsRefreshToken) return;
+    multiChart.message = '';
+  }
   renderMultiChart(rows);
 }
 

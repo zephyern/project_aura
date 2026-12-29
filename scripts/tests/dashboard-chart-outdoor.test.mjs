@@ -114,7 +114,7 @@ test('on, the card draws both lines with their bands and shows both values, indo
   assert.match(html, /<span class="chart-latest-item" style="color:#f59e0b">21.4<\/span>\s*<span class="chart-latest-item" style="color:#00e5ff">-2.5<\/span>/);
   assert.match(html, /<span>min <b style="color:#f59e0b">20.5<\/b> \/ <b style="color:#00e5ff">-4.8<\/b> \u00B0C<\/span>/);
   assert.match(html, /<span>max <b style="color:#f59e0b">22.3<\/b> \/ <b style="color:#00e5ff">1.5<\/b> \u00B0C<\/span>/);
-  // The multi-sensor chart has no outdoor line yet, as on the device.
+  // Compare adds the indoor line only; the outdoor one is picked from Lines.
   assert.match(html, /data-keys="temperature"/);
 });
 
