@@ -102,6 +102,26 @@ void test_dot_is_yellow_when_the_age_cannot_be_told() {
                       static_cast<int>(UiOutdoorTemp::dot(S::Ok, 0, 1800000000, true)));
 }
 
+void test_dot_look_by_day_is_the_plain_colour() {
+    using UiOutdoorTemp::Dot;
+    using L = UiOutdoorTemp::DotLook;
+    TEST_ASSERT_EQUAL(static_cast<int>(L::Grey), static_cast<int>(UiOutdoorTemp::dotLook(Dot::Neutral, false)));
+    TEST_ASSERT_EQUAL(static_cast<int>(L::Green), static_cast<int>(UiOutdoorTemp::dotLook(Dot::Fresh, false)));
+    TEST_ASSERT_EQUAL(static_cast<int>(L::Yellow), static_cast<int>(UiOutdoorTemp::dotLook(Dot::Stale, false)));
+    TEST_ASSERT_EQUAL(static_cast<int>(L::Red), static_cast<int>(UiOutdoorTemp::dotLook(Dot::Failed, false)));
+}
+
+// At night the dot dims like the sensor dots: a good reading is grey, not a
+// bright green beside every other grey dot; only a failure stays bright.
+void test_dot_look_at_night_dims_like_the_sensor_dots() {
+    using UiOutdoorTemp::Dot;
+    using L = UiOutdoorTemp::DotLook;
+    TEST_ASSERT_EQUAL(static_cast<int>(L::Grey), static_cast<int>(UiOutdoorTemp::dotLook(Dot::Neutral, true)));
+    TEST_ASSERT_EQUAL(static_cast<int>(L::Grey), static_cast<int>(UiOutdoorTemp::dotLook(Dot::Fresh, true)));
+    TEST_ASSERT_EQUAL(static_cast<int>(L::NightYellow), static_cast<int>(UiOutdoorTemp::dotLook(Dot::Stale, true)));
+    TEST_ASSERT_EQUAL(static_cast<int>(L::Red), static_cast<int>(UiOutdoorTemp::dotLook(Dot::Failed, true)));
+}
+
 int main(int, char **) {
     UNITY_BEGIN();
     RUN_TEST(test_off_keeps_the_card_whole);
@@ -113,5 +133,7 @@ int main(int, char **) {
     RUN_TEST(test_dot_is_red_for_every_failure);
     RUN_TEST(test_dot_ages_from_green_to_yellow);
     RUN_TEST(test_dot_is_yellow_when_the_age_cannot_be_told);
+    RUN_TEST(test_dot_look_by_day_is_the_plain_colour);
+    RUN_TEST(test_dot_look_at_night_dims_like_the_sensor_dots);
     return UNITY_END();
 }

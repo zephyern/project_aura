@@ -262,7 +262,7 @@ private:
     lv_chart_series_t *ensure_outdoor_temp_series(lv_obj_t *chart);
     void remove_outdoor_temp_series(lv_obj_t *chart);
     void update_temp_chart_legend(bool shown);
-    lv_color_t outdoor_dot_color(UiOutdoorTemp::Dot dot);
+    lv_color_t outdoor_dot_color(UiOutdoorTemp::DotLook look);
     // The outdoor temperature line, on the temperature chart and the multi-sensor chart.
     static constexpr uint32_t kOutdoorTempLineColour = MultiChartPalette::kOutdoorTemperature;
     void set_rh_info_mode(bool graph_mode);
@@ -1414,6 +1414,7 @@ private:
     WeatherManager::Snapshot outdoor_shown_{};
     bool outdoor_units_c_shown_ = true;
     bool outdoor_drawn_ = false;
+    bool outdoor_night_shown_ = false;
     UiOutdoorTemp::Dot outdoor_dot_shown_ = UiOutdoorTemp::Dot::Neutral;
     lv_obj_t *temp_chart_legend_ = nullptr;      // INDOOR chip
     lv_obj_t *temp_chart_legend_out_ = nullptr;  // OUTDOOR chip

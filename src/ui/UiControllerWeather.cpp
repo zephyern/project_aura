@@ -60,12 +60,14 @@ void UiController::update_temp_card_weather() {
     const UiOutdoorTemp::Dot dot =
         UiOutdoorTemp::dot(snap.status, snap.dt, time(nullptr), timeManager.isSystemTimeTrusted());
     if (outdoor_drawn_ && snap.seq == outdoor_shown_.seq && snap.status == outdoor_shown_.status &&
-        temp_units_c == outdoor_units_c_shown_ && dot == outdoor_dot_shown_) {
+        temp_units_c == outdoor_units_c_shown_ && dot == outdoor_dot_shown_ &&
+        night_mode == outdoor_night_shown_) {
         return;
     }
     outdoor_shown_ = snap;
     outdoor_dot_shown_ = dot;
     outdoor_units_c_shown_ = temp_units_c;
+    outdoor_night_shown_ = night_mode;
     outdoor_state_ = state;
     outdoor_drawn_ = true;
 
@@ -79,18 +81,21 @@ void UiController::update_temp_card_weather() {
         safe_label_set_text(objects.label_temp_out_value, value);
         safe_label_set_text_static(objects.label_temp_out_unit, temp_units_c ? UiText::UnitC() : UiText::UnitF());
         safe_label_set_text_static(objects.label_temp_out_message, outdoor_message_text(state.message));
-        // Outdoors has no comfort range: the dot shows how good the reading is.
-        set_dot_color(objects.dot_temp_out, outdoor_dot_color(dot));
+        // Outdoors has no comfort range: the dot shows how good the reading is,
+        // dimmed at night like every other dot.
+        set_dot_color(objects.dot_temp_out, outdoor_dot_color(UiOutdoorTemp::dotLook(dot, night_mode)));
     }
     sync_temp_card_visibility();
 }
 
-lv_color_t UiController::outdoor_dot_color(UiOutdoorTemp::Dot dot) {
-    switch (dot) {
-        case UiOutdoorTemp::Dot::Fresh: return color_green();
-        case UiOutdoorTemp::Dot::Stale: return color_yellow();
-        case UiOutdoorTemp::Dot::Failed: return color_red();
-        case UiOutdoorTemp::Dot::Neutral: break;
+lv_color_t UiController::outdoor_dot_color(UiOutdoorTemp::DotLook look) {
+    switch (look) {
+        case UiOutdoorTemp::DotLook::Green: return color_green();
+        case UiOutdoorTemp::DotLook::Yellow: return color_yellow();
+        // The same faint yellow as a sensor dot's warning at night.
+        case UiOutdoorTemp::DotLook::NightYellow: return night_alert_color(color_yellow());
+        case UiOutdoorTemp::DotLook::Red: return color_red();
+        case UiOutdoorTemp::DotLook::Grey: break;
     }
     return color_inactive();
 }

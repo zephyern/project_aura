@@ -100,8 +100,11 @@ owner put it. With the setting off the card is exactly the original one.
   (`UiOutdoorTemp::dot`): grey before the first check, green for a good check
   whose measurement time (`dt`) is at most 30 minutes old, yellow when it is
   older or its age cannot be told (clock not set), red when the latest check
-  failed. The card looks again every second, so the dot ages and a new check
-  shows without waiting for a sensor change.
+  failed. A failure never blinks: the dot is about the data, not an alert.
+  At night it dims like every sensor dot (`UiOutdoorTemp::dotLook`): green
+  goes grey, yellow goes faint and only red stays bright. The card looks again
+  every second, so the dot ages, a new check shows without waiting for a
+  sensor change, and the dot follows night mode as it turns on or off.
 - The outdoor half shows the temperature in the indoor temperature unit,
   `---` before the first check, or the reason a check failed (table above),
   never an old value.

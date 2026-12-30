@@ -97,6 +97,22 @@ inline Dot dot(WeatherApi::Status status, time_t measured, time_t now, bool time
     return (age <= kFreshAgeS && age >= -kFreshAgeS) ? Dot::Fresh : Dot::Stale;
 }
 
+// How the dot is drawn. By day it is the plain colour, and a failure never
+// blinks: it is about the data, not an alert. At night it dims the way the
+// sensor dots do (UiController::night_alert_color): green goes grey, yellow
+// goes faint, and only red stays bright.
+enum class DotLook : uint8_t { Grey, Green, Yellow, NightYellow, Red };
+
+inline DotLook dotLook(Dot dot, bool night) {
+    switch (dot) {
+        case Dot::Fresh: return night ? DotLook::Grey : DotLook::Green;
+        case Dot::Stale: return night ? DotLook::NightYellow : DotLook::Yellow;
+        case Dot::Failed: return DotLook::Red;
+        case Dot::Neutral: break;
+    }
+    return DotLook::Grey;
+}
+
 // A temperature as the card shows it, indoor and outdoor alike: °C or °F,
 // one decimal. False for a value that is not a number or a buffer that is
 // too small.
